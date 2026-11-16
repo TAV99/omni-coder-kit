@@ -1,0 +1,85 @@
+# SPEC — models in omni ui: true names, real scans, change at any time
+
+Status: draft for review (2026-11-16). The user decided the open questions:
+1. The orchestrator waits for its turn to finish before the change applies.
+2. A worker may change model between attempts of one task.
+3. Claude aliases are resolved when the catalog is scanned.
+4. The last pick is suggested, with a warning when the scan no longer lists it.
+
+Grounded in Orca (`stablyai/orca` `3036ed0d`):
+- `shared/claude-model-list-probe.ts`;
+- `main/text-generation/models/codex-model-list-discovery.ts`;
+- `main/native-chat/agent-model-catalog/*`.
+
+## 1. Problems seen
+
+- **Role code names read as models.** The discussion roles are `astra` (the asking side, running Codex `gpt-6.1-sol`) and `argon` (the worker side). Codex really has a model `gpt-6-astra`, so `astra codex gpt-6.1-sol` misleads (`lib/dual/discussion/session.js:41-47`).
+- **The worker slot is labelled `agy`.** Bindings say `provider: 'agy'` and phase meta says `agy_version` even when the worker is Claude Code `sonnet`.
+- **Claude shows only aliases.** `sonnet` runs `claude-sonnet-5-5`, but omni saw that only in `modelUsage` after a run.
+- **Codex's list comes from `~/.codex/models_cache.json`.** That cache is stale when Codex has not run recently.
+- **Hard-coded defaults.** `gpt-4o` is hard-coded in `lib/ui/static/workspace/binding-editor.mjs:30` and three times in `lib/ui/single-session.js`.
+- **No change without stopping everything.** A binding applies only while the orchestrator is stopped and no task runs (`lib/dual/binding-coordinator.js:128-145`). The worker's capability is bound once at bootstrap, and a changed model then fails `Verified capability model differs from configured worker model` (`lib/dual/isolated-runner.js:162`).
+
+## 2. M1 — true names everywhere a person looks
+
+- **Display form.** Every pane header, timeline row, transcript header, status line and phase meta shows `role · CLI · model (effort)`, with any alias resolution. Examples:
+  - `orchestrator · Codex · gpt-6.1-sol (high)`;
+  - `worker-1 · Claude Code · sonnet → claude-sonnet-5-5 (low)`;
+  - `reviewer · Codex · gpt-6.1-sol (high)`.
+- **CLI names.** Codex, Claude Code, Antigravity CLI, each with the probed version.
+- **Discussion sides** are displayed as `orchestrator-side` and `worker-side`. The wire roles `astra`/`argon` stay only inside the discussion protocol, for journal compatibility, and never reach UI text, logs or meta.
+- **Real runtime in bindings and meta.**
+  - The worker-side binding records the real runtime (`claude`, `codex` or `agy`) instead of the slot name `agy`.
+  - Phase meta adds `runtime` and keeps `agy_version` only as a legacy alias.
+  - Readers accept both forms, so old journals still replay.
+
+## 3. M2 — scan the real catalog of each CLI
+
+| CLI | Primary source | Fallback | Fields kept |
+|---|---|---|---|
+| Codex | short-lived read-only `codex app-server`, JSON-RPC `model/list` (`includeHidden: true`, paged); args as Orca's `CODEX_SHORT_LIVED_PROBE_APP_SERVER_ARGS` | `~/.codex/models_cache.json` | id, display name, hidden, supported/default reasoning effort |
+| Claude Code | `claude -p --input-format stream-json --output-format stream-json --verbose` with one `control_request {subtype: list_models}` on stdin: the picker without an API turn | `claude -p /model` aliases, then a static list | id (`--model` value), label, description, effort levels, **resolvedModel**, isDefault |
+| Antigravity CLI | `agy models` | — | id, label, family; note when a model belongs to another provider (for example `claude-sonnet-4-6` via agy) |
+
+- **Catalog cache.** Results are stored per runtime in `~/.omni/catalog/<runtime>.json` with `scanned_at`, `source` (`app-server`, `list_models`, `cli`, `cache` or `static`) and the CLI version. They are rescanned on demand ("Quét lại"), when the CLI version changes, or after 24 h. A failed scan keeps the last good catalog and shows the error.
+- **Resolution recorded at run time too.** Each attempt records the model the CLI reports (`modelUsage` for Claude, the turn's model for Codex) as `resolved_model` in phase meta. A catalog resolution that differs from it is flagged.
+
+## 4. M3 — change model or effort at any time; it applies at the role's next safe point
+
+- **Request.** The UI posts a change for one role; omni never hot-swaps a running process. The daemon records it in the ledger as `binding.change.requested`, with role, from, to, by and reason. It applies at the role's next safe point:
+
+| Role | Applies at | Notes |
+|---|---|---|
+| worker-N | the next attempt it starts: a new task, a correction or a context resume | Before that attempt the daemon reprobes the new model (version, login, model accepted) and records a new capability for that worker. The capability check compares against the capability recorded for the attempt's binding, not the bootstrap one. Changing between attempts of one task is allowed (decision 2). |
+| reviewer | the next independent QC review | Already reads the binding per review; the change is recorded in the review's meta. |
+| orchestrator | after its current turn ends (decision 1) | The pane waits for the turn to end (the Stop hook or transcript turn-end), then restarts with resume and the new model: `codex resume <id> -m …` or `claude --resume <id> --model …`. The conversation is kept. If the runtime cannot resume onto a different model, the UI says so and asks before starting a new conversation. |
+| orchestrator-side of discussion | its next discussion turn | Shown and editable as its own row. |
+
+- **Validation before accepting a change.** The model must be in that runtime's current catalog (or match `fullIdPrefix` for Claude). The effort must be one the model lists. A runtime switch reprobes availability and login.
+- **Applied changes** append `binding.change.applied`, with the attempt or turn it first governs. Every attempt's meta carries the role, runtime, model, effort and resolved model it actually ran, so history says exactly which model produced which result.
+- **Coordinator.** `binding-coordinator.js` keeps its transaction and journal, but drops the "orchestrator stopped and no task running" precondition for model and effort changes. Topology changes (adding or removing workers, switching preset) keep it.
+
+## 5. M4 — UI
+
+- A **model chip** in each pane header shows CLI · model · effort. Clicking it opens a menu with only the scanned models of that CLI. Each row shows label, id, resolution, hidden badge and effort choices.
+- A **pending state** on the chip: `→ claude-opus-5-5 (high) · áp dụng ở attempt tiếp theo của worker-1`. Before it applies it can be cancelled.
+- **Timeline rows** for requested and applied changes.
+- **Setup and binding editor.** The hard-coded defaults go. The last pick is suggested (decision 4), with a warning when the scan no longer lists it. Nothing else is pre-filled.
+- A **"Runtimes & models" panel**: per CLI its version, login, catalog source, `scanned_at` and the Quét lại button.
+
+## 6. Order of work and tests
+
+Each step is its own commit, has `node:test` cases that fail before the change, and must be green in both the normal and the loaded `npm test`.
+
+1. **M1 names.** Display helper, real runtime in bindings and meta, legacy readers. Tests: no `astra`/`argon`/`agy`-as-worker text in rendered UI or meta; old journals replay.
+2. **M2 discovery.** Codex `model/list`, Claude `list_models`, agy unchanged, catalog cache. Tests: parsers against recorded fixtures, fallbacks, staleness and version-change rescan. A live check on this machine is listed in the PR, not run in CI.
+3. **M3 apply.** Ledger events, per-attempt capability reprobe, reviewer meta, orchestrator restart-after-turn. Tests:
+   - a worker model changed between attempts runs attempt 2 on the new model with a new capability;
+   - a change requested mid-turn waits;
+   - an invalid model or effort is refused;
+   - the coordinator still refuses topology changes while busy.
+4. **M4 UI.** Chip, menu, pending state, timeline, panel, defaults removed. Tests: server routes and store reducers; the browser check uses the existing UI test harness.
+
+## 7. Not in scope
+
+Per-task model overrides in the plan file, automatic model escalation on NEEDS_FIX, and cost display.
