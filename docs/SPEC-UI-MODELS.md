@@ -121,6 +121,18 @@ Grounded in Orca (`stablyai/orca` `3036ed0d`):
   - A binding model that the scan no longer lists stays visible and marked.
   - CLIs that are not ready are disabled.
   - The preflight banner now builds its messages with `textContent`; the only `innerHTML` left is the static template.
+- **Roles in the binding editor** (2026-11-17, user request "linh hoạt các vai"). This builds on the M3 rule that only model/effort changes skip the stopped-orchestrator apply.
+  - **Tabs and limits.** The tabs come from the candidate (`roleIds`). Workers are added at the end and removed from the end, within `PRESETS` (`workerLimits`; `/api/state` carries `presets`).
+  - **Apply** (`lib/ui/binding-apply.js`) is wired to `POST /api/bindings/apply`, which until now answered 503 for lack of a coordinator. It splits the candidate against the binding in force:
+    - **Topology** (added or removed workers, a CLI switch) re-runs `runSetup` with `displace: false`. Roles whose model changes keep their current slot in that run.
+    - **Model and effort** changes become M3 requests.
+  - **Topology guards:**
+    - no active lease;
+    - no unfinished task of the session on a removed or CLI-switched worker (a task without a worker counts as worker-1);
+    - the orchestrator pane stopped before its CLI is switched;
+    - new and switched slots must be listed by their CLI's scan.
+  - **Preset locked.** The preset is locked in the editor: the pipeline file is never rewritten by setup.
+  - **Engine role types.** The engine still has exactly three role types (orchestrator, worker, reviewer in `.omni/squad/roles`). A new kind of role would need the pipeline and the daemon to know it, and is not part of this change.
 
 ## 6. Order of work and tests
 

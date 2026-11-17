@@ -234,11 +234,12 @@ test('T11 server routes: /api/runtime-catalog, /api/bindings/preflight, /api/bin
     assert.equal(draftRes.status, 200);
     assert.ok(draftRes.body.draft_id);
 
-    // 4. POST /api/bindings/apply returns 503 unavailable
+    // 4. POST /api/bindings/apply applies a candidate against the binding in force; without one it refuses.
     const applyRes = await requestJson(
         `http://127.0.0.1:${serverInstance.port}/api/bindings/apply`,
         { method: 'POST', headers: authHeaders },
-        { draft_id: draftRes.body.draft_id }
+        { candidate: draftRes.body.candidate }
     );
-    assert.equal(applyRes.status, 503);
+    assert.equal(applyRes.status, 409);
+    assert.equal(applyRes.body.code, 'BINDING_APPLY_NO_BINDING');
 });
