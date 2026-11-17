@@ -167,6 +167,8 @@ test('two isolated tasks on two agy workers implement at the same time and both 
     const { workerRoot } = readTaskBinding(root, tasks.A.isolatedWorkspace.reference);
     const meta = JSON.parse(fs.readFileSync(path.join(workerRoot, '.omni/codex-gemini/runs/A/raw/implement.1.meta.json'), 'utf8'));
     assert.deepEqual(meta.usage, { input_tokens: 5, output_tokens: 7, thinking_tokens: 1 });
+    // M1: the meta names the worker's real CLI next to the legacy agy_version.
+    assert.equal(meta.worker_runtime, 'agy');
 });
 
 test('one parallel task failing does not stop the other', async (t) => {
