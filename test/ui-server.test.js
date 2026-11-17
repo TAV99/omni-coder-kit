@@ -262,7 +262,10 @@ test('workspace page: served at /workspace/, static files stay inside it, needs 
 
 test('binding preflight: knows the built-in runtimes without a registry option', async (t) => {
     const root = project(t);
-    const ui = await serve(t, root);
+    // The probe is real; its catalog cache goes to a temp home, never ~/.omni (SPEC-UI-MODELS §3).
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omni-ui-home-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const ui = await serve(t, root, { homedir: home });
     const candidate = { schema_version: 1, preset: 'squad', roles: {
         orchestrator: { runtime: 'claude', model: 'sonnet', effort: 'low' },
         worker: [{ id: 'worker-1', runtime: 'claude', model: 'sonnet', effort: 'low' }],

@@ -44,6 +44,15 @@ Grounded in Orca (`stablyai/orca` `3036ed0d`):
 - **Catalog cache.** Results are stored per runtime in `~/.omni/catalog/<runtime>.json` with `scanned_at`, `source` (`app-server`, `list_models`, `cli`, `cache` or `static`) and the CLI version. They are rescanned on demand ("Quét lại"), when the CLI version changes, or after 24 h. A failed scan keeps the last good catalog and shows the error.
 - **Resolution recorded at run time too.** Each attempt records the model the CLI reports (`modelUsage` for Claude, the turn's model for Codex) as `resolved_model` in phase meta. A catalog resolution that differs from it is flagged.
 
+### As built (M2, 2026-11-17)
+
+- **Where it runs.** The live scans run only when a probe asks for the catalog (`ctx.catalog`): omni ui's setup page and binding editor. The daemon, `omni squad runtimes` and the capability preflight keep today's fast path (the Codex models cache, `claude -p /model`), so a dual run never waits on an app-server.
+- **Line probe.** `lib/squad/runtimes/line-probe.js` is a bounded NDJSON exchange over stdin and stdout: deadline, 1 MiB output budget, stdin closed on settle and SIGKILL after a 1.5 s grace.
+- **Codex.** It requests `model/list` with `includeHidden: true` and the catalog keeps every row, with `hidden: true` on hidden ones. Callers see hidden rows only with `includeHidden`. Live on this machine (codex-cli 0.169.0): 10 rows, 8 visible, `gpt-6.1-sol` is the default.
+- **Claude Code.** No user message is written, so no model turn runs. Rows keep the `--model` value as `id`, with `resolvedModel` beside it, and `isDefault` marks the row that the `default` entry resolves to. Live (2.1.322): 13 rows, `opus → claude-opus-5-5` is the default.
+- **Cache.** `lib/squad/runtimes/catalog-cache.js` writes files with mode 0600 into a directory with mode 0700. A `static` or `none` answer never replaces a cached real scan. omni ui passes its own home directory, so tests never touch `~/.omni`.
+- **resolved_model.** Claude records the `modelUsage` key with the most output tokens, so haiku side calls are not taken for the turn's model. Codex `exec --json` and agy report no model per turn yet, so their attempts carry none, and comparing against the catalog resolution is left for M3.
+
 ## 4. M3 — change model or effort at any time; it applies at the role's next safe point
 
 - **Request.** The UI posts a change for one role; omni never hot-swaps a running process. The daemon records it in the ledger as `binding.change.requested`, with role, from, to, by and reason. It applies at the role's next safe point:
