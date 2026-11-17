@@ -273,7 +273,7 @@ footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line)
 
 <script>
 // ---- Dữ liệu tiến độ: sửa phần này khi qua mỗi checkpoint ----
-const STATE = { updated: '16/11/2026', head: '39875e7' };
+const STATE = { updated: '17/11/2026', head: '1651d9c' };
 
 // Các việc chuẩn bị đã xong (hiện gọn trong một dòng).
 const PREP = [
@@ -348,8 +348,11 @@ const PHASES = [
       ['F6 review gửi brief một lần', 'done', '4ae5c59 · 10 chunk → 3'],
       ['LANDING-3 · phiên VERIFIED đầu tiên', 'done', 'ae104a25 · 36 phút · p8 9a54372'],
       ['Một omni ui · O7 · O8 reopen', 'done', 'f83b04e · ca3fc94 · đã push main + 3.2.0'],
+      ['UI models M1: tên thật CLI · model', 'done', '32c8540 · không còn astra/argon/agy-as-worker trên UI'],
+      ['UI models M2: quét danh mục model thật', 'done', '1651d9c · codex app-server · claude list_models · cache ~/.omni/catalog'],
+      ['UI models M3–M4: đổi model/effort bất cứ lúc nào', 'todo', 'docs/SPEC-UI-MODELS.md §4–§5'],
       ['LANDING-4: browser test + Lighthouse', 'todo', 'chờ Codex hồi quota (~19/11); checklist trong docs/HANDOFF-P7.md §P8'],
-      ['Việc còn mở', 'todo', 'daemon mồ côi · F17 pha 2 (dev server) · reopen phiên BLOCKED · giữ câu trả lời context · nhãn agy · O9–O11'],
+      ['Việc còn mở', 'todo', 'daemon mồ côi · F17 pha 2 (dev server) · reopen phiên BLOCKED · giữ câu trả lời context · O9–O11'],
     ],
     does: ['Chạy squad thật (orchestrator codex, worker claude sonnet, reviewer codex) trên một landing page 4 task', 'Mỗi lỗi lộ ra thành một bản sửa có test, xanh cả khi tải', 'Đối chiếu Orca trước khi thiết kế phần khó'],
     expect: ['LANDING-4 VERIFIED trong một phiên, không cần can thiệp tay', 'Không còn phiên BLOCKED vì lỗi omni'],
