@@ -114,7 +114,13 @@ Grounded in Orca (`stablyai/orca` `3036ed0d`):
   - Claude's 13 models were shown with aliases resolved, and Codex's 10 with 2 hidden.
   - A request showed as pending in the sidebar, the view and the timeline; cancelling it showed "Đã huỷ đổi model".
   - Times appear in local time.
-- **Left as is.** The older binding editor still renders preflight messages through `innerHTML`; that predates M4 and is untouched here.
+- **Binding editor** (fixed after review, 2026-11-17).
+  - The Model field was free text, so Codex with `opus` could be typed and was caught only at preflight. It is now a select filled from `/api/catalog` with the chosen CLI's models (`editorChoices`).
+  - Changing the CLI clears the model and the effort.
+  - Effort lists only what the chosen model takes, or the CLI's own efforts when the model has no list (`keptEffort` keeps a still-valid effort across a model change).
+  - A binding model that the scan no longer lists stays visible and marked.
+  - CLIs that are not ready are disabled.
+  - The preflight banner now builds its messages with `textContent`; the only `innerHTML` left is the static template.
 
 ## 6. Order of work and tests
 

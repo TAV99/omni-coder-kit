@@ -150,3 +150,31 @@ test('no hard-coded default models are left in the page or the single launcher',
         if (!file.endsWith('binding-editor.mjs')) assert.doesNotMatch(text, /innerHTML|outerHTML|insertAdjacentHTML/, file);
     }
 });
+
+// The Role Binding editor's Model field is a list of the chosen CLI's scanned
+// models, not free text: Codex with `opus` cannot be picked.
+test('binding editor: models come from the chosen CLI scan, efforts from the chosen model', async () => {
+    const { editorChoices, keptEffort } = await import('../../lib/ui/static/workspace/binding-editor.mjs');
+    assert.equal(editorChoices(CATALOG, { runtime: '' }).state, 'no-runtime');
+    assert.equal(editorChoices(null, { runtime: 'claude' }).state, 'loading');
+    assert.equal(editorChoices(CATALOG, { runtime: 'agy' }).state, 'unknown-runtime');
+    const claude = editorChoices(CATALOG, { runtime: 'claude', model: 'opus', effort: 'max' });
+    assert.deepEqual(claude.models.map((m) => m.value), ['sonnet', 'opus']);
+    assert.equal(claude.models[1].label, 'Opus 5.5 · opus → claude-opus-5-5');
+    assert.deepEqual(claude.efforts, ['low', 'high', 'max']);
+    // Codex never offers opus; a slot that still says opus is shown as not in Codex's scan.
+    const codex = editorChoices(CATALOG, { runtime: 'codex', model: 'opus' });
+    assert.deepEqual(codex.models.map((m) => [m.value, Boolean(m.stale)]), [['opus', true], ['gpt-reserve', false]]);
+    assert.equal(codex.models[0].label, 'opus (không có trong bản quét của Codex)');
+    assert.deepEqual(codex.efforts, [], 'no effort list for a model the CLI does not list');
+    // a model without its own effort list takes the CLI's
+    assert.deepEqual(editorChoices(CATALOG, { runtime: 'codex', model: 'gpt-reserve' }).efforts, ['low', 'high']);
+    // switching sonnet(low) → opus keeps low; opus(max) → sonnet drops max
+    assert.equal(keptEffort(editorChoices(CATALOG, { runtime: 'claude', model: 'opus' }), 'low'), 'low');
+    assert.equal(keptEffort(editorChoices(CATALOG, { runtime: 'claude', model: 'sonnet' }), 'max'), undefined);
+    const notReady = { runtimes: [{ ...CATALOG.runtimes[0], ready: false, auth: 'unauthenticated' }] };
+    assert.equal(editorChoices(notReady, { runtime: 'claude' }).problem, 'Claude Code chưa sẵn sàng (unauthenticated)');
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', 'lib', 'ui', 'static', 'workspace', 'binding-editor.mjs'), 'utf8');
+    assert.doesNotMatch(source, /os-input-model|Nhập tên model/, 'no free-text model field');
+    assert.equal((source.match(/innerHTML/g) || []).length, 1, 'only the static template uses innerHTML');
+});
