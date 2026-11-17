@@ -22,6 +22,7 @@ test('T15 packaging: validates all workspace static files are under lib/', () =>
         'binding-editor.mjs',
         'setup.mjs',
         'limits.mjs',
+        'models.mjs',
         'tokens.css',
         'shell.css',
         'panes.css',

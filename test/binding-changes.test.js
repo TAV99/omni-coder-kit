@@ -204,7 +204,11 @@ test('omni ui: request, list and cancel a change through the API', async (t) => 
     const token = 'binding-change-token-0123456789abcdef';
     const probed = [];
     const squadRegistry = { probe: async (id, ctx) => { probed.push([id, ctx.catalog.dir]); return { models: CATALOG[id] }; },
-        probeAll: async () => [], list: () => [], get: (id) => require('../lib/squad/runtimes').defaultRegistry.get(id) };
+        probeAll: async (ctx) => { probed.push(['all', ctx.catalog.dir, ctx.catalog.refresh, ctx.includeHidden]);
+            return [{ id: 'claude', ready: true, version: { ok: true, version: '2.1.322' }, auth: { state: 'authenticated' }, detect: { found: true },
+                models: { ...CATALOG.claude, scanned_at: '2026-11-17T08:00:00.000Z', cached: true,
+                    models: [{ id: 'opus', label: 'Opus 5.5', resolvedModel: 'claude-opus-5-5', efforts: ['high'], family: 'anthropic' }] } }]; },
+        list: () => [], get: (id) => require('../lib/squad/runtimes').defaultRegistry.get(id) };
     const ui = await startUiServer({ projectRoot: root, token, pty: { spawnPty: null, reason: 'test' }, squadRegistry, homedir: home,
         orchestratorSwitch: false });
     t.after(() => ui.close());
@@ -215,6 +219,19 @@ test('omni ui: request, list and cancel a change through the API', async (t) => 
     assert.deepEqual(probed[0], ['claude', path.join(home, '.omni', 'catalog')]);
     const listed = await request(ui.port, token, { url: '/api/binding-changes' });
     assert.equal(listed.json.changes.length, 1);
+    const state = await request(ui.port, token, { url: '/api/state' });
+    assert.deepEqual(state.json.binding_changes.map((c) => [c.role, c.status]), [['worker-1', 'pending']]);
+    // M4 Runtimes & models: one probe with the catalog cache, hidden rows included, cached for a minute unless rescanned.
+    const cat = await request(ui.port, token, { url: '/api/catalog' });
+    assert.equal(cat.status, 200);
+    assert.deepEqual(cat.json.runtimes[0], { id: 'claude', label: 'Claude Code', ready: true, version: '2.1.322', auth: 'authenticated',
+        found: true, efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        catalog: { ok: true, source: 'list_models', scanned_at: '2026-11-17T08:00:00.000Z', cached: true, stale: false, error: null, note: null },
+        models: [{ id: 'opus', label: 'Opus 5.5', resolvedModel: 'claude-opus-5-5', efforts: ['high'], defaultEffort: null }] });
+    await request(ui.port, token, { url: '/api/catalog' });
+    await request(ui.port, token, { url: '/api/catalog?refresh=1' });
+    assert.deepEqual(probed.filter((p) => p[0] === 'all'), [['all', path.join(home, '.omni', 'catalog'), false, true],
+        ['all', path.join(home, '.omni', 'catalog'), true, true]]);
     const cancelled = await request(ui.port, token, { method: 'POST', url: `/api/binding-changes/${made.json.change_id}/cancel` });
     assert.deepEqual([cancelled.status, cancelled.json.status], [200, 'cancelled']);
     assert.equal(binding(root).roles.worker[0].model, 'sonnet');

@@ -94,6 +94,28 @@ Grounded in Orca (`stablyai/orca` `3036ed0d`):
 - **Setup and binding editor.** The hard-coded defaults go. The last pick is suggested (decision 4), with a warning when the scan no longer lists it. Nothing else is pre-filled.
 - A **"Runtimes & models" panel**: per CLI its version, login, catalog source, `scanned_at` and the Quét lại button.
 
+### As built (M4, 2026-11-17)
+
+- **Chip.** Each role in the sidebar shows a chip `CLI · model · effort` (`models.mjs` `chipText`). Clicking it opens the **Models** view in the right panel for that role. The view can also be opened from the panel's "+" menu. A waiting change shows under the role as `→ opus (high) · áp dụng ở attempt tiếp theo của worker-1`; a failed one shows `⚠ không đổi được …`.
+- **The sidebar is too narrow for a menu,** so the "menu" is that Models view. It shows:
+  - a role picker;
+  - only the scanned models of the role's CLI, each with label, id, the resolution (`→ claude-sonnet-5-5`), and `ẩn` / `mặc định` badges;
+  - effort choices from the model, or else the CLI;
+  - "Đổi" and "Huỷ" buttons.
+- **Runtimes & models,** at the foot of the same view. Per CLI it shows version, login, catalog source, the scan time in the viewer's time zone and the model count. A stale scan shows its error, and "Quét lại" rescans.
+  - Served by `GET /api/catalog[?refresh=1]`: one `probeAll` through the M2 cache with hidden rows included, cached in the server for 60 s.
+  - `/api/state` now carries `binding_changes` (the last 20).
+- **Timeline.** Requested and settled changes become rows, merged into the feed by time; the feed's own rows never move.
+- **Defaults.** `gpt-4o`, `gemini-1.5-pro` and `claude-3-5-sonnet-20241022` are gone:
+  - Without a binding, the binding editor starts empty, and its CLI select gets a "— chọn CLI —" option.
+  - The single launcher refuses to start without a slot or a last pick (`UI_SINGLE_NO_SLOT`).
+  - Setup suggests only the last pick. It warns when that pick's CLI is not ready or the scan no longer lists its model, shows such a model as "(không còn trong bản quét)", and pre-fills nothing else, not even after a CLI change.
+- **Browser check** (a temporary project, no PTY, the real CLIs):
+  - Claude's 13 models were shown with aliases resolved, and Codex's 10 with 2 hidden.
+  - A request showed as pending in the sidebar, the view and the timeline; cancelling it showed "Đã huỷ đổi model".
+  - Times appear in local time.
+- **Left as is.** The older binding editor still renders preflight messages through `innerHTML`; that predates M4 and is untouched here.
+
 ## 6. Order of work and tests
 
 Each step is its own commit, has `node:test` cases that fail before the change, and must be green in both the normal and the loaded `npm test`.

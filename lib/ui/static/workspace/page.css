@@ -48,3 +48,27 @@ html, body { margin: 0; height: 100%; background: #fbfcfc; }
 .os-setup-report .warn { color: #b7791f; }
 .os-setup-done { border: 1px solid var(--os-line); border-radius: var(--os-radius); padding: 16px; }
 @media (max-width: 640px) { .os-setup-row { grid-template-columns: 1fr 1fr; } .os-setup-role { grid-column: 1 / -1; } }
+
+/* SPEC-UI-MODELS M4: model chip, pending change, Models view, Runtimes & models. */
+#omni-web-final .os-role-text { min-width: 0; }
+#omni-web-final .os-model-chip { display: block; font-size: 10px; color: var(--os-sub); margin-top: 2px; padding: 1px 4px; margin-left: -4px;
+  border-radius: 3px; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#omni-web-final button.os-model-chip:hover { color: var(--os-text); background: var(--os-bg); }
+#omni-web-final .os-model-change { font-size: 10px; margin-top: 3px; color: var(--os-accent); overflow-wrap: anywhere; }
+#omni-web-final .os-model-change.failed, #omni-web-final .os-model-warn, #omni-web-final .os-setup-warning { color: var(--os-warn, #c2410c); }
+#omni-web-final div.os-model-change { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 6px 0; }
+#omni-web-final .os-models h3 { margin: 8px 0; }
+#omni-web-final .os-models-roles { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+#omni-web-final .os-model-role { font-size: 10px; padding: 3px 7px; border: 1px solid var(--os-line); border-radius: 3px; }
+#omni-web-final .os-model-role.on { border-color: var(--os-accent); color: var(--os-accent); }
+#omni-web-final .os-model-list { display: flex; flex-direction: column; margin-top: 6px; }
+#omni-web-final .os-model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center;
+  padding: 7px 0; border-bottom: 1px solid var(--os-line); }
+#omni-web-final .os-model-row.current .os-model-name b { color: var(--os-accent); }
+#omni-web-final .os-model-name { min-width: 0; font-size: 11px; overflow-wrap: anywhere; }
+#omni-web-final .os-model-badge { font-size: 9px; border: 1px solid var(--os-line); border-radius: 3px; padding: 0 4px; margin-right: 4px; color: var(--os-sub); }
+#omni-web-final .os-model-btn { font-size: 10px; padding: 3px 8px; border: 1px solid var(--os-line); border-radius: 3px; white-space: nowrap; flex: none; }
+#omni-web-final .os-runtimes { margin-top: 18px; border-top: 1px solid var(--os-line); padding-top: 10px; }
+#omni-web-final .os-runtimes-head { display: flex; justify-content: space-between; align-items: center; }
+#omni-web-final .os-runtime-row { padding: 6px 0; border-bottom: 1px solid var(--os-line); }
+.os-setup-warning { display: block; grid-column: 1 / -1; font-size: 11px; }

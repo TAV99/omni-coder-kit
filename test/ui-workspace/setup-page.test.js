@@ -31,15 +31,24 @@ test('a CLI that is missing or signed out is named, not offered', async () => {
     assert.equal(runtimeProblem(undefined), 'không có trên máy');
 });
 
-test('defaults: last-used binding when still usable, else the first ready CLI and its default effort', async () => {
-    const { defaultSlot } = await load();
+test('defaults: the last pick is suggested, with a warning when it no longer fits; nothing else is pre-filled', async () => {
+    const { defaultSlot, modelOptionText } = await load();
     const defaults = { squad: { orchestrator: { runtime: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
-        worker: [{ id: 'worker-1', runtime: 'agy', model: 'gemini-3.8-flash-high' }] } };
+        worker: [{ id: 'worker-1', runtime: 'agy', model: 'gemini-3.8-flash-high' }, { id: 'worker-2', runtime: 'claude', model: 'haiku', effort: 'low' }],
+        reviewer: { runtime: 'claude', model: 'opus', effort: 'max' } } };
     assert.deepEqual(defaultSlot('orchestrator', { preset: 'squad', defaults, runtimes: RUNTIMES }), { runtime: 'codex', model: 'gpt-6.1-sol', effort: 'high' });
-    // agy is signed out, so its last-used worker falls back to the first ready CLI.
-    assert.deepEqual(defaultSlot('worker-1', { preset: 'squad', defaults, runtimes: RUNTIMES }), { runtime: 'claude', model: 'sonnet', effort: 'low' });
-    assert.deepEqual(defaultSlot('reviewer', { preset: 'squad', defaults: {}, runtimes: RUNTIMES }), { runtime: 'claude', model: 'sonnet', effort: 'low' });
+    // agy is signed out: its last pick stays suggested and says why it cannot run.
+    assert.deepEqual(defaultSlot('worker-1', { preset: 'squad', defaults, runtimes: RUNTIMES }),
+        { runtime: 'agy', model: 'gemini-3.8-flash-high', effort: '', warning: 'lần trước chọn agy, nhưng CLI này chưa đăng nhập' });
+    // the scan no longer lists haiku
+    assert.deepEqual(defaultSlot('worker-2', { preset: 'squad', defaults, runtimes: RUNTIMES }),
+        { runtime: 'claude', model: 'haiku', effort: 'low', warning: 'lần trước chọn haiku, bản quét hiện không còn model này' });
+    // a listed model keeps only an effort it takes
+    assert.deepEqual(defaultSlot('reviewer', { preset: 'squad', defaults, runtimes: RUNTIMES }), { runtime: 'claude', model: 'opus', effort: 'high' });
+    assert.deepEqual(defaultSlot('reviewer', { preset: 'squad', defaults: {}, runtimes: RUNTIMES }), { runtime: '', model: '', effort: '' });
     assert.deepEqual(defaultSlot('orchestrator', { preset: 'dual', defaults: {}, runtimes: [] }), { runtime: '', model: '', effort: '' });
+    assert.equal(modelOptionText({ id: 'sonnet', label: 'Sonnet 5.5', resolvedModel: 'claude-sonnet-5-5' }), 'Sonnet 5.5 · sonnet → claude-sonnet-5-5');
+    assert.equal(modelOptionText({ id: 'gpt-reserve', label: 'GPT-Reserve', hidden: true }), 'GPT-Reserve · gpt-reserve (ẩn)');
 });
 
 test('the apply body carries only the preset slots, drops empty efforts and keeps displace', async () => {
