@@ -1978,3 +1978,69 @@ test('a registered argv matches the shell-quoted command the worker reports (Dem
     assert.equal(commandOutputMatches(command, 'node -e "unbalanced'), false);
     assert.deepEqual(shellWords('a "b c" \'d e\' f\\ g "h\\"i"'), ['a', 'b c', 'd e', 'f g', 'h"i']);
 });
+
+// SPEC-UI-MODELS §4 (M3, decision 2): a worker's model changes between attempts of
+// one task. Attempt 1 runs the old model; the change waits for no running attempt,
+// is reprobed, and attempt 2 runs the new model with a new proven capability.
+test('a worker model changed between attempts runs the next attempt on the new model', async (t) => {
+    const input = fixture(t);
+    const { createBindingChangeStore } = require('../lib/squad/binding-changes');
+    const { createBindingChangeApplier } = require('../lib/dual/binding-change-apply');
+    const { contractCapabilityProven } = require('../lib/dual/agy-model');
+    fs.mkdirSync(path.join(input.workspaceRoot, '.omni'), { recursive: true });
+    fs.writeFileSync(path.join(input.workspaceRoot, '.omni', 'manifest.json'), JSON.stringify({ version: '3.2.0',
+        workerRuntime: 'agy', workerModel: 'gemini-3.8-flash-high', workerEffort: 'high' }));
+    fs.writeFileSync(path.join(input.workspaceRoot, '.omni', 'squad.local.json'), JSON.stringify({ schema_version: 1, preset: 'dual',
+        roles: { orchestrator: { runtime: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+            worker: [{ id: 'worker-1', runtime: 'agy', model: 'gemini-3.8-flash-high', effort: 'high' }], reviewer: null },
+        probed: {}, updated_at: '2026-11-17T00:00:00.000Z' }));
+    const { store } = seedAuthority(input);
+    const changes = createBindingChangeStore({ root: input.workspaceRoot });
+    const probes = [];
+    const applier = createBindingChangeApplier({ workspaceRoot: input.workspaceRoot, store: changes,
+        probe: async (args) => { probes.push(args); return { ok: true, capability: { runtime: 'agy', version: '1.2.0-test', model: args.model } }; } });
+    const calls = [];
+    let reject = true;
+    const worker = fakeWorker(calls, (payload) => (payload.recommendation && reject ? { ...payload, recommendation: 'NEEDS_FIX',
+        findings: [{ file: 'index.js', line: 1, description: 'Recheck the registered value.', severity: 'ERROR' }] } : payload));
+    const adapter = createOrchestratorAdapter({ workspaceRoot: input.workspaceRoot, authorityStore: store, worker, bindingChanges: applier });
+    const daemon = await startDaemonServer({ workspaceRoot: input.workspaceRoot, authorityStore: store, orchestrator: adapter, bindingChanges: applier });
+    t.after(() => daemon.close());
+    const client = require('../lib/dual/daemon-client').createDaemonClient({ workspaceRoot: input.workspaceRoot });
+
+    await assert.rejects(adapter.runTask(store.derive()), { code: 'DUAL_WORKER_REVIEW_NEEDS_FIX' });
+    const modelsRun = () => calls.map((c) => c.args[c.args.indexOf('--model') + 1]).filter((m, i) => calls[i].args.includes('--model'));
+    assert.deepEqual([...new Set(modelsRun())], ['gemini-3.8-flash-high'], 'attempt 1 ran the old model');
+
+    const catalog = async () => ({ ok: true, source: 'cli', models: [{ id: 'gemini-3.8-flash-high', efforts: null }, { id: 'gemini-3.8-pro', efforts: ['low', 'high'] }] });
+    await assert.rejects(changes.request({ role: 'worker-1', model: 'gemini-9', catalog }), { code: 'BINDING_CHANGE_MODEL_UNKNOWN' });
+    await assert.rejects(changes.request({ role: 'worker-1', model: 'gemini-3.8-pro', effort: 'max', catalog }), { code: 'BINDING_CHANGE_EFFORT_UNKNOWN' });
+    const change = await changes.request({ role: 'worker-1', model: 'gemini-3.8-pro', effort: 'high', catalog });
+    assert.equal(change.status, 'pending');
+
+    await client.correctTask(input.sessionId, { task_id: 'TASK-1', plan_revision: 1, expected_attempt: 1,
+        request_id: 'model-change-1', reason: 'Recheck the recorded value finding on the new model.' });
+    reject = false;
+    calls.length = 0;
+    assert.equal((await adapter.runTask(store.derive()))[0].status, 'AWAITING_CODEX_QC');
+    assert.deepEqual([...new Set(modelsRun())], ['gemini-3.8-pro'], 'attempt 2 ran the new model');
+    assert.deepEqual(probes.map((p) => p.model), ['gemini-3.8-pro']);
+
+    const applied = store.readEvents().filter((e) => e.type === 'binding.change.applied');
+    assert.equal(applied.length, 1);
+    assert.deepEqual([applied[0].role, applied[0].attempt, applied[0].capability_key, applied[0].capability.version],
+        ['worker-1', 2, 'primary', '1.2.0-test']);
+    const derived = store.derive();
+    assert.deepEqual([derived.capability.details.agy_model, derived.tasks['TASK-1'].model], ['gemini-3.8-pro', 'gemini-3.8-pro']);
+    assert.equal(derived.capability.details.proven_history.primary.length, 2);
+    assert.equal(changes.list().at(-1).status, 'applied');
+    const binding = JSON.parse(fs.readFileSync(path.join(input.workspaceRoot, '.omni', 'squad.local.json'), 'utf8'));
+    assert.deepEqual([binding.roles.worker[0].model, binding.roles.worker[0].effort], ['gemini-3.8-pro', 'high']);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(input.workspaceRoot, '.omni', 'manifest.json'), 'utf8')).workerModel, 'gemini-3.8-pro');
+    // An attempt authorized before the change still verifies against what it ran; a stranger does not.
+    const details = derived.capability.details;
+    assert.equal(contractCapabilityProven(details, undefined, { model: 'gemini-3.8-flash-high', version: input.capability.version, effort: 'high' },
+        { model: 'gemini-3.8-pro', effort: 'high' }), true);
+    assert.equal(contractCapabilityProven(details, undefined, { model: 'gemini-3.8-flash-high', version: '0.0.1', effort: 'high' },
+        { model: 'gemini-3.8-pro', effort: 'high' }), false);
+});

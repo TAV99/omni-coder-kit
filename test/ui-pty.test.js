@@ -306,3 +306,24 @@ test('page: Enter is sent on its own, and server output is still only text', () 
     assert.match(source, /flushKeys\(\); ptyPost\('input', \{ client_id: pty\.client, data: '\\r' \}\)/);
     assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/);
 });
+
+// SPEC-UI-MODELS §4 (M3): restart ends the running orchestrator, then starts it on
+// the current binding and resumes the recorded session.
+test('restart: kills the pane, waits for exit, resumes the same session on the new model', async (t) => {
+    const root = project(t);
+    const { ptyHost, fake } = host(root);
+    ptyHost.start();
+    ptyHost.recordSession('codex', '019a0000-0000-7000-8000-000000000002');
+    writeBinding(root, { schema_version: 1, preset: 'dual', updated_at: '2026-11-17T00:00:00Z', roles: {
+        orchestrator: { runtime: 'codex', model: 'gpt-6-astra', effort: 'xhigh' },
+        worker: [{ id: 'worker-1', runtime: 'agy', model: 'gemini-3.8-flash-high' }], reviewer: null } });
+    const restarted = ptyHost.restart({ resume: true });
+    assert.equal(fake.spawns[0].killed, 'SIGHUP');
+    fake.spawns[0].exit(0);
+    await restarted;
+    assert.equal(fake.spawns.length, 2);
+    const args = fake.spawns[1].args;
+    assert.deepEqual(args.slice(0, 4), ['resume', '019a0000-0000-7000-8000-000000000002', '-m', 'gpt-6-astra']);
+    assert.ok(args.includes('model_reasoning_effort="xhigh"'));
+    assert.equal(ptyHost.status().status, 'running');
+});

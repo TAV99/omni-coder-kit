@@ -68,6 +68,24 @@ Grounded in Orca (`stablyai/orca` `3036ed0d`):
 - **Applied changes** append `binding.change.applied`, with the attempt or turn it first governs. Every attempt's meta carries the role, runtime, model, effort and resolved model it actually ran, so history says exactly which model produced which result.
 - **Coordinator.** `binding-coordinator.js` keeps its transaction and journal, but drops the "orchestrator stopped and no task running" precondition for model and effort changes. Topology changes (adding or removing workers, switching preset) keep it.
 
+### As built (M3, 2026-11-17)
+
+- **One request file instead of a daemon RPC.** omni ui validates a request against the M2 catalog and writes it to `.omni/runtime/binding-changes.json` (mode 0600, guarded by a short `wx` lock file). The request has role, from, to, by and reason. Whoever owns the role applies it, so the binding file changes only at a safe point. A newer request for a role supersedes the waiting one, and a pending request can be cancelled. Only model and effort change this way; a CLI switch or a topology change keeps the stopped-orchestrator binding apply in `binding-coordinator.js`, which is unchanged.
+- **Ledger.** `binding.change.applied` is a session event, so a request made before any plan exists stays in the request file until a role applies it. There is no `binding.change.requested` ledger event.
+- **Workers** (`lib/dual/binding-change-apply.js`). The change applies in `executeIsolatedAuthorityTask` before the attempt takes its lease, and only when no attempt of the same worker holds an active lease. The new model is reprobed (CLI version, and the model in its list).
+  - On success the daemon writes the binding and the legacy manifest fields, then appends `binding.change.applied` with the capability.
+  - The reducer replaces that worker's proven capability and moves the routed `model`/`effort` of every unfinished task of that worker. Routing pins a model per task at plan registration, so without this move the plan would always win.
+  - Every proven capability stays in `capability.details.proven_history`. A handoff from an attempt that ran the old model still verifies, through `contractCapabilityProven`.
+  - A failed reprobe marks the request failed and keeps the old model. A refused ledger append puts the binding back.
+- **Reviewer.** The change applies inside the serialized review loop, before the next review reads its config. The verdict already records the reviewer's runtime and model.
+- **Orchestrator** (`lib/ui/orchestrator-switch.js`, every 2 s).
+  - A stopped pane takes the new model at its next start.
+  - A running pane waits until the transcript shows the turn ended. Codex marks it with `event_msg` `task_complete` or `turn_aborted` after `task_started`; Claude with an assistant message whose `stop_reason` is `end_turn`.
+  - Then the pane restarts with resume (`pty-host.restart`): `codex resume <id> -m <model>` or `claude --resume <id> --model <model>`.
+  - Without a session id the change waits (`no_resume`). Starting a new conversation is left to the user, in M4.
+  - A failed restart goes back to the old model.
+- **Not covered.** Process-transport (non-isolated) worker tasks have no hook, so their changes apply only at the next session. The discussion's orchestrator-side model still comes from the Codex default, not from the binding. Not run live yet: Codex is out of quota.
+
 ## 5. M4 — UI
 
 - A **model chip** in each pane header shows CLI · model · effort. Clicking it opens a menu with only the scanned models of that CLI. Each row shows label, id, resolution, hidden badge and effort choices.
