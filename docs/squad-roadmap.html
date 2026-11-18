@@ -353,7 +353,8 @@ const PHASES = [
       ['UI models M3: đổi model/effort bất cứ lúc nào', 'done', '22c5505 · worker ở attempt sau · reviewer ở review sau · orchestrator sau lượt, resume'],
       ['UI models M4: chip, Models view, Runtimes & models', 'done', '7779326 · kiểm trên trình duyệt với CLI thật · bỏ mặc định gpt-4o'],
       ['LANDING-4: browser test + Lighthouse', 'todo', 'chờ Codex hồi quota (~19/11); checklist trong docs/HANDOFF-P7.md §P8'],
-      ['Việc còn mở', 'todo', 'daemon mồ côi · F17 pha 2 (dev server) · reopen phiên BLOCKED · giữ câu trả lời context · O9–O11'],
+      ['Daemon mồ côi', 'done', 'mất khoá → ngừng ghi ledger và thoát · daemon stop dọn daemon mồ côi'],
+      ['Việc còn mở', 'todo', 'F17 pha 2 (dev server) · reopen phiên BLOCKED · giữ câu trả lời context · O9–O11'],
     ],
     does: ['Chạy squad thật (orchestrator codex, worker claude sonnet, reviewer codex) trên một landing page 4 task', 'Mỗi lỗi lộ ra thành một bản sửa có test, xanh cả khi tải', 'Đối chiếu Orca trước khi thiết kế phần khó'],
     expect: ['LANDING-4 VERIFIED trong một phiên, không cần can thiệp tay', 'Không còn phiên BLOCKED vì lỗi omni'],
@@ -363,7 +364,7 @@ const PHASES = [
     result: 'Thêm vai theo nhu cầu (reviewer-ui, designer, …) mà không phải sửa engine mỗi lần',
     steps: [
       ['Viết spec', 'done', 'docs/SPEC-SQUAD-ROLES.md · D1–D4 đã chốt theo đề xuất (18/11)'],
-      ['Điều kiện trước khi code', 'todo', 'LANDING-4 VERIFIED · thử M3 trên phiên thật · sửa daemon mồ côi'],
+      ['Điều kiện trước khi code', 'todo', 'LANDING-4 VERIFIED · thử M3 trên phiên thật · daemon mồ côi đã sửa (18/11)'],
       ['R0 · kind + slot cho vai thêm', 'todo', 'role kind/focus/applies_to · binding roles.extra · template vai'],
       ['R1 · nhiều reviewer trong qc', 'todo', 'chạy lần lượt, bỏ qua vai không áp dụng, verdict gộp'],
       ['R1 UI · Thêm vai trên omni ui', 'todo', 'chọn từ các file vai chưa gắn'],

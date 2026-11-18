@@ -173,3 +173,16 @@ Chromium (F17) before `session.verified` at 04:02.
   only the daemon its discovery file names, so a daemon that lost its discovery and lock
   lived on through every later restart. It had to be stopped by signal. Check whether
   a daemon that loses its lock exits, and whether it could still append to the ledger.
+- **Fixed (2026-11-18): orphaned daemon.**
+  - **How it can happen.** Production passes no health probe, and a live pid counts as the lock holder, so a live daemon's lock is never taken through acquire. What produced the orphan is the shutdown path:
+    - `closeServer` closes HTTP first, so `daemon stop` sees the connection refused and reports the daemon stopped.
+    - The process then waits for its drains, releases the lock and resolves `stopped`.
+    - `omni-daemon.js` never exited after that, so any lingering handle (a timer, a child, a socket) kept a process with no lock, no discovery and no port alive.
+    - It still held the authority store and could append to it. The same follows when the runtime files vanish under a live daemon.
+  - **The fix, following Orca's orcad** (`onExclusivityLost` → shutdown with a deadline → `process.exit`):
+    - **Lock check.** The lock handle can say whether the file on disk still names this daemon (`isHeld`).
+    - **Write guard.** The authority store refuses every append while the guard says the lock is lost. Revision-scoped stores share the guard, and a daemon that lost its lock keeps the ledger closed to the end.
+    - **Watchdog.** Every 5 s (`OMNI_DUAL_LOCK_CHECK_MS`) the daemon checks its lock; once it is lost, it logs `daemon.lock.lost` and shuts down.
+    - **Exit.** The entrypoint exits once a daemon that ran has stopped, and after a 60 s deadline when the shutdown hangs.
+    - **Stop reaches orphans.** `omni dual daemon stop` also stops the other `omni-daemon.js --workspace <root>` processes of the workspace: SIGTERM, then SIGKILL after 3 s. It leaves alone the daemon it just stopped, which exits on its own.
+  - **Tests.** `test/dual-daemon-orphans.test.js`, including the real entrypoint exiting after a stop and after its runtime dir is removed.

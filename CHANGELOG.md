@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`omni dual task reopen <task> --reason …` (O8).** Following Orca, where only the user reopens the same Task and a fresh series starts at zero, a person on a terminal (the task id typed back; no MCP tool) reopens a failed task whose automatic correction is refused. It grants one user-directed correction (`budget_class: user`) and restarts the attempt and budget series, while every earlier attempt stays in the ledger (`task.recovery.reopened`). `next_action` for an exhausted or unclassified failure is now `relay_failure_to_human` with the session left open, instead of blocking it.
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
+### Fixed
+- **No more orphaned dual daemons.** In omni-p8-test, a daemon lived on for two days beside its successor:
+  - It had no lock, no discovery file and no port, so `omni dual daemon stop` could not reach it.
+  - It could still append to the ledger.
+
+  Now:
+  - A daemon that no longer holds its workspace lock refuses every ledger append, logs `daemon.lock.lost` and shuts down. It checks every 5 s.
+  - The daemon process exits once it has stopped, or 60 s after a shutdown that hangs.
+  - `omni dual daemon stop` also stops any other omni daemon of the same workspace: SIGTERM, then SIGKILL after 3 s.
+
 ### Changed
 - **Role Binding editor: roles follow the binding, workers can be added and removed, and Apply really applies.**
   - **Tabs.** The editor shows a tab for every role the project has, instead of the fixed Orchestrator / Worker 01 / Reviewer tabs.

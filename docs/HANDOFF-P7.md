@@ -14,7 +14,7 @@
 >   5. Bootstrap LANDING-4 with one message; send nothing else until the orchestrator answers. Contradicting messages once blocked a session.
 >   6. Watch `.omni/runs/dual-authority/events.ndjson` and `.omni/runtime/dual/daemon.log`.
 > - **Open omni items, in order.**
->   1. An orphaned daemon survived `daemon stop`. Make a daemon that loses its lock exit.
+>   1. ~~An orphaned daemon survived `daemon stop`.~~ Fixed 2026-11-18. A daemon that loses its lock stops writing and exits, the entrypoint exits once stopped, and `daemon stop` sweeps orphans.
 >   2. F17 phase 2: a dev server for the UI gate, so it sees JS/3D. Today it measures the no-JS state.
 >   3. Reopening an already-`BLOCKED` session.
 >   4. Carrying answered context replies into a new attempt.

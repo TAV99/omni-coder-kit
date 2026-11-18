@@ -26,8 +26,11 @@ function parseArguments(argv) {
     return null;
 }
 
-function createDaemonServerOptions({ workspaceRoot, authorityStore, orchestrator }) {
+function createDaemonServerOptions({ workspaceRoot, authorityStore, orchestrator, env = process.env }) {
+    // How often the daemon checks it still holds its lock (default 5 s); tests shorten it.
+    const lockCheckMs = Number(env.OMNI_DUAL_LOCK_CHECK_MS);
     return {
+        ...(Number.isInteger(lockCheckMs) && lockCheckMs > 0 ? { lockCheckMs } : {}),
         workspaceRoot,
         authorityStore,
         orchestrator,
@@ -49,7 +52,14 @@ function createExecutableOrchestrator({ workspaceRoot, authorityStore, agyProjec
     return { orchestrator, discussionHost };
 }
 
-async function runDaemon(argv = process.argv.slice(2)) {
+// P8 orphaned daemon: a stopped daemon must not live on. Node keeps a process
+// alive while any handle remains (a timer, a child, a socket), so the process
+// exits once the daemon has stopped. A shutdown that hangs exits after a deadline
+// (as Orca's orcad does).
+const SHUTDOWN_DEADLINE_MS = 60_000;
+
+async function runDaemon(argv = process.argv.slice(2), { exit = (code) => process.exit(code), shutdownDeadlineMs = SHUTDOWN_DEADLINE_MS,
+    serverOptions = {} } = {}) {
     const rawWorkspace = parseArguments(argv);
     if (!rawWorkspace) {
         process.stderr.write('omni-daemon: invalid or missing arguments\nUsage: omni-daemon --workspace <path>\n');
@@ -90,11 +100,11 @@ async function runDaemon(argv = process.argv.slice(2)) {
 
     let daemon;
     try {
-        daemon = await startDaemonServer(createDaemonServerOptions({
+        daemon = await startDaemonServer({ ...createDaemonServerOptions({
             workspaceRoot: canonicalWorkspace,
             authorityStore,
             orchestrator,
-        }));
+        }), ...serverOptions });
     } catch (err) {
         if (discussionHost) await discussionHost.closeAll();
         process.stderr.write(`omni-daemon fatal error [${err.code || 'ERR'}]: ${err.message}\n`);
@@ -103,8 +113,18 @@ async function runDaemon(argv = process.argv.slice(2)) {
     }
 
     let shutdownInProgress = null;
+    let deadline = null;
+    function armDeadline() {
+        if (deadline) return;
+        deadline = setTimeout(() => {
+            process.stderr.write(`omni-daemon: shutdown exceeded ${shutdownDeadlineMs}ms — exiting\n`);
+            exit(1);
+        }, shutdownDeadlineMs);
+        deadline.unref?.();
+    }
     function handleShutdown() {
         if (!shutdownInProgress) {
+            armDeadline();
             shutdownInProgress = daemon.close().catch((err) => {
                 process.stderr.write(`omni-daemon shutdown error: ${err.message}\n`);
             });
@@ -115,25 +135,39 @@ async function runDaemon(argv = process.argv.slice(2)) {
     process.on('SIGINT', handleShutdown);
     process.on('SIGTERM', handleShutdown);
 
+    // A stop that does not come from a signal (daemon.stop over HTTP, idle timeout,
+    // lost lock) gets the same deadline once it starts.
+    daemon.stopping?.then?.(armDeadline);
     try {
         await daemon.stopped;
     } finally {
         process.removeListener('SIGINT', handleShutdown);
         process.removeListener('SIGTERM', handleShutdown);
-        if (discussionHost) await discussionHost.closeAll();
+        if (discussionHost) {
+            try { await discussionHost.closeAll(); } catch { /* exiting anyway */ }
+        }
+        if (deadline) clearTimeout(deadline);
     }
+    return true;
 }
 
-if (require.main === module) {
-    runDaemon().catch((err) => {
+// The entrypoint exits once the daemon stops, so no lingering handle keeps a
+// lockless daemon alive. Embedders of runDaemon keep their own process.
+function main() {
+    // Only a daemon that ran can linger; argument and startup errors end as before.
+    return runDaemon().then((ran) => { if (ran) process.exit(process.exitCode ?? 0); }, (err) => {
         process.stderr.write(`omni-daemon fatal error: ${err.message}\n`);
-        process.exitCode = 1;
+        process.exit(1);
     });
 }
+
+if (require.main === module) main();
 
 module.exports = {
     createDaemonServerOptions,
     createExecutableOrchestrator,
     runDaemon,
+    main,
     parseArguments,
+    SHUTDOWN_DEADLINE_MS,
 };
