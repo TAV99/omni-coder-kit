@@ -358,6 +358,21 @@ const PHASES = [
     does: ['Chạy squad thật (orchestrator codex, worker claude sonnet, reviewer codex) trên một landing page 4 task', 'Mỗi lỗi lộ ra thành một bản sửa có test, xanh cả khi tải', 'Đối chiếu Orca trước khi thiết kế phần khó'],
     expect: ['LANDING-4 VERIFIED trong một phiên, không cần can thiệp tay', 'Không còn phiên BLOCKED vì lỗi omni'],
   },
+  {
+    id: 'P9', name: 'Vai mới: reviewer chuyên môn, designer', status: 'todo',
+    result: 'Thêm vai theo nhu cầu (reviewer-ui, designer, …) mà không phải sửa engine mỗi lần',
+    steps: [
+      ['Viết spec', 'done', 'docs/SPEC-SQUAD-ROLES.md · chờ duyệt D1–D4'],
+      ['Điều kiện trước khi code', 'todo', 'LANDING-4 VERIFIED · thử M3 trên phiên thật · sửa daemon mồ côi'],
+      ['R0 · kind + slot cho vai thêm', 'todo', 'role kind/focus/applies_to · binding roles.extra · template vai'],
+      ['R1 · nhiều reviewer trong qc', 'todo', 'chạy lần lượt, bỏ qua vai không áp dụng, verdict gộp'],
+      ['R1 UI · Thêm vai trên omni ui', 'todo', 'chọn từ các file vai chưa gắn'],
+      ['R2 · specialist (designer, test writer)', 'todo', 'task trong plan nêu role; dùng lại máy chạy worker'],
+      ['Chạy thật', 'todo', 'một task UI qua reviewer + reviewer-ui · một cặp design → build'],
+    ],
+    does: ['Mỗi vai mới là một bản của một kind engine đã biết chạy (reviewer, specialist)', 'Vai mô tả bằng file YAML: focus, applies_to, skill riêng, model riêng', 'Bàn giao vẫn bằng artifact và verdict, không cho vai nói chuyện trực tiếp'],
+    expect: ['Project cũ chạy y như trước', 'Task backend không tốn lượt review UI', 'Designer và reviewer-ui chọn CLI/model như mọi vai'],
+  },
 ];
 
 // ---- Render ----
