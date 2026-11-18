@@ -1,6 +1,12 @@
 # SPEC — new kinds of roles in the squad (specialist reviewers, designer)
 
-Status: draft for review (2026-11-18). Nothing here is coded yet.
+Status: approved (2026-11-18). The user took every recommendation in §7:
+- D1: reviewers run one after another, stopping at the first NEEDS_FIX.
+- D2: `reviewer-ui` runs only on UI tasks.
+- D3: specialists are named per task in the plan.
+- D4: omni ships template roles, and users may write their own.
+
+Nothing here is coded yet.
 
 **Gate before coding.** All three of these must be done first:
 - LANDING-4 VERIFIED in one session;
@@ -140,7 +146,7 @@ Each step is a commit with `node:test` cases that fail before it, and must be gr
      - an unbound role in a plan is refused.
 5. **Live check.** In omni-p8-test or a fresh project: one UI task reviewed by `reviewer` and `reviewer-ui`, and one design → build pair.
 
-## 7. Decisions for the user
+## 7. Decisions (approved 2026-11-18: the recommended option each time)
 
 - **D1.** Reviewers run in order and stop at the first NEEDS_FIX (cheaper, recommended), or all run every time (more findings per round).
 - **D2.** `reviewer-ui` runs only on UI tasks, by file globs or UI measurement (recommended), or on every task.
