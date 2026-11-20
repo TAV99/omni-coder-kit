@@ -58,7 +58,12 @@ function createExecutableOrchestrator({ workspaceRoot, authorityStore, agyProjec
 // (as Orca's orcad does).
 const SHUTDOWN_DEADLINE_MS = 60_000;
 
-async function runDaemon(argv = process.argv.slice(2), { exit = (code) => process.exit(code), shutdownDeadlineMs = SHUTDOWN_DEADLINE_MS,
+// At the deadline the graceful path has already failed. P8 LANDING-4: with the libuv
+// threadpool wedged, process.exit itself hung (Node joins the threadpool on exit), so
+// the deadline kills the process outright.
+const hardExit = () => process.kill(process.pid, 'SIGKILL');
+
+async function runDaemon(argv = process.argv.slice(2), { exit = hardExit, shutdownDeadlineMs = SHUTDOWN_DEADLINE_MS,
     serverOptions = {} } = {}) {
     const rawWorkspace = parseArguments(argv);
     if (!rawWorkspace) {
@@ -117,7 +122,7 @@ async function runDaemon(argv = process.argv.slice(2), { exit = (code) => proces
     function armDeadline() {
         if (deadline) return;
         deadline = setTimeout(() => {
-            process.stderr.write(`omni-daemon: shutdown exceeded ${shutdownDeadlineMs}ms — exiting\n`);
+            process.stderr.write(`omni-daemon: shutdown exceeded ${shutdownDeadlineMs}ms — killing this process\n`);
             exit(1);
         }, shutdownDeadlineMs);
         deadline.unref?.();

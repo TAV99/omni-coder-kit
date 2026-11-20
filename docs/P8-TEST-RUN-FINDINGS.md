@@ -204,3 +204,7 @@ Chromium (F17) before `session.verified` at 04:02.
   - The daemon probes its own fs every 30 s. After two probes unanswered within 20 s it logs `daemon.io.wedged` and stops, and the entrypoint deadline makes it exit, so the lease lapses into a classified harness failure.
   - `session.block` is refused while any lease is active (`DUAL_SESSION_BLOCK_LEASE_ACTIVE`), and the controller workflow says so.
 - **Not fixed:** the exact libuv trigger. The next run will show whether one verification per worker run removes it.
+- **Found while recovering the run:**
+  - The wedged daemon did not exit after `daemon stop`, nor after SIGTERM. The log shows `shutdown exceeded 60000ms — exiting`, so the deadline fired, but `process.exit` itself hung, because Node joins the threadpool on exit.
+  - The deadline now SIGKILLs its own process.
+  - The daemon was killed by hand, and session 46e7d119 was archived to `dual-history/` with its attempt workspace intact.
