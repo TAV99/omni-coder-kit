@@ -186,3 +186,21 @@ Chromium (F17) before `session.verified` at 04:02.
     - **Exit.** The entrypoint exits once a daemon that ran has stopped, and after a 60 s deadline when the shutdown hangs.
     - **Stop reaches orphans.** `omni dual daemon stop` also stops the other `omni-daemon.js --workspace <root>` processes of the workspace: SIGTERM, then SIGKILL after 3 s. It leaves alone the daemon it just stopped, which exits on its own.
   - **Tests.** `test/dual-daemon-orphans.test.js`, including the real entrypoint exiting after a stop and after its runtime dir is removed.
+
+## LANDING-4, session 46e7d119 (2026-11-20): review hung, controller blocked the session
+
+- **What happened.**
+  - Bootstrap, coverage reconnaissance, the worker's context questions (four questions, answered by context reply), scout and implement all ran cleanly. Implement wrote 1035 lines of Playwright tests in 5.4 min, and phase meta recorded `resolved_model: claude-sonnet-5-5`, so M2 works live.
+  - The worker review was split into five chunks. Chunks 1–3 returned APPROVE, and chunk 4 got its APPROVE response at 06:31:16Z.
+  - Then the daemon went silent: no chunk-4 evidence and no chunk 5. It had no child process and 0% CPU, while lease renewals went on.
+  - At 06:41Z the controller called `session.blocked` with that lease still active, so the attempt became terminal.
+- **Diagnosis**, from the inspector of the live daemon and `sample`:
+  - The libuv threadpool was wedged. `fs.promises.stat('/')` and `dns.lookup('localhost')` inside the daemon never answered, and a `FSReqPromise` stayed pending, while `setImmediate` ran and all four libuv workers sat idle in `uv_cond_wait`.
+  - The turn watchdog had already logged `turn-complete` for chunk 4, so nothing watched the wedged step.
+  - The load behind it: `check()` re-hashed the private `node_modules` (313 MB, 16,831 files, about 8 s with a ledger `derive()` every 50 files) before and after every relay call and before every spawn. That is about nine times per review chunk, and it was also the silent ~28 s after every chunk.
+  - 40 back-to-back fingerprints in a separate process did not wedge, so the exact trigger is still unknown.
+- **Fixes:**
+  - The private dependencies are verified once at the start and once after each worker run (relay dispatch, implement, final collection) instead of in every check.
+  - The daemon probes its own fs every 30 s. After two probes unanswered within 20 s it logs `daemon.io.wedged` and stops, and the entrypoint deadline makes it exit, so the lease lapses into a classified harness failure.
+  - `session.block` is refused while any lease is active (`DUAL_SESSION_BLOCK_LEASE_ACTIVE`), and the controller workflow says so.
+- **Not fixed:** the exact libuv trigger. The next run will show whether one verification per worker run removes it.

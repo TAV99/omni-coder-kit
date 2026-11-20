@@ -170,7 +170,9 @@ Rules:
 
 ### Durable failures and session blocking
 
-When an attempt limit is exhausted (attempt 3 failed) or an unrecoverable blocker occurs, the session must be durably blocked rather than looping endlessly:
+Never block while a task holds an active lease, even if it looks stuck: a stalled turn, a wedged daemon or a lost host settles into a classified failure through the turn watchdog, the daemon's I/O watchdog or the lease expiry, and the daemon refuses the block (`DUAL_SESSION_BLOCK_LEASE_ACTIVE`). Tell the user what you observe and wait. `BLOCKED` is terminal: the attempt's work cannot be resumed.
+
+When an attempt limit is exhausted (attempt 3 failed) or an unrecoverable blocker occurs and no lease is active, the session must be durably blocked rather than looping endlessly:
 ```json
 {
   "workspace_root": "<current canonical workspace>",

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
 ### Fixed
+- **A review can no longer hang silently, and a running task can no longer be blocked into a dead end.**
+  - **What happened.** In omni-p8-test, LANDING-4's review stalled after its fourth chunk. The daemon's I/O threadpool was wedged while its lease kept renewing, and the controller then blocked the session, losing the attempt.
+  - **Less I/O.** The worker's private `node_modules` (313 MB) is now verified once after each worker run instead of about nine times per review chunk. That also removes a silent ~28 s pause after every chunk.
+  - **Self-check.** A daemon whose own file-system probe stops answering logs `daemon.io.wedged` and stops, so the task fails into the normal harness retry instead of hanging.
+  - **No block mid-run.** `session.block` is refused while a task holds an active lease.
 - **No more orphaned dual daemons.** In omni-p8-test, a daemon lived on for two days beside its successor:
   - It had no lock, no discovery file and no port, so `omni dual daemon stop` could not reach it.
   - It could still append to the ledger.
