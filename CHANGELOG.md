@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
 ### Fixed
+- **An Antigravity (agy) worker now runs LANDING-4-sized tasks.**
+  - **Worker CLI switch while the daemon runs.** Switching worker-1's CLI no longer starts the old CLI with the new model; the worker runtime is read from the binding on every run.
+  - **Empty replies.** A worker reply that is empty or not a reply envelope, for example after the worker was denied a read outside its workspace, is nudged (at most twice) instead of failing the phase.
+  - **Turn time.** A discussion turn may last up to 300 s, and agy turns default to 270 s, so a scout that reads the workspace and runs its checks is no longer cut off at 110 s.
+  - **Timed-out turns settle.** A run that ends `OUTCOME_UNKNOWN` after its timed-out turns were killed now settles on the ledger's exit evidence and counts as a harness failure, instead of leaving the task stuck in `NEEDS_PROCESS_EVIDENCE`.
 - **A review can no longer hang silently, and a running task can no longer be blocked into a dead end.**
   - **What happened.** In omni-p8-test, LANDING-4's review stalled after its fourth chunk. The daemon's I/O threadpool was wedged while its lease kept renewing, and the controller then blocked the session, losing the attempt.
   - **Less I/O.** The worker's private `node_modules` (313 MB) is now verified once after each worker run instead of about nine times per review chunk. That also removes a silent ~28 s pause after every chunk.

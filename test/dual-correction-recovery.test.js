@@ -341,3 +341,22 @@ test('a watchdog stall on a run whose lease expired is a harness lease loss once
         assert.deepEqual(classifyFailure(live), { category: 'unknown', phase: 'unclassified' });
     }
 });
+
+// P8 LANDING-4 (2026-11-21): two timed-out agy scout calls ended the run OUTCOME_UNKNOWN.
+test('a worker turn that timed out into OUTCOME_UNKNOWN is a harness failure unless its finalization is unsettled', () => {
+    assert.deepEqual(classifyFailure(task('OUTCOME_UNKNOWN')), { category: 'harness', phase: 'worker_launch' });
+    const unsettled = task('OUTCOME_UNKNOWN');
+    unsettled.finalization = { settled: false, stage: 'unknown', recovery: 'NEEDS_PROCESS_EVIDENCE' };
+    assert.deepEqual(classifyFailure(unsettled), { category: 'unknown', phase: 'unclassified' });
+});
+
+test('ledger exit evidence settles a watchdog stop or a timed-out turn, never a live child', () => {
+    const { quiescentByLedger } = require('../lib/dual/isolated-authority');
+    const exited = [{ state: 'exited', pid: 1, exit_code: 0 }, { state: 'exited', pid: 2, exit_code: null }];
+    for (const code of ['DUAL_TURN_STALLED', 'DUAL_NO_WRITE_PROGRESS', 'OUTCOME_UNKNOWN']) {
+        assert.equal(quiescentByLedger({ code, discussionQuiescent: false }, exited), true, code);
+        assert.equal(quiescentByLedger({ code, discussionQuiescent: false }, [...exited, { state: 'started', pid: 3 }]), false, code);
+    }
+    assert.equal(quiescentByLedger({ code: 'RESULT_MALFORMED', discussionQuiescent: false }, exited), false);
+    assert.equal(quiescentByLedger({ code: 'RESULT_MALFORMED' }, exited), true, 'a quiescent discussion needs no ledger proof');
+});

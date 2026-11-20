@@ -575,3 +575,22 @@ test('shared discussion adapters run in the workspace root for every runtime (P7
     assert.equal(typeof real.agy.invoke, 'function');
     assert.equal(typeof real.codex.invoke, 'function');
 });
+
+// P8 LANDING-4 (2026-11-21): worker-1 switched from claude to agy while the daemon ran;
+// the next run started the claude CLI with the agy model. The worker slot follows the binding.
+test('without an explicit runtime the shared worker slot follows the binding on every use', (t) => {
+    const { sharedDiscussionAdapters } = require('../lib/dual/daemon-server');
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'omni-worker-slot-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, '.omni'), { recursive: true });
+    const manifest = (workerRuntime) => fs.writeFileSync(path.join(root, '.omni', 'manifest.json'), JSON.stringify({ workerRuntime }));
+    const made = [];
+    const adapters = sharedDiscussionAdapters({ workspaceRoot: root, orchestratorRuntime: 'codex',
+        workerSlot: (runtime) => { made.push(runtime); return { runtime }; }, orchestratorSlot: () => ({ runtime: 'codex' }) });
+    manifest('claude');
+    assert.equal(adapters.agy.runtime, 'claude');
+    assert.equal(adapters.agy.runtime, 'claude');
+    manifest('agy');
+    assert.equal(adapters.agy.runtime, 'agy');
+    assert.deepEqual(made, ['claude', 'agy'], 'one adapter per runtime, reused');
+});

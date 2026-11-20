@@ -208,3 +208,23 @@ Chromium (F17) before `session.verified` at 04:02.
   - The wedged daemon did not exit after `daemon stop`, nor after SIGTERM. The log shows `shutdown exceeded 60000ms — exiting`, so the deadline fired, but `process.exit` itself hung, because Node joins the threadpool on exit.
   - The deadline now SIGKILLs its own process.
   - The daemon was killed by hand, and session 46e7d119 was archived to `dual-history/` with its attempt workspace intact.
+
+## LANDING-4 with an agy worker, session 1e06e19c (2026-11-21)
+
+The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude was out of quota. The controller stopped the daemon and archived the waiting session `06ca1786` as pristine. The hook rightly stopped it from editing the binding itself, so the user ran setup. Three attempts then failed on omni issues:
+
+1. **`DUAL_DISCUSSION_SEED_FAILED`: the Claude CLI was started with a gemini model.**
+   - `createDaemonDiscussionHost` resolved the worker runtime once, when the daemon started (claude at the time), but read the model on every run.
+   - Fix: without an explicit runtime, the isolated slot and the shared worker adapter follow the binding on every use, with one adapter cached per runtime.
+2. **`RESULT_MALFORMED`: agy ended its scout with an empty reply.**
+   - agy read the workspace and ran typecheck and tests. Then it tried to read `turn-progress.ndjson` outside its workspace, was refused (isolation working as designed), and ended the turn with an empty `response`.
+   - The relay rejects such a reply before it becomes a message, so the phase failed at once, without the bounded nudges a malformed body gets.
+   - Fix: a rejected reply is nudged too. The nudge first records a reply that closes the open question (questions and replies must alternate), then asks for the full phase JSON. It is nudged at most twice.
+3. **`OUTCOME_UNKNOWN`: both agy scout calls timed out.**
+   - The discussion turn limit was 110 s under a 120 s ceiling. The same scout had taken 128 s in attempt 2.
+   - Fix: the ceiling is now 300 s, and an agy discussion turn defaults to 270 s. Claude and Codex keep 110 s.
+4. **Attempt 3 left the session stuck in `NEEDS_PROCESS_EVIDENCE`.**
+   - Both agy calls were killed at the turn limit and recorded `exited` with `exit_code: null`.
+   - Only watchdog stops counted ledger exit evidence as quiescence, so the run never settled: the operation stayed active and the lease expired under the live daemon.
+   - Fix: `OUTCOME_UNKNOWN` joins the watchdog codes that settle on ledger exit evidence of every child. It is then classified as a harness failure (`worker_launch`), so the bounded harness retry takes over.
+   - The stuck session `1e06e19c` (source untouched) is archived and LANDING-4 is rerun on the fixed omni.

@@ -353,8 +353,23 @@ test('schema-invalid adapter observation supplies bounded redacted excerpt witho
         return true;
     });
     const view = await session.relay.inspect();
-    assert.equal(view.messages.length, 1);
+    // P8 LANDING-4: a rejected reply is nudged twice; each nudge first closes the open question.
+    assert.deepEqual(view.messages.map((m) => m.kind), ['question', 'reply', 'question', 'reply', 'question']);
+    assert.match(view.messages[2].body, /empty or not a reply envelope/);
     assert.equal(view.turns[0].raw_reply_excerpt.length, 1024);
+});
+
+// P8 LANDING-4 (2026-11-21): an agy worker ended its scout with an empty reply after a
+// denied read outside its workspace; the phase failed at once. One nudge now recovers it.
+test('an empty reply is nudged once and the next valid reply completes the phase', async (t) => {
+    const { session, calls, args } = await sessionFixture(t, { bodies: ['', '{"summary":"scouted"}'] });
+    const result = await runDiscussionPhase(args);
+    assert.deepEqual(result.result, { summary: 'scouted' });
+    assert.equal(result.malformedNudges, 1);
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].envelope.body, /Answer now with the complete phase JSON object/);
+    const view = await session.relay.inspect();
+    assert.deepEqual(view.messages.map((m) => m.kind), ['question', 'reply', 'question', 'reply']);
 });
 
 for (const repeated of [false, true]) {
