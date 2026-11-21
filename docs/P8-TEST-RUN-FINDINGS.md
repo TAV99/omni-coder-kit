@@ -238,3 +238,10 @@ The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude 
    - The runner measures changes against the original baseline, so it saw three files, and required the claim to match exactly.
    - The failure is unclassified, so the authority asked the user to reopen the task, and the orchestrator read it as the worker listing too few files.
    - Fix: a carried correction may leave carried files out of its claim. Every claimed file must still be measured, and every measured file must be claimed or carried.
+4. **The context replies of earlier attempts do not reach a new attempt.** Attempt 3 (started from the baseline after the reopen) asked the WebGL2/SwiftShader question attempt 2 had already asked and had answered. Its `worker-contract.json` holds the goal and the findings, but no earlier reply; the Chromium text seen in attempt 2 came from the goal. Cost: one extra context round trip per attempt. Open: give a correction the answered questions of the same plan revision.
+5. **After the reopen, attempt 3 was rejected (L4-F8, L4-F9) and the correction to attempt 4 was refused by the MCP tool schema.**
+   - The authority allows it: a reopen starts a new budget series after its base attempt.
+   - But `omni_dual_resume` capped `correction.expected_attempt` at 2, and status (`last_outcome`, `handoffRejection`) and the reject response capped `attempt` at 3.
+   - The orchestrator read the schema error as an exhausted budget and blocked the session (`BUDGET_EXHAUSTED`). BLOCKED has no way back, so session 4e90ce56 cannot continue; attempt 3's candidate is preserved.
+   - Fix: task attempts in the MCP server are bounded only by the authority (`TaskAttemptSchema`).
+   - Open: a human-only way to reopen a session blocked by mistake.

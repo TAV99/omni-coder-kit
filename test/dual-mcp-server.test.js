@@ -2802,6 +2802,11 @@ test('MCP status exposes pending question IDs and bodies for the controller', as
     taskInfo.lastOutcome = { attempt: 1, status: 'NEEDS_FIX', code: 'DUAL_QC_VALIDATION_FAILED', summary: 'Registered command exited 7' };
     const failed = await client.callTool({ name: 'omni_dual_status', arguments: { workspace_root: root, session_id: sessionId } });
     assert.deepEqual(failed.structuredContent.tasks['TASK-1'].last_outcome, taskInfo.lastOutcome);
+    // a reopened task reaches attempt 4 and status still reports it
+    taskInfo.lastOutcome = { ...taskInfo.lastOutcome, attempt: 4 };
+    const later = await client.callTool({ name: 'omni_dual_status', arguments: { workspace_root: root, session_id: sessionId } });
+    assert.notEqual(later.isError, true);
+    assert.equal(later.structuredContent.tasks['TASK-1'].last_outcome.attempt, 4);
 });
 
 test('MCP resume delivers controller reply once before resuming worker task', async (t) => {
@@ -2846,6 +2851,31 @@ test('MCP resume requests an acknowledged bounded correction before restarting a
     assert.equal(calls[0][0], 'correct');
     assert.equal(calls[1][0], 'session.resume');
     assert.equal(calls[1][1].task_id, 'TASK-1');
+});
+
+// omni-p8-test LANDING-4: after a user reopen, attempt 3 failed and the correction to
+// attempt 4 was refused by the tool schema (expected_attempt <= 2) though the authority allowed it.
+test('MCP resume and reject accept attempts past three after a reopen; the authority bounds them', async (t) => {
+    const { createOmniDualMcpServer, ResumeInputSchema } = await import('../lib/dual/mcp-server.mjs');
+    const calls = [], sessionId = 'reopen-session';
+    const server = createOmniDualMcpServer({ workspaceRoot: process.cwd(), createClient: () => ({
+        async health() { return { status: 'healthy', workspace_root: process.cwd(), session_id: sessionId }; },
+        async correctTask(id, correction) { calls.push(['correct', id, correction]); return { acknowledged: true, attempt: 4 }; },
+        async request(method, payload) { calls.push([method, payload]); return { session_id: sessionId, state: 'EXECUTING', resumed: true }; },
+    }) });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
+    await server.connect(st); await client.connect(ct);
+    t.after(async () => { await client.close(); await server.close(); });
+    const result = await client.callTool({ name: 'omni_dual_resume', arguments: {
+        workspace_root: process.cwd(), session_id: sessionId,
+        correction: { task_id: 'TASK-1', plan_revision: 1, request_id: 'fix-3', expected_attempt: 3, reason: 'Fix L4-F8 and L4-F9.' },
+    } });
+    assert.notEqual(result.isError, true, JSON.stringify(result.content));
+    assert.deepEqual(calls.map((call) => call[0]), ['correct', 'session.resume']);
+    assert.equal(calls[0][2].expected_attempt, 3);
+    assert.equal(ResumeInputSchema.safeParse({ workspace_root: '/w', session_id: 's', correction: { task_id: 'TASK-1', plan_revision: 1,
+        request_id: 'fix-0', expected_attempt: 0, reason: 'x' } }).success, false, 'attempts start at one');
 });
 
 test('MCP recovery resumes only after evidenced recovery, never while a process remains uncertain', async (t) => {
