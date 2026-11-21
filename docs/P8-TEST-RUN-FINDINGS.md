@@ -244,4 +244,4 @@ The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude 
    - But `omni_dual_resume` capped `correction.expected_attempt` at 2, and status (`last_outcome`, `handoffRejection`) and the reject response capped `attempt` at 3.
    - The orchestrator read the schema error as an exhausted budget and blocked the session (`BUDGET_EXHAUSTED`). BLOCKED has no way back, so session 4e90ce56 cannot continue; attempt 3's candidate is preserved.
    - Fix: task attempts in the MCP server are bounded only by the authority (`TaskAttemptSchema`).
-   - Open: a human-only way to reopen a session blocked by mistake.
+   - Fixed: `omni dual session unblock --reason …` (human-only, TTY, session id prefix typed back) returns a block taken while EXECUTING to EXECUTING when no lease is active (`session.unblocked`).

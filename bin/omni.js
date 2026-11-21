@@ -196,6 +196,12 @@ dual.command('task').description('Thao tác của người dùng trên một tas
     .requiredOption('--reason <text>', 'Vì sao mở lại')
     .action((taskId, options) => require('../lib/commands/dual').handleDualTaskReopen(taskId, options));
 
+dual.command('session').description('Thao tác của người dùng trên phiên Dual')
+    .command('unblock')
+    .description('Gỡ block mà controller đặt khi đang EXECUTING (phiên quay lại EXECUTING); cần gõ trên terminal')
+    .requiredOption('--reason <text>', 'Vì sao gỡ block')
+    .action((options) => require('../lib/commands/dual').handleDualSessionUnblock(options));
+
 dual.command('block')
     .description('Ghi durable blocker và dừng session Dual')
     .requiredOption('--reason <text>', 'Lý do block')

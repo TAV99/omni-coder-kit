@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **`omni dual task reopen <task> --reason …` (O8).** Following Orca, where only the user reopens the same Task and a fresh series starts at zero, a person on a terminal (the task id typed back; no MCP tool) reopens a failed task whose automatic correction is refused. It grants one user-directed correction (`budget_class: user`) and restarts the attempt and budget series, while every earlier attempt stays in the ledger (`task.recovery.reopened`). `next_action` for an exhausted or unclassified failure is now `relay_failure_to_human` with the session left open, instead of blocking it.
+- **`omni dual session unblock --reason …`.** A person on a terminal (the session id prefix typed back; no MCP tool, and the hook denies it to agents) lifts a block the controller took while EXECUTING, when no lease is active. The session returns to EXECUTING with every task's history intact (`session.unblocked`, bound to the lifted blocker code). As in Orca, only explicit human resolution unblocks (omni-p8-test LANDING-4: an omni bug made a valid correction look budget-exhausted).
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
 ### Fixed
