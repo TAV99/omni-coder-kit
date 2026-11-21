@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
 ### Fixed
+- **A carried-forward correction no longer fails on its own carried files.** A correction that starts from the previous candidate may leave the carried files it did not touch out of `modified_files`; any other mismatch with the measured changes is still refused (omni-p8-test LANDING-4 attempt 2).
 - **An Antigravity (agy) worker now runs LANDING-4-sized tasks.**
   - **Worker CLI switch while the daemon runs.** Switching worker-1's CLI no longer starts the old CLI with the new model; the worker runtime is read from the binding on every run.
   - **Empty replies.** A worker reply that is empty or not a reply envelope, for example after the worker was denied a read outside its workspace, is nudged (at most twice) instead of failing the phase.

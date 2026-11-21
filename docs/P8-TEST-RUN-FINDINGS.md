@@ -228,3 +228,13 @@ The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude 
    - Only watchdog stops counted ledger exit evidence as quiescence, so the run never settled: the operation stayed active and the lease expired under the live daemon.
    - Fix: `OUTCOME_UNKNOWN` joins the watchdog codes that settle on ledger exit evidence of every child. It is then classified as a harness failure (`worker_launch`), so the bounded harness retry takes over.
    - The stuck session `1e06e19c` (source untouched) is archived and LANDING-4 is rerun on the fixed omni.
+
+## LANDING-4 with an agy worker, session 4e90ce56 (2026-11-21)
+
+1. **Attempt 1 ran cleanly.** agy asked one context question (Chromium for Playwright), the orchestrator answered, and the reply reached the resumed attempt. The handoff held the three allowed files. The orchestrator's own review rejected it with seven test-harness findings (L4-F1..F7).
+2. **The independent reviewer ran beside the orchestrator's review and was wasted.** It started on attempt 1 at handoff. The orchestrator rejected the attempt 75 s later, so the reviewer's result belonged to a superseded attempt and was refused as `DUAL_REVIEW_INPUT_INVALID`. No budget is lost (the reviewer role sets no `max_turns`), but about 2 minutes of reviewer time are. Open: stop a running review when its attempt is rejected, recorded as superseded and not counted against the budget.
+3. **Attempt 2 failed `DUAL_ISOLATED_EVIDENCE_INVALID` although the worker was right.**
+   - The correction carried attempt 1's candidate (all three files) forward. agy fixed only `tests/landing.spec.ts` and claimed only that file.
+   - The runner measures changes against the original baseline, so it saw three files, and required the claim to match exactly.
+   - The failure is unclassified, so the authority asked the user to reopen the task, and the orchestrator read it as the worker listing too few files.
+   - Fix: a carried correction may leave carried files out of its claim. Every claimed file must still be measured, and every measured file must be claimed or carried.

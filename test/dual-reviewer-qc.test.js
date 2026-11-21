@@ -73,9 +73,11 @@ async function handoff(t, { beforeRun, onImplement, taskIds = ['TASK-1'], sessio
             alternatives_considered: [{ option: 'Edit existing', tradeoff: 'small' }, { option: 'New file', tradeoff: 'unnecessary' }],
             failure_modes: ['wrong return value'] };
         else if (prompt.includes('implement phase')) {
-            onImplement?.({ cwd: invocation.cwd, file, spec, prompt });
-            fs.writeFileSync(path.join(invocation.cwd, file), 'module.exports = 2;\n');
-            payload = { ...common, status: 'SUCCESS', modified_files: [file],
+            // onImplement may return { touched: [] }: the files this attempt changed and claims.
+            const override = onImplement?.({ cwd: invocation.cwd, file, spec, prompt });
+            const touched = override?.touched ?? [file];
+            for (const name of touched) fs.writeFileSync(path.join(invocation.cwd, name), override?.content ?? 'module.exports = 2;\n');
+            payload = { ...common, status: 'SUCCESS', modified_files: touched,
                 command_outputs: [{ command: `node --check ${file}`, exit_code: 0, output: '' }], unverified_items: [],
                 self_review: { checks: ['scope', 'syntax', 'value'], remaining_risks: [] } };
         } else payload = { ...common, recommendation: 'APPROVE', risk_level: 'LOW', findings: [],
@@ -331,6 +333,33 @@ test('a QC NEEDS_FIX correction starts from the previous candidate, not the base
     const { collectTaskResult } = require('../lib/dual/task-workspace');
     const collected = collectTaskResult({ workspaceRoot: f.root, reference: task.isolatedWorkspace.reference, readOnly: true });
     assert.deepEqual(collected.changes.map((change) => [change.path, change.kind]), [['index.js', 'modified']]);
+});
+
+test('a carried correction may leave carried files it did not touch out of its claim, never other files (LANDING-4)', async (t) => {
+    let attempt = 0, claim, content;
+    const f = await handoff(t, { onImplement: () => (attempt += 1) === 1 ? undefined : { touched: claim, content } });
+    const settleNeedsFix = async () => {
+        const task = f.store.derive().tasks['TASK-1'];
+        const result = await runReviewerQc({ workspaceRoot: f.root, authorityStore: f.store, taskId: 'TASK-1', config: CONFIG,
+            spawnImpl: fakeSpawn(() => ({ stdout: claudeVerdict(f.spec, 'NEEDS_FIX',
+                [{ file: 'index.js', line: 1, description: 'Must return a string.', severity: 'ERROR' }]) })) });
+        settleReviewVerdict({ workspaceRoot: f.root, authorityStore: f.store, taskId: 'TASK-1', verdict: result.verdict,
+            attempt: task.isolatedHandoff.attempt, config: CONFIG });
+    };
+    await settleNeedsFix();
+    // attempt 2 leaves the carried index.js as attempt 1 wrote it and claims nothing
+    claim = [];
+    const [second] = await f.adapter.runTask(f.store.derive());
+    assert.equal(second.status, 'AWAITING_CODEX_QC');
+    const task = f.store.derive().tasks['TASK-1'];
+    const { collectTaskResult } = require('../lib/dual/task-workspace');
+    assert.deepEqual(collectTaskResult({ workspaceRoot: f.root, reference: task.isolatedWorkspace.reference, readOnly: true })
+        .changes.map((change) => change.path), ['index.js'], 'the handoff still carries the measured change');
+    // a claim naming a file the workspace does not show changed is still refused
+    await settleNeedsFix();
+    claim = ['index.js'];
+    content = 'module.exports = 1;\n';
+    await assert.rejects(f.adapter.runTask(f.store.derive()), { code: 'DUAL_ISOLATED_EVIDENCE_INVALID' });
 });
 
 test('a harness or unknown failure still corrects from the baseline (O6)', () => {
