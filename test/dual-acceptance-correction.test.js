@@ -799,3 +799,53 @@ test('a session command check is run in every quality cycle and recorded for the
     assert.equal(gate.details.source, 'quality_cycle');
     assert.equal(last.verified, true, JSON.stringify(last));
 });
+
+// omni-p8-test LANDING-4 (2026-11-22): the post-integration review was BLOCKED
+// for a missing Lighthouse measurement; once the person supplied it, prepare
+// returned the consumed execution and the PASS review was refused as an
+// evidence conflict. A review that could not judge may be repeated.
+test('a blocked review of unchanged source may be repeated once evidence exists; a decided one stays immutable', async (t) => {
+    const workspaceRoot = createTempDir('dual-acc-rereview');
+    initGitRepo(workspaceRoot);
+    const authorityStore = createAuthorityStore(path.join(workspaceRoot, '.omni', 'sessions', 'test-sess-rereview'));
+    const daemon = await startDaemonServer({
+        ...createDaemonServerOptions({ workspaceRoot, authorityStore }),
+        trustedQualityRunner: createPassingTrustedQualityRunner(),
+        preflightRunner: mockPreflightRunner,
+        planArtifactVerifier: async (_root, p) => ({ plan_path: p.plan_path, plan_sha256: p.plan_sha256 }),
+    });
+    t.after(async () => {
+        await daemon.close();
+        fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    });
+    const client = createDaemonClient({ workspaceRoot, timeoutMs: 10000 });
+    const session = await client.beginSession({ workspace_root: workspaceRoot, mode: 'auto' });
+    await client.registerPlan(session.session_id, {
+        plan_path: '.omni/plan.json', plan_sha256: sha('plan'), acceptance_policy: sessionOnlyAcceptancePolicy(),
+        tasks: [{ task_id: 'task-1', title: 'Task 1', owner: 'codex', allowed_files: ['index.html'],
+            deny_patterns: ['.omni/**'], validation_commands: [{ program: 'node', args: ['--version'], cwd: '.' }] }],
+    });
+    const lease = authorityStore.acquireLease('task-1', 'codex');
+    authorityStore.append({ schema_version: 2, type: 'task.completed', task_id: 'task-1', owner: 'codex',
+        authority_state: 'TASK_VERIFIED', modified_files: ['index.html'], diff_fingerprint: sha('task1-diff'),
+        verdict: 'SUCCESS', verified_by: 'codex' });
+    authorityStore.releaseLease(lease.lease_id, 'test_task_completed');
+
+    const first = await client.prepareAcceptanceReview(session.session_id, 'task-1', 1);
+    assert.equal((await client.prepareAcceptanceReview(session.session_id, 'task-1', 1)).review_execution_id,
+        first.review_execution_id, 'an unconsumed execution is reused');
+    await client.submitAcceptanceReview(session.session_id, 'task-1', 1, { review_execution_id: first.review_execution_id,
+        check_results: [{ check_id: 'acceptance-task-1', status: 'BLOCKED', findings: ['Measurement missing'] }] });
+    assert.equal(authorityStore.derive().gates['acceptance-acceptance-task-1'].status, 'BLOCKED');
+
+    const second = await client.prepareAcceptanceReview(session.session_id, 'task-1', 1);
+    assert.notEqual(second.review_execution_id, first.review_execution_id);
+    const passed = await client.submitAcceptanceReview(session.session_id, 'task-1', 1, { review_execution_id: second.review_execution_id,
+        check_results: [{ check_id: 'acceptance-task-1', status: 'PASS', findings: ['Measurement supplied: within limits'] }] });
+    assert.equal(passed.status, 'PASSED');
+    assert.equal(authorityStore.derive().gates['acceptance-acceptance-task-1'].status, 'PASSED');
+    // A decided verdict stays immutable: prepare reuses the PASS execution.
+    assert.equal((await client.prepareAcceptanceReview(session.session_id, 'task-1', 1)).review_execution_id,
+        second.review_execution_id);
+    assert.equal(authorityStore.verifyIntegrity().valid, true);
+});
