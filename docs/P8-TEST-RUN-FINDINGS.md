@@ -245,3 +245,12 @@ The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude 
    - The orchestrator read the schema error as an exhausted budget and blocked the session (`BUDGET_EXHAUSTED`). BLOCKED has no way back, so session 4e90ce56 cannot continue; attempt 3's candidate is preserved.
    - Fix: task attempts in the MCP server are bounded only by the authority (`TaskAttemptSchema`).
    - Fixed: `omni dual session unblock --reason …` (human-only, TTY, session id prefix typed back) returns a block taken while EXECUTING to EXECUTING when no lease is active (`session.unblocked`).
+
+### LANDING-4 attempts 4–7 (2026-11-21/22)
+
+6. Unblock and the MCP fix worked live: attempt 4 was accepted with `expected_attempt: 3`. The resumed orchestrator first still had its old MCP server (started before 9d517aa); daemon restarts do not reach it. Open: the MCP server should notice it runs stale code, as the daemon does with `build_id`.
+7. Findings fell 9 → 3 (attempt 4) → 1 (attempt 6) → APPROVE (attempt 7).
+8. Attempt 5 failed `DUAL_DECISION_LOG_INVALID`: the agy worker logged values for five user-decided dimensions, against its prompt. Worker fault, correctly classified; it exhausted the automatic budget and needed a user reopen. Open: name the delegated dimensions explicitly in the worker prompt.
+9. After the reviewer approved attempt 7 the idle orchestrator was not woken; the user had to prompt it. Open.
+10. Status exceeded the 64 KiB client cap (previous attempts and executions of one task); fixed by summarizing task history in status.
+11. omni ui: its pane runs the orchestrator, not a shell, so after codex exits nothing can be typed; Start overwrote the saved Resume id with a fresh session. Open. `omni dual status` shows "Attempts : 0". Open.

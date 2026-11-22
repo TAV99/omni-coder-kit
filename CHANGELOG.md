@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One `omni ui` per project.** A second `omni ui` for the same project is refused while the first is alive (`.omni/runtime/ui/ui.lock`; a dead holder is taken over). Two orchestrators resumed the same conversation and drove one session at once.
 
 ### Fixed
+- **Status stays readable after many attempts.** Status responses summarize each task's replayed history (`previous_attempts` as attempt/status/code, `execution_count`) instead of carrying it whole; after seven LANDING-4 attempts the full history exceeded the client's 64 KiB cap and neither MCP nor the CLI could read the session (omni-p8-test).
 - **A reopened task can be corrected past attempt three.** The omni dual MCP tools no longer cap task attempts (resume `expected_attempt` at 2, status and reject `attempt` at 3); the authority's correction policy bounds them, and a reopen starts a new series (omni-p8-test LANDING-4).
 - **A carried-forward correction no longer fails on its own carried files.** A correction that starts from the previous candidate may leave the carried files it did not touch out of `modified_files`; any other mismatch with the measured changes is still refused (omni-p8-test LANDING-4 attempt 2).
 - **An Antigravity (agy) worker now runs LANDING-4-sized tasks.**
