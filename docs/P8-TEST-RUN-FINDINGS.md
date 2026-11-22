@@ -254,3 +254,4 @@ The user switched worker-1 to `agy / gemini-3.8-flash-high / high` while Claude 
 9. After the reviewer approved attempt 7 the idle orchestrator was not woken; the user had to prompt it. Open.
 10. Status exceeded the 64 KiB client cap (previous attempts and executions of one task); fixed by summarizing task history in status.
 11. omni ui: its pane runs the orchestrator, not a shell, so after codex exits nothing can be typed; Start overwrote the saved Resume id with a fresh session. Open. `omni dual status` shows "Attempts : 0". Open.
+12. Acceptance (2026-11-22): the first quality cycle failed `DUAL_QUALITY_SOURCE_DRIFT` and the controller's acceptance correction then failed `DUAL_ACCEPTANCE_CORRECTION_SCOPE_EXCEEDED`: the E2E validation rewrote `playwright-report/` and `test-results/`, and ignored files count as source by design. Fixed: test tool report directories are runtime paths; a correction that recorded them at start no longer counts them.

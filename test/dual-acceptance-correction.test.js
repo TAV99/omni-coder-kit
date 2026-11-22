@@ -413,6 +413,13 @@ test('acceptance correction lifecycle: start, authorization, bounded files, and 
     );
     fs.rmSync(path.join(workspaceRoot, 'escape.ignored'));
 
+    // Test tool reports the validation run itself rewrites are runtime output,
+    // not correction scope (omni-p8-test LANDING-4: every E2E run changed them).
+    for (const dir of ['playwright-report/data', 'test-results']) {
+        fs.mkdirSync(path.join(workspaceRoot, dir), { recursive: true });
+        fs.writeFileSync(path.join(workspaceRoot, dir, 'run.txt'), 'report\n');
+    }
+
     const completeRes = await client.completeAcceptanceCorrection(session.session_id, {
         summary: 'Fixed heading title in index.html',
     });
