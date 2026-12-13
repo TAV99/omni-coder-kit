@@ -1,0 +1,8 @@
+(version 1)
+(deny default)
+(allow sysctl-read file-read-metadata process-fork)
+(allow process-exec (literal (param "CARGO")) (literal (param "RUSTC")) (literal (param "CLANG")) (literal (param "LD")))
+(allow file-read* (literal "/private/etc/ssl/openssl.cnf") (literal "/") (subpath (param "ROOT")) (subpath (param "TOOLCHAIN")) (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/Library/Developer/CommandLineTools") (subpath "/Applications/Xcode.app/Contents/Developer") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/null"))
+(allow file-read* file-write* (subpath (param "OUT")) (literal "/dev/null"))
+(allow file-write* (literal (string-append (param "ROOT") "/Cargo.lock")))
+(allow file-read* (subpath (param "INDEX")) (subpath (param "CACHE")))

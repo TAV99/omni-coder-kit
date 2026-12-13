@@ -1,0 +1,41 @@
+[
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Lead",
+    "permission": "read",
+    "provider": "codex",
+    "role": "lead",
+    "scope": "src",
+    "skills": []
+  },
+  {
+    "connection": "cli",
+    "instructions": "Return a strict JSON object with a files array containing all three full sources. Never use Markdown fences.",
+    "model": "gemini-4-hydrogen-low",
+    "name": "Developer",
+    "permission": "edit",
+    "provider": "agy",
+    "role": "worker",
+    "scope": "src/index.ts",
+    "skills": [],
+    "edit_files": [
+      "src/pricing.ts"
+    ],
+    "create_files": [
+      "src/pricing/discount.ts"
+    ]
+  },
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Review",
+    "permission": "read",
+    "provider": "codex",
+    "role": "reviewer",
+    "scope": "src",
+    "skills": []
+  }
+]

@@ -1,0 +1,504 @@
+use omni_native::{client::request, default_team};
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Daemon(Child);
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn spawn(home: &Path) -> Daemon {
+    let proc = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .arg("serve")
+            .env("OMNI_NATIVE_HOME", home)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while request(home, "health", json!({})).is_err() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(25));
+    }
+    proc
+}
+fn start(home: &Path, key: &str) -> Value {
+    json!({"key":key,"goal":"Add a login button","project":home.parent().unwrap(),"team":default_team(),"rehearsal":true})
+}
+#[test]
+fn survives_disconnect_rejects_duplicate_edits_and_waits_for_humans() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let h = home.as_path();
+    let _daemon = spawn(h);
+    let params = start(h, "sample");
+    let id = request(h, "start", params.clone()).unwrap()["id"].clone();
+    let duplicate = request(h, "start", params.clone()).unwrap();
+    assert_eq!(id, duplicate["id"]);
+    let mut changed = params;
+    changed["goal"] = json!("Another goal");
+    assert!(request(h, "start", changed).is_err());
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        let run = request(h, "run", json!({"id":id})).unwrap();
+        if run["status"] != "running" {
+            assert_eq!(run["status"], "awaiting_human", "{run}");
+            assert!(run["output"].as_str().unwrap().contains("Rehearsal"));
+            break;
+        }
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(50));
+    }
+    let log = request(h, "events", json!({"id":id})).unwrap();
+    assert!(log.as_array().unwrap().len() > 3);
+    assert!(request(h, "approve", json!({"id":id})).is_err());
+    assert_eq!(
+        request(h, "history", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+#[test]
+fn restart_and_retry_are_explicit_and_cancellable() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let h = home.as_path();
+    let daemon = spawn(h);
+    let mut first = start(h, "first");
+    let id = request(h, "start", first.clone()).unwrap()["id"].clone();
+    drop(daemon);
+    let _next = spawn(h);
+    assert_eq!(
+        request(h, "run", json!({"id":id})).unwrap()["status"],
+        "interrupted"
+    );
+    first["parent"] = id.clone();
+    first["key"] = json!("second");
+    first["team"][0]["provider"] = json!("agy");
+    let next = request(h, "start", first).unwrap()["id"].clone();
+    assert_ne!(id, next);
+    request(h, "cancel", json!({"id":next})).unwrap();
+    let until = Instant::now() + Duration::from_secs(4);
+    loop {
+        let info = request(h, "run", json!({"id":next})).unwrap();
+        if info["status"] == "cancelled" {
+            assert_eq!(info["parent"], id);
+            assert_eq!(info["team"][0]["provider"], "agy");
+            break;
+        }
+        assert!(Instant::now() < until, "{info}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+#[test]
+fn validates_api_permissions_and_refuses_second_writer_or_stop_during_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let mut daemon = spawn(&h);
+    let mut params = start(&h, "api");
+    params["rehearsal"] = json!(false);
+    params["team"][0]["connection"] = json!("api");
+    params["team"][0]["model"] = json!("model-1");
+    assert!(
+        request(&h, "start", params)
+            .unwrap_err()
+            .to_string()
+            .contains("explicit consent")
+    );
+    let res = Command::new(env!("CARGO_BIN_EXE_omni-core"))
+        .arg("serve")
+        .env("OMNI_NATIVE_HOME", &h)
+        .output()
+        .unwrap();
+    assert!(!res.status.success());
+    assert!(String::from_utf8_lossy(&res.stderr).contains("Another Core"));
+    let id = request(&h, "start", start(&h, "sample")).unwrap()["id"].clone();
+    assert!(request(&h, "start", start(&h, "parallel")).is_err());
+    assert!(request(&h, "stop", json!({})).is_err());
+    request(&h, "cancel", json!({"id":id})).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while request(&h, "health", json!({})).unwrap()["running"] != 0 {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+    request(&h, "stop", json!({})).unwrap();
+    while daemon.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn presets_and_invalid_jobs_do_not_persist_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&h);
+    let mut team = default_team();
+    team[1].instructions = "password=example".into();
+    assert!(request(&h, "save_team", json!({"name":"sample","team":team})).is_err());
+    assert_eq!(request(&h, "teams", json!({})).unwrap(), json!([]));
+    let mut job = start(&h, "test");
+    job["goal"] = json!("test api_key=example");
+    assert!(request(&h, "start", job).is_err());
+    assert_eq!(request(&h, "history", json!({})).unwrap(), json!([]));
+}
+
+#[test]
+fn invalid_frames_fail_without_affecting_service() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&h);
+    for text in [
+        "[invalid]\n",
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"v2.start\",\"params\":{}}\n",
+    ] {
+        let mut sock = UnixStream::connect(h.join("core.sock")).unwrap();
+        sock.write_all(text.as_bytes()).unwrap();
+        let mut buf = String::new();
+        sock.read_to_string(&mut buf).unwrap();
+        assert!(
+            serde_json::from_str::<Value>(&buf)
+                .unwrap()
+                .get("error")
+                .is_some()
+        );
+    }
+    assert_eq!(request(&h, "health", json!({})).unwrap()["running"], 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn offline_cli_processes_share_only_selected_inputs_and_reject_bad_reviews() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("svc");
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let ok = Command::new("/usr/bin/cc")
+        .args(["tests/fixtures/provider.c", "-o"])
+        .arg(bin.join("codex"))
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    for name in ["claude", "agy"] {
+        fs::copy(bin.join("codex"), bin.join(name)).unwrap();
+    }
+    let project = home.join("project");
+    let skill = project.join(".agents/skills/chosen");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "SELECTED_SKILL").unwrap();
+    fs::write(project.join("source.rs"), "SELECTED_SOURCE").unwrap();
+    let _daemon = Daemon(
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .arg("serve")
+            .env_clear()
+            .env("HOME", &home)
+            .env("OMNI_NATIVE_HOME", &h)
+            .env("OPENAI_API_KEY", "fake-must-not-inherit")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let until = Instant::now() + Duration::from_secs(8);
+    while request(&h, "health", json!({})).is_err() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(25));
+    }
+    let mut team = default_team();
+    team[1].scope = "source.rs".into();
+    team[1].permission = "read".into();
+    team[1].skills = vec!["chosen".into()];
+    request(&h, "save_team", json!({"name":"Web","team":team})).unwrap();
+    let roster = request(&h, "team", json!({"name":"Web"})).unwrap();
+    assert_eq!(roster, json!(team));
+    for (key, status) in [("VALID", "awaiting_human"), ("MALFORMED", "failed")] {
+        let job = json!({"key":key,"goal":key,"team":roster,"rehearsal":false,"project":project});
+        let id = request(&h, "start", job).unwrap()["id"].clone();
+        loop {
+            let run = request(&h, "run", json!({"id":id})).unwrap();
+            if run["status"] != "running" {
+                assert_eq!(run["status"], status, "{run}");
+                if status == "failed" {
+                    assert!(run["output"].is_null());
+                    assert!(run["error"].as_str().unwrap().contains("reviewer"))
+                } else {
+                    assert!(
+                        run["output"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Reviewed both proposals")
+                    )
+                }
+                break;
+            }
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(30));
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("source.rs")).unwrap(),
+        "SELECTED_SOURCE"
+    );
+}
+
+#[test]
+fn paused_run_blocks_at_next_stage_and_resumes_with_typed_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&h);
+    let id = request(&h, "start", start(&h, "pause")).unwrap()["id"].clone();
+    request(&h, "pause", json!({"id":id})).unwrap();
+    thread::sleep(Duration::from_millis(990));
+    let run = request(&h, "run", json!({"id":id})).unwrap();
+    assert_eq!(run["status"], "paused");
+    assert_eq!(run["phase"], "think");
+    assert!(request(&h, "start", start(&h, "conflict")).is_err());
+    request(&h, "resume", json!({"id":id})).unwrap();
+    let until = Instant::now() + Duration::from_secs(6);
+    let mut after = 0;
+    let mut kinds = Vec::new();
+    loop {
+        let page = request(&h, "events", json!({"id":id,"after":after})).unwrap();
+        for event in page.as_array().unwrap() {
+            let seq = event["seq"].as_i64().unwrap();
+            assert!(seq > after);
+            after = seq;
+            kinds.push(event["kind"].as_str().unwrap().to_owned());
+        }
+        if kinds.last().is_some_and(|s| s == "awaiting_human") {
+            break;
+        }
+        assert!(Instant::now() < until, "{kinds:?}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(kinds.iter().filter(|s| s.as_str() == "proposal").count(), 2);
+    assert!(kinds.iter().any(|s| s == "review_approved"));
+    assert!(kinds.iter().any(|s| s == "resumed"));
+}
+
+#[test]
+fn concurrent_duplicate_submissions_start_once_and_paused_jobs_can_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&h);
+    let starts = thread::scope(|s| {
+        let calls = (0..6)
+            .map(|_| s.spawn(|| request(&h, "start", start(&h, "one-key")).unwrap()))
+            .collect::<Vec<_>>();
+        calls
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(starts.iter().filter(|v| v["replayed"] == false).count(), 1);
+    assert!(starts.iter().all(|s| s["id"] == 1));
+    request(&h, "pause", json!({"id":1})).unwrap();
+    thread::sleep(Duration::from_millis(520));
+    request(&h, "cancel", json!({"id":1})).unwrap();
+    let until = Instant::now() + Duration::from_secs(2);
+    while request(&h, "run", json!({"id":1})).unwrap()["status"] != "cancelled" {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+    let preview = request(&h, "handoff", json!({"id":1})).unwrap();
+    assert!(preview.as_str().unwrap().contains("cancelled"));
+    let mut retry = start(&h, "retry");
+    retry["parent"] = json!(1);
+    retry["share_handoff"] = json!(true);
+    request(&h, "start", retry).unwrap();
+    let events = request(&h, "events", json!({"id":2})).unwrap();
+    assert_eq!(events[1]["kind"], "handoff");
+}
+
+#[test]
+fn declines_insecure_storage_and_unexpected_payment_options() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let insecure = dir.path().join("insecure");
+    std::fs::create_dir(&insecure).unwrap();
+    std::fs::set_permissions(&insecure, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let res = Command::new(env!("CARGO_BIN_EXE_omni-core"))
+        .arg("serve")
+        .env("OMNI_NATIVE_HOME", &insecure)
+        .output()
+        .unwrap();
+    assert!(!res.status.success());
+    assert!(!insecure.join("core.sqlite3").exists());
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&h);
+    let mut data = start(&h, "forged");
+    data["allow_payment"] = json!(true);
+    assert!(request(&h, "start", data).is_err());
+    let mut data = start(&h, "secret");
+    data["team"][2]["skills"] = json!(["sk-ant-fake"]);
+    assert!(request(&h, "start", data).is_err());
+}
+
+#[test]
+fn development_requires_an_immutable_suite_and_has_no_remote_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&home);
+    let mut roster = default_team();
+    roster[1].permission = "edit".into();
+    roster[1].scope = "value.py".into();
+    let mut job = start(&home, "unsafe");
+    job["team"] = json!(roster);
+    job["rehearsal"] = json!(false);
+    assert!(request(&home, "start", job.clone()).is_err());
+    job["test"] = json!("value.py");
+    assert!(request(&home, "start", job.clone()).is_err());
+    job["test"] = json!("test_value.py");
+    job["allow_paid"] = json!(true);
+    assert!(request(&home, "start", job.clone()).is_err());
+    job["team"][0]["connection"] = json!("api");
+    job["team"][0]["model"] = json!("paid");
+    assert!(request(&home, "start", job).is_err());
+    assert_eq!(request(&home, "history", json!({})).unwrap(), json!([]));
+    for method in ["approve", "apply", "integrate"] {
+        assert!(
+            request(&home, method, json!({"id":1}))
+                .unwrap_err()
+                .to_string()
+                .contains("Unknown method")
+        );
+    }
+    let result = Command::new(env!("CARGO_BIN_EXE_omni-core"))
+        .env("OMNI_NATIVE_HOME", &home)
+        .args(["integrate", "1"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("terminal"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let state = home.join("state");
+    let bin = home.join(".local/bin");
+    let project = home.join("project");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(
+        Command::new("/usr/bin/cc")
+            .args(["tests/fixtures/recovery.c", "-o"])
+            .arg(bin.join("codex"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    for name in ["claude", "agy"] {
+        fs::copy(bin.join("codex"), bin.join(name)).unwrap();
+    }
+    fs::write(project.join("a.js"), "// BASE_A").unwrap();
+    fs::write(project.join("b.js"), "// BASE_B").unwrap();
+    fs::write(project.join("test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));").unwrap();
+    let mut team = default_team();
+    team[1].permission = "edit".into();
+    team[1].scope = "a.js".into();
+    team[2].permission = "edit".into();
+    team[2].scope = "b.js".into();
+    team[2].fallback_workers.push("Backend".into());
+    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_omni-core"));
+        cmd.current_dir(&home)
+            .env_clear()
+            .env("HOME", &home)
+            .env("OMNI_NATIVE_HOME", &state)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .stdin(Stdio::null());
+        cmd
+    };
+    let start = || {
+        let daemon = Daemon(command().arg("serve").spawn().unwrap());
+        let until = Instant::now() + Duration::from_secs(5);
+        while request(&state, "health", json!({})).is_err() {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(25));
+        }
+        daemon
+    };
+    let cli = |args: &[&str]| {
+        let output = command().args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let daemon = start();
+    cli(&["save", "Recovery", "team.json"]);
+    let job = [
+        "coordinate",
+        "project",
+        "quota",
+        "sum",
+        "Recovery",
+        "test.js",
+    ];
+    cli(&job);
+    let log = cli(&["watch", "1"]);
+    assert!(!log.contains("PRIVATE"));
+    let events = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["kind"] == "task_started")
+            .count(),
+        3
+    );
+    for kind in [
+        "graph_revised",
+        "task_failed",
+        "tests_passed",
+        "review_approved",
+    ] {
+        assert_eq!(events.iter().filter(|e| e["kind"] == kind).count(), 1);
+    }
+    let graph = cli(&["graph", "1"]);
+    let view: Value = serde_json::from_str(&graph).unwrap();
+    assert_eq!(view["status"], "awaiting_human");
+    assert_eq!(view["revision"], 1);
+    assert_eq!(view["tasks"][1]["worker"], "Frontend");
+    assert_eq!(view["tasks"][1]["executor"], "Backend");
+    let diff = cli(&["changes", "1"]);
+    assert!(diff.contains("module.exports=1") && diff.contains("module.exports=2"));
+    drop(daemon);
+    let _next = start();
+    assert_eq!(cli(&["graph", "1"]), graph);
+    assert_eq!(cli(&["changes", "1"]), diff);
+    assert_eq!(
+        serde_json::from_str::<Value>(&cli(&job)).unwrap()["replayed"],
+        true
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("a.js")).unwrap(),
+        "// BASE_A"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("b.js")).unwrap(),
+        "// BASE_B"
+    );
+}

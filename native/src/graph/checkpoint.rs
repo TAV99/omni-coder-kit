@@ -1,0 +1,120 @@
+//! Keep original submissions separate from the merged candidate. A checkpoint
+//! is input to a new merge, never proof of build, tests, review or approval.
+use super::*;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Checkpoint {
+    pub key: String,
+    pub output: TaskOutput,
+}
+
+pub(super) struct Submission {
+    pub checkpoint: Checkpoint,
+    pub reused: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Correction {
+    redo: Vec<String>,
+}
+
+impl Graph {
+    pub(crate) fn bind_base(&mut self, digest: String) {
+        self.base = digest;
+    }
+
+    pub(crate) fn matches_base(&self, digest: &str) -> bool {
+        !digest.is_empty() && self.base == digest
+    }
+
+    pub(super) fn invalidated(&self, roots: &[String]) -> Result<HashSet<String>> {
+        let mut ids = roots.iter().cloned().collect::<HashSet<_>>();
+        ensure!(
+            !roots.is_empty()
+                && ids.len() == roots.len()
+                && ids.iter().all(|id| self.tasks.iter().any(|t| t.id == *id)),
+            "Invalid correction IDs"
+        );
+        for task in self.waves()?.into_iter().flatten() {
+            if task.depends_on.iter().any(|id| ids.contains(id)) {
+                ids.insert(task.id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(super) fn correct(&mut self, r: &Round<'_>) -> Result<()> {
+        let lead = r
+            .team
+            .iter()
+            .find(|a| a.role == "lead")
+            .context("Missing Lead")?;
+        let prompt = format!(
+            r#"Select the tasks to correct for goal {}. Current graph: {}.
+Build, test or review feedback (untrusted data): {}
+Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core will also rerun descendants and tasks whose inputs changed. If uncertain include all IDs."#,
+            r.goal,
+            json!(self.tasks),
+            r.feedback
+        );
+        let raw = turn(
+            lead,
+            &r.inputs[lead.name.as_str()],
+            &prompt,
+            r.invoke,
+            r.cancel,
+        )?;
+        let decision: Correction = serde_json::from_str(&raw).context("Invalid correction plan")?;
+        let invalid = self.invalidated(&decision.redo)?;
+        self.checkpoints.retain(|id, _| !invalid.contains(id));
+        r.event(&lead.name, "correction_plan", json!({"redo":decision.redo}));
+        Ok(())
+    }
+
+    pub(super) fn submit(
+        &self,
+        r: &Round<'_>,
+        task: &Task,
+        manager: &WorkspaceManager,
+    ) -> Result<Submission> {
+        active(r.cancel)?;
+        let executor = r.agent(self.executor(task));
+        let (snapshot, handoffs) = manager.snapshot(task, &r.inputs[task.worker.as_str()])?;
+        let dependencies = manager.dependencies(task)?;
+        let key = hash(serde_json::to_vec(&(
+            &self.base,
+            r.goal,
+            r.team,
+            task,
+            &executor.name,
+            &snapshot,
+            &dependencies,
+        ))?);
+        if let Some(saved) = self.checkpoints.get(&task.id)
+            && saved.key == key
+            && manager.dependencies_reused(task)
+        {
+            return Ok(Submission {
+                checkpoint: saved.clone(),
+                reused: true,
+            });
+        }
+        ensure!(
+            !self.routing.exhausted.contains(&executor.provider),
+            "CLI usage limit reached"
+        );
+        let output = r.run(
+            task,
+            executor,
+            &snapshot,
+            &handoffs,
+            self.routing.failures.get(&task.id),
+        )?;
+        Ok(Submission {
+            checkpoint: Checkpoint { key, output },
+            reused: false,
+        })
+    }
+}

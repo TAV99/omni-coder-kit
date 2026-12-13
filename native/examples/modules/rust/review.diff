@@ -1,0 +1,37 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,2 +1,7 @@
+ mod pricing;
+-pub fn total(unit: u32, count: u32) -> u32 { pricing::subtotal(unit, count) }
++
++pub use pricing::subtotal;
++
++pub fn total(unit: u32, count: u32) -> u32 {
++    pricing::total(unit, count)
++}
+
+--- a/src/pricing.rs
++++ b/src/pricing.rs
+@@ -1 +1,10 @@
+-pub fn subtotal(unit: u32, count: u32) -> u32 { unit + count }
++mod discount;
++
++pub fn subtotal(unit: u32, count: u32) -> u32 {
++    unit * count
++}
++
++pub fn total(unit: u32, count: u32) -> u32 {
++    let subtotal = subtotal(unit, count);
++    subtotal - discount::amount(subtotal, count)
++}
+
+--- /dev/null
++++ b/src/pricing/discount.rs
+@@ -0,0 +1,7 @@
++pub(super) fn amount(subtotal: u32, count: u32) -> u32 {
++    if count >= 10 {
++        subtotal / 10
++    } else {
++        0
++    }
++}

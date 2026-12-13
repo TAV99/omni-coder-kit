@@ -1,0 +1,1 @@
+{"name":"omni-native-toolchain","private":true,"dependencies":{"typescript":"5.9.3","@types/node":"24.19.2"}}

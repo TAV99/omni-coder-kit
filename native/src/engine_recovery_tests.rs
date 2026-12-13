@@ -1,0 +1,129 @@
+//! Restart a real SQLite store at a partial wave boundary. Only the CLI turns
+//! are scripted. Core builds the new workspace, runs Node and settles the job.
+use super::*;
+use crate::store::{Job, Started, Store};
+use serde_json::json;
+use std::{fs, sync::Mutex};
+
+#[test]
+fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
+    let home = crate::private_scratch().unwrap();
+    let project = crate::private_scratch().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    fs::write(root.join("a.js"), "module.exports=0;").unwrap();
+    fs::write(root.join("b.js"), "module.exports=0;").unwrap();
+    fs::write(root.join("test.js"),"const test=require('node:test');test('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));").unwrap();
+    let mut team = crate::default_team();
+    for (agent, path) in team[1..3].iter_mut().zip(["a.js", "b.js"]) {
+        agent.permission = "edit".into();
+        agent.scope = path.into();
+    }
+    let mut db = Store::open(home.path()).unwrap();
+    for mode in ["initial", "changed-grant", "changed-base", "same"] {
+        let mut roster = team.clone();
+        if mode == "changed-grant" {
+            roster[1].fallback_workers.push("Frontend".into());
+        }
+        fs::write(
+            root.join("a.js"),
+            if mode == "changed-base" {
+                "module.exports=99;"
+            } else {
+                "module.exports=0;"
+            },
+        )
+        .unwrap();
+        let job = Job {
+            key: mode.into(),
+            project: root.clone(),
+            goal: "sum".into(),
+            team: roster,
+            coordinated: true,
+            rehearsal: false,
+            test: Some("test.js".into()),
+            allow_paid: false,
+            parent: (mode != "initial").then_some(1),
+            share_handoff: false,
+        };
+        let Started::New(launch) = db.start(job, true).unwrap() else {
+            panic!()
+        };
+        let id = launch.id;
+        let log = Mutex::new(Vec::new());
+        let result = execute(
+            &root,
+            Brief {
+                coordinated: true,
+                goal: "sum",
+                test: Some("test.js"),
+                handoff: "",
+                resume: launch.resume,
+            },
+            &launch.job.team,
+            false,
+            &AtomicBool::new(false),
+            &|p, a, k, m| {
+                log.lock().unwrap().push((
+                    p.to_string(),
+                    a.to_string(),
+                    k.to_string(),
+                    m.to_string(),
+                ))
+            },
+            &|a, _| {
+                assert_eq!(a.connection, "cli");
+                match a.role.as_str() {
+                    "lead" => {
+                        assert_ne!(mode, "same");
+                        Ok(json!({"tasks":[
+                        {"id":"a","worker":"Backend","task":"first","depends_on":[],"writes":["a.js"]},
+                        {"id":"b","worker":"Frontend","task":"second","depends_on":[],"writes":["b.js"]}
+                    ]}).to_string())
+                    }
+                    "reviewer" => Ok(json!({"verdict":"APPROVE","notes":"sum tested"}).to_string()),
+                    _ => {
+                        let (path, n) = if a.name == "Backend" {
+                            assert_ne!(mode, "same");
+                            ("a.js", 1)
+                        } else {
+                            if mode == "initial" {
+                                bail!("quota exceeded");
+                            }
+                            ("b.js", 2)
+                        };
+                        Ok(json!({"summary":"ok","files":[{"path":path,"content":format!("module.exports={n};")}]}).to_string())
+                    }
+                }
+            },
+        );
+        let log = log.into_inner().unwrap();
+        for (p, a, k, m) in &log {
+            db.update(id, p, a, k, m).unwrap();
+        }
+        if mode == "initial" {
+            assert!(result.is_err());
+            drop(db);
+            db = Store::open(home.path()).unwrap();
+            let view = db.graph(id).unwrap();
+            assert_eq!(view["status"], "interrupted");
+            assert_eq!(view["tasks"][0]["status"], "completed");
+            assert_eq!(view["tasks"][1]["reason"], "quota");
+            continue;
+        }
+        assert!(result.is_ok(), "{mode}: {result:?}");
+        assert_eq!(
+            log.iter().filter(|e| e.2 == "task_reused").count(),
+            usize::from(mode == "same")
+        );
+        for kind in ["tests_passed", "review_approved"] {
+            assert_eq!(log.iter().filter(|e| e.2 == kind).count(), 1);
+        }
+        db.finish(id, result).unwrap();
+        assert_eq!(db.run(id).unwrap()["status"], "awaiting_human");
+        assert_eq!(db.graph(id).unwrap()["tasks"][0]["reused"], mode == "same");
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("a.js")).unwrap(),
+        "module.exports=0;"
+    );
+}

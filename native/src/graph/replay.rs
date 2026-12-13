@@ -1,0 +1,482 @@
+//! The same reducer backs the live graph view and verifies persisted work at approval.
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Replay {
+    plan: Option<Graph>,
+    attempt: u64,
+    state: BTreeMap<String, String>,
+    waves: BTreeMap<String, usize>,
+    handoffs: Files,
+    reasons: Files,
+    digests: Files,
+    shared: BTreeMap<String, Value>,
+    merged: Option<String>,
+    retry: bool,
+    previous: BTreeMap<String, Checkpoint>,
+    reused: Files,
+    restored: Files,
+    correction: bool,
+    recovery_enabled: bool,
+}
+impl Replay {
+    pub fn record(
+        &mut self,
+        team: &[Agent],
+        phase: &str,
+        worker: &str,
+        kind: &str,
+        text: &str,
+    ) -> Result<()> {
+        if kind == "task_graph" {
+            ensure!(
+                self.plan.is_none()
+                    && phase == "plan"
+                    && team.iter().any(|a| a.role == "lead" && a.name == worker),
+                "Invalid graph author"
+            );
+            let plan = Graph::parse(text, team)?;
+            for (n, wave) in plan.waves()?.iter().enumerate() {
+                for t in wave {
+                    self.waves.insert(t.id.clone(), n + 1);
+                    self.state.insert(t.id.clone(), "queued".into());
+                }
+            }
+            self.plan = Some(plan);
+            return Ok(());
+        }
+        if !matches!(
+            kind,
+            "assignment"
+                | "workspace_opened"
+                | "correction_plan"
+                | "task_reused"
+                | "graph_revised"
+                | "task_started"
+                | "task_completed"
+                | "task_blocked"
+                | "task_failed"
+                | "file_overlap"
+                | "conflict_detected"
+                | "file_merged"
+                | "workspace_merged"
+                | "proposal"
+                | "build_failed"
+                | "tests_failed"
+                | "needs_fix"
+        ) {
+            return Ok(());
+        }
+        let graph = self.plan.as_mut().context("Missing task graph")?;
+        match kind {
+            "assignment" => {
+                ensure!(
+                    graph.assignment(worker) == text,
+                    "Assignment differs from the task graph"
+                );
+                return Ok(());
+            }
+            "proposal" => {
+                ensure!(
+                    self.merged.is_some() && !self.retry,
+                    "Proposal precedes workspace merge"
+                );
+                return Ok(());
+            }
+            "build_failed" | "tests_failed" | "needs_fix" => {
+                ensure!(self.merged.is_some() && !self.retry, "Unexpected retry");
+                self.retry = true;
+                return Ok(());
+            }
+            _ => {}
+        }
+        let value: Value = serde_json::from_str(text)?;
+        let attempt = self.attempt + u64::from(kind == "workspace_opened");
+        ensure!(
+            phase == if attempt == 1 { "cook" } else { "fix" },
+            "Unexpected graph phase"
+        );
+        if kind == "workspace_opened" {
+            ensure!(
+                worker == "Core"
+                    && (self.attempt == 0 || self.retry)
+                    && value["attempt"] == self.attempt + 1
+                    && self.attempt < 3,
+                "Invalid workspace attempt"
+            );
+            self.recovery_enabled = value.get("base").is_some();
+            let base = value["base"].as_str().unwrap_or_default();
+            ensure!(
+                self.attempt == 0 || graph.base == base,
+                "Workspace base changed"
+            );
+            graph.base = base.into();
+            if let Some(restored) = value.get("restored") {
+                ensure!(self.attempt == 0 && !base.is_empty(), "Unexpected restore");
+                for (id, record) in restored.as_object().context("Invalid restore manifest")? {
+                    let task = graph
+                        .tasks
+                        .iter()
+                        .find(|t| &t.id == id)
+                        .context("Unknown restored task")?;
+                    let name = record["executor"]
+                        .as_str()
+                        .context("Missing restored executor")?
+                        .to_owned();
+                    ensure!(
+                        graph.choices(task, team, false).contains(&name),
+                        "Unauthorized restored executor"
+                    );
+                    if name != task.worker {
+                        graph.routing.executors.insert(id.clone(), name);
+                    }
+                    self.restored.insert(
+                        id.clone(),
+                        record["digest"]
+                            .as_str()
+                            .context("Missing restored checksum")?
+                            .into(),
+                    );
+                }
+            }
+            self.previous = std::mem::take(&mut graph.checkpoints);
+            self.reused.clear();
+            self.correction = false;
+            self.attempt += 1;
+            self.state.values_mut().for_each(|s| *s = "queued".into());
+            for (n, wave) in graph.waves()?.iter().enumerate() {
+                for task in wave {
+                    self.waves.insert(task.id.clone(), n + 1);
+                }
+            }
+            self.retry = false;
+            self.shared.clear();
+            self.digests.clear();
+            self.handoffs.clear();
+            self.reasons.clear();
+            self.merged = None;
+            return Ok(());
+        }
+        ensure!(
+            self.attempt > 0 && self.merged.is_none(),
+            "No open task workspace"
+        );
+        if kind == "correction_plan" {
+            ensure!(
+                self.attempt > 1
+                    && !self.correction
+                    && self.state.values().all(|s| s == "queued")
+                    && team.iter().any(|a| a.role == "lead" && a.name == worker),
+                "Invalid correction plan"
+            );
+            let roots: Vec<String> = serde_json::from_value(value["redo"].clone())?;
+            let invalid = graph.invalidated(&roots)?;
+            self.previous.retain(|id, _| !invalid.contains(id));
+            self.correction = true;
+            return Ok(());
+        }
+        if kind == "task_reused" {
+            let id = value["id"].as_str().context("Missing reuse ID")?;
+            let key = value["key"].as_str().context("Missing checkpoint key")?;
+            ensure!(
+                worker == "Core"
+                    && self.state.get(id).is_some_and(|s| s == "running")
+                    && ((self.attempt == 1 && self.restored.contains_key(id))
+                        || (self.correction
+                            && self.previous.get(id).is_some_and(|s| s.key == key)))
+                    && graph.tasks.iter().find(|t| t.id == id).is_some_and(|t| t
+                        .depends_on
+                        .iter()
+                        .all(|dep| self.reused.contains_key(dep)))
+                    && self.reused.insert(id.into(), key.into()).is_none(),
+                "Invalid task reuse"
+            );
+            return Ok(());
+        }
+        if kind == "graph_revised" {
+            ensure!(
+                team.iter().any(|a| a.role == "lead" && worker == a.name)
+                    && self
+                        .state
+                        .values()
+                        .all(|s| matches!(s.as_str(), "failed" | "queued" | "completed")),
+                "Invalid recovery author or timing"
+            );
+            let mut done = HashSet::new();
+            let mut failed = Files::new();
+            let mut current = 0;
+            for (id, status) in &self.state {
+                match status.as_str() {
+                    "completed" => {
+                        done.insert(id.clone());
+                    }
+                    "failed" => {
+                        failed.insert(id.clone(), self.reasons[id].clone());
+                        current = self.waves[id];
+                    }
+                    _ => {}
+                }
+            }
+            ensure!(
+                self.waves
+                    .iter()
+                    .all(|(id, w)| *w > current || self.state[id] != "queued"),
+                "Incomplete wave"
+            );
+            let rev: Revision = serde_json::from_value(value)?;
+            *graph = graph.revised(team, &done, &failed, &rev)?;
+            for (n, wave) in graph.remaining(&done)?.iter().enumerate() {
+                for t in wave {
+                    self.state.insert(t.id.clone(), "queued".into());
+                    self.reasons.remove(&t.id);
+                    self.waves.insert(t.id.clone(), current + n + 1);
+                }
+            }
+            return Ok(());
+        }
+        if kind == "workspace_merged" {
+            ensure!(
+                worker == "Core"
+                    && self.state.values().all(|s| s == "completed")
+                    && value["files"] == self.digests.len(),
+                "Incomplete workspace"
+            );
+            for path in team.iter().flat_map(|a| &a.shared_files) {
+                ensure!(
+                    self.shared
+                        .get(path)
+                        .is_some_and(|v| v["status"] == "resolved"),
+                    "Unresolved file conflict"
+                );
+            }
+            self.merged = Some(
+                value["digest"]
+                    .as_str()
+                    .context("Missing workspace digest")?
+                    .to_string(),
+            );
+            return Ok(());
+        }
+        if matches!(kind, "file_overlap" | "conflict_detected" | "file_merged") {
+            let path = value["path"].as_str().context("Missing overlap path")?;
+            let first = value["first"].as_str().context("Missing first ID")?;
+            let second = value["second"].as_str().context("Missing second ID")?;
+            ensure!(
+                worker == "Core"
+                    && self.state.get(first).is_some_and(|s| s == "completed")
+                    && self.state.get(second).is_some_and(|s| s == "running")
+                    && graph
+                        .tasks
+                        .iter()
+                        .filter(|t| (t.id == first || t.id == second)
+                            && t.writes.iter().any(|p| p == path))
+                        .count()
+                        == 2,
+                "Unauthorized merge"
+            );
+            let previous = self.shared.get(path);
+            let status = match kind {
+                "file_overlap" => {
+                    ensure!(previous.is_none(), "Duplicate overlap");
+                    "overlap"
+                }
+                "conflict_detected" => {
+                    ensure!(
+                        previous.is_some_and(|v| v["status"] == "overlap"),
+                        "Untracked conflict"
+                    );
+                    "conflict"
+                }
+                _ => {
+                    ensure!(
+                        previous.is_some_and(|v| (v["status"] == "overlap"
+                            && value["method"] == "three_way")
+                            || (v["status"] == "conflict" && value["method"] == "editor")),
+                        "Invalid conflict resolution"
+                    );
+                    "resolved"
+                }
+            };
+            let mut entry = value.clone();
+            entry["status"] = json!(status);
+            self.shared.insert(path.to_owned(), entry);
+            return Ok(());
+        }
+        let id = value["id"].as_str().context("Missing task ID")?;
+        let task = graph
+            .tasks
+            .iter()
+            .find(|t| t.id == id && graph.executor(t) == worker)
+            .context("Task owner mismatch")?;
+        let old = &self.state[id];
+        let state = match kind {
+            "task_started" => {
+                let wave = self.waves[id];
+                ensure!(
+                    old == "queued"
+                        && value["wave"] == wave
+                        && self
+                            .waves
+                            .iter()
+                            .all(|(key, w)| *w >= wave || self.state[key] == "completed"),
+                    "Task ran before dependencies"
+                );
+                "running"
+            }
+            "task_failed" => {
+                ensure!(old == "running", "Invalid failure");
+                self.reused.remove(id);
+                self.shared.retain(|_, v| v["second"] != id);
+                if value["reason"] == "quota" {
+                    let agent = team
+                        .iter()
+                        .find(|a| a.name == worker)
+                        .context("No executor")?;
+                    graph.routing.exhausted.insert(agent.provider.clone());
+                }
+                "failed"
+            }
+            "task_blocked" => {
+                ensure!(old == "queued", "Invalid blocked task");
+                "blocked"
+            }
+            "task_completed" => {
+                ensure!(old == "running", "Unstarted task");
+                let digests: Files = serde_json::from_value(value["files"].clone())?;
+                ensure!(
+                    digests.len() == task.writes.len(),
+                    "Task evidence incomplete"
+                );
+                for path in &task.writes {
+                    let digest = digests.get(path).context("Missing task output")?;
+                    if self.digests.insert(path.clone(), digest.clone()).is_some() {
+                        ensure!(
+                            self.shared.get(path).is_some_and(
+                                |v| v["status"] == "resolved" && v["digest"] == *digest
+                            ),
+                            "Missing shared-file resolution"
+                        );
+                    }
+                }
+                let summary = value["summary"].as_str().context("Missing task handoff")?;
+                ensure!(!summary.trim().is_empty(), "Empty task handoff");
+                if let Some(saved) = value.get("checkpoint") {
+                    let checkpoint: Checkpoint = serde_json::from_value(saved.clone())?;
+                    let output =
+                        TaskOutput::parse(&serde_json::to_string(&checkpoint.output)?, task)?;
+                    ensure!(
+                        checkpoint.key.len() == 64
+                            && output.summary == summary
+                            && output.files.iter().all(|file| digests[&file.path]
+                                == hash(&file.content)
+                                || self.shared.get(&file.path).is_some_and(
+                                    |v| v["second"] == id && v["status"] == "resolved"
+                                )),
+                        "Checkpoint disagrees with task completion"
+                    );
+                    if let Some(key) = self.reused.get(id) {
+                        if self.attempt == 1 {
+                            ensure!(
+                                self.restored.get(id)
+                                    == Some(&hash(serde_json::to_vec(&checkpoint)?)),
+                                "Changed restored checkpoint"
+                            );
+                        }
+                        ensure!(
+                            *key == checkpoint.key
+                                && (self.attempt == 1
+                                    || self.previous.get(id).is_some_and(|c| json!(c) == *saved)),
+                            "Changed reused checkpoint"
+                        );
+                    }
+                    graph.checkpoints.insert(id.into(), checkpoint);
+                } else {
+                    ensure!(!self.reused.contains_key(id), "Missing reused output");
+                }
+                self.handoffs.insert(id.into(), summary.into());
+                "completed"
+            }
+            _ => unreachable!(),
+        };
+        if matches!(state, "failed" | "blocked") {
+            self.reasons.insert(
+                id.into(),
+                value["reason"]
+                    .as_str()
+                    .context("Missing task failure reason")?
+                    .into(),
+            );
+        }
+        self.state.insert(id.into(), state.into());
+        Ok(())
+    }
+    pub fn resume(self) -> Option<Box<Graph>> {
+        let mut graph = self.plan?;
+        if self.merged.is_some()
+            || self.attempt != 1
+            || graph.checkpoints.is_empty()
+            || graph.base.is_empty()
+        {
+            return None;
+        }
+        // An explicit retry is a new run. No quota assumptions or retry
+        // counters cross the boundary. Revalidate every saved input on use.
+        graph
+            .routing
+            .executors
+            .retain(|id, _| graph.checkpoints.contains_key(id));
+        graph.routing.revision = 0;
+        graph.routing.exhausted.clear();
+        Some(Box::new(graph))
+    }
+
+    pub fn verify(&self, changes: &Files) -> Result<()> {
+        ensure!(
+            !self.retry
+                && self.merged.as_deref() == Some(&hash(serde_json::to_vec(changes)?))
+                && self.digests.len() == changes.len()
+                && changes
+                    .iter()
+                    .all(|(p, s)| self.digests.get(p) == Some(&hash(s))),
+            "Graph evidence does not match the tested workspace"
+        );
+        Ok(())
+    }
+    pub fn view(&self, id: i64, status: &str) -> Value {
+        let tasks = self
+            .plan
+            .iter()
+            .flat_map(|g| g.tasks.iter().map(move |t| (g, t)))
+            .map(|(graph, t)| {
+                let mut v = json!(t);
+                if self.recovery_enabled {
+                    v["executor"] = json!(graph.executor(t));
+                    v["reused"] = json!(self.reused.contains_key(&t.id));
+                }
+                let s = self.state[&t.id].as_str();
+                let terminal = matches!(status, "failed" | "cancelled" | "interrupted");
+                v["status"] = json!(if terminal && matches!(s, "running" | "queued") {
+                    "blocked"
+                } else {
+                    s
+                });
+                v["wave"] = json!(self.waves[&t.id]);
+                v["summary"] = json!(self.handoffs.get(&t.id));
+                if let Some(reason) = self.reasons.get(&t.id) {
+                    v["reason"] = json!(reason);
+                }
+                v
+            })
+            .collect::<Vec<_>>();
+        let mut view = json!({"id":id,"status":status,"attempt":self.attempt,"tasks":tasks,
+            "shared_files":self.shared,"workspace_digest":self.merged});
+        if self.recovery_enabled
+            && let Some(graph) = &self.plan
+        {
+            view["revision"] = json!(graph.routing.revision);
+            view["retries_remaining"] = json!(MAX_REVISIONS - graph.routing.revision);
+            view["exhausted_providers"] = json!(graph.routing.exhausted);
+        }
+        view
+    }
+}

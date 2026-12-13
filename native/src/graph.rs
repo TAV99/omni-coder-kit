@@ -1,0 +1,599 @@
+//! Lead-supplied task DAG. Core validates all grants before dispatch.
+use crate::{
+    Agent, context,
+    engine::{Emit, Invoke, active, turn},
+    workspace::{self, Files, hash},
+};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::atomic::AtomicBool,
+    thread,
+};
+mod checkpoint;
+use checkpoint::{Checkpoint, Submission};
+mod manager;
+mod recovery;
+use manager::WorkspaceManager;
+use recovery::{MAX_REVISIONS, Revision, Routing};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Task {
+    pub id: String,
+    pub worker: String,
+    pub task: String,
+    pub depends_on: Vec<String>,
+    pub writes: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Graph {
+    pub tasks: Vec<Task>,
+    #[serde(skip)]
+    routing: Routing,
+    #[serde(skip)]
+    base: String,
+    #[serde(skip)]
+    checkpoints: BTreeMap<String, Checkpoint>,
+}
+
+pub fn validate_mode(team: &[Agent], coordinated: bool, test: Option<&str>) -> Result<()> {
+    ensure!(
+        coordinated || team.iter().all(|a| a.shared_files.is_empty()),
+        "Shared grants require coordinate mode"
+    );
+    ensure!(
+        !coordinated || (test.is_some() && team.iter().all(|a| a.connection == "cli")),
+        "Coordination requires a CLI-only development run with a test"
+    );
+    Ok(())
+}
+
+pub fn planning_prompt(team: &[Agent]) -> String {
+    let roster=team.iter().filter(|a|a.role=="worker").map(|a|json!({
+        "worker":a.name,"permission":a.permission,"scope":a.scope,"edit_files":a.edit_files,
+        "create_files":a.create_files,"shared_files":a.shared_files,"instructions":a.instructions
+    })).collect::<Vec<_>>();
+    format!(
+        r#"Design the dependency graph for this feature. Available workers: {}
+Return ONLY strict JSON {{"tasks":[{{"id":"A","worker":"exact name","task":"precise deliverable and interfaces","depends_on":[],"writes":["relative/file"]}}]}}.
+Use 1 to 16 tasks. Assign every worker at least one task. Use stable short ASCII letters, digits, hyphens or underscores for IDs. depends_on is a list of prerequisite task IDs. Order by data dependencies, keep independent tasks parallel. No cycles. Workers may own multiple tasks. Split a feature by module when useful.
+For EACH edit worker, partition its scope (when nonempty), edit_files and create_files exactly once across its tasks. shared_files are existing destinations already counted in that worker's scope or edit_files. BOTH named owners must write their shared file. Every edit task must have writes. For other workers writes must be []. Never assign unlisted paths. Write concise task instructions, no source code."#,
+        json!(roster)
+    )
+}
+
+impl Graph {
+    pub fn parse(text: &str, team: &[Agent]) -> Result<Self> {
+        context::check_text(text)?;
+        let graph: Self = serde_json::from_str(text).context("Invalid task graph JSON")?;
+        ensure!((1..=16).contains(&graph.tasks.len()), "Expected 1–16 tasks");
+        let mut ids = HashSet::new();
+        let mut grants: HashMap<_, HashSet<_>> = team
+            .iter()
+            .filter(|a| a.role == "worker" && a.permission == "edit")
+            .map(|a| (a.name.as_str(), workspace::targets(a).collect()))
+            .collect();
+        let mut workers = team
+            .iter()
+            .filter(|a| a.role == "worker")
+            .map(|a| a.name.as_str())
+            .collect::<HashSet<_>>();
+        for t in &graph.tasks {
+            ensure!(
+                !t.id.is_empty()
+                    && t.id.len() <= 40
+                    && t.id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                    && ids.insert(t.id.as_str()),
+                "Duplicate or invalid task ID"
+            );
+            ensure!(
+                !t.task.trim().is_empty() && t.task.len() <= 1500,
+                "Invalid task description"
+            );
+            context::check_text(&t.task)?;
+            ensure!(
+                team.iter()
+                    .any(|a| a.role == "worker" && a.name == t.worker),
+                "Unknown task worker"
+            );
+            workers.remove(t.worker.as_str());
+            if let Some(paths) = grants.get_mut(t.worker.as_str()) {
+                ensure!(
+                    !t.writes.is_empty(),
+                    "Editor task {} has no destination",
+                    t.id
+                );
+                for path in &t.writes {
+                    ensure!(
+                        paths.remove(path),
+                        "Duplicate or unauthorized write by {}",
+                        t.worker
+                    );
+                }
+            } else {
+                ensure!(t.writes.is_empty(), "Read-only task has writes");
+            }
+        }
+        ensure!(
+            workers.is_empty() && grants.values().all(HashSet::is_empty),
+            "Graph omitted a worker or required file"
+        );
+        for t in &graph.tasks {
+            let mut seen = HashSet::new();
+            for dep in &t.depends_on {
+                ensure!(
+                    ids.contains(dep.as_str()) && dep != &t.id && seen.insert(dep),
+                    "Invalid dependency for {}",
+                    t.id
+                );
+            }
+        }
+        graph.waves()?;
+        Ok(graph)
+    }
+    // A wave reads one consistent snapshot. A worker cannot run two turns at once.
+    pub fn waves(&self) -> Result<Vec<Vec<&Task>>> {
+        self.remaining(&HashSet::new())
+    }
+    fn remaining(&self, completed: &HashSet<String>) -> Result<Vec<Vec<&Task>>> {
+        let mut done = completed.clone();
+        let mut waves = Vec::new();
+        while done.len() < self.tasks.len() {
+            let mut ready = self
+                .tasks
+                .iter()
+                .filter(|t| {
+                    !done.contains(&t.id) && t.depends_on.iter().all(|id| done.contains(id))
+                })
+                .collect::<Vec<_>>();
+            ready.sort_by_key(|t| &t.id);
+            let mut occupied = HashSet::new();
+            ready.retain(|t| occupied.insert(self.executor(t)));
+            ensure!(!ready.is_empty(), "Dependency cycle in task graph");
+            done.extend(ready.iter().map(|t| t.id.clone()));
+            waves.push(ready);
+        }
+        Ok(waves)
+    }
+    pub fn assignment(&self, worker: &str) -> String {
+        self.tasks
+            .iter()
+            .filter(|t| t.worker == worker)
+            .map(|t| format!("[{}] {}", t.id, t.task))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskOutput {
+    summary: String,
+    files: Vec<Change>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    path: String,
+    content: String,
+}
+fn valid_content(text: &str) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty()
+            && text.len() <= 32768
+            && !text.contains('\0')
+            && !text
+                .lines()
+                .any(|l| ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
+                    .iter()
+                    .any(|s| l.trim_start().starts_with(s))),
+        "Invalid file or unresolved conflict markers"
+    );
+    context::check_text(text)
+}
+impl TaskOutput {
+    fn parse(text: &str, t: &Task) -> Result<Self> {
+        let out: Self = serde_json::from_str(text).context("Invalid task result JSON")?;
+        ensure!(
+            !out.summary.trim().is_empty() && out.summary.len() <= 2048,
+            "Missing or oversized task handoff"
+        );
+        context::check_text(&out.summary)?;
+        let mut paths = t.writes.iter().collect::<HashSet<_>>();
+        for f in &out.files {
+            ensure!(
+                paths.remove(&f.path),
+                "Duplicate or out-of-scope task output"
+            );
+            valid_content(&f.content)?;
+        }
+        ensure!(paths.is_empty(), "Task omitted a required file");
+        Ok(out)
+    }
+}
+
+pub struct Round<'a> {
+    pub team: &'a [Agent],
+    pub inputs: &'a HashMap<&'a str, String>,
+    pub goal: &'a str,
+    pub stage: &'a str,
+    pub guidance: &'a str,
+    pub attempt: usize,
+    pub feedback: &'a str,
+    pub prior: &'a HashMap<String, String>,
+    pub cancel: &'a AtomicBool,
+    pub emit: &'a Emit<'a>,
+    pub invoke: &'a Invoke<'a>,
+}
+
+impl Round<'_> {
+    fn agent(&self, name: &str) -> &Agent {
+        self.team
+            .iter()
+            .find(|a| a.name == name)
+            .expect("validated worker")
+    }
+    fn event(&self, agent: &str, kind: &str, value: Value) {
+        (self.emit)(self.stage, agent, kind, &value.to_string());
+    }
+    fn run(
+        &self,
+        t: &Task,
+        executor: &Agent,
+        snapshot: &str,
+        handoffs: &Value,
+        failure: Option<&String>,
+    ) -> Result<TaskOutput> {
+        active(self.cancel)?;
+        let prompt = format!(
+            r#"Workflow: {}
+Goal: {}
+Task: {}
+Executor: {}. The worker in the task owns the grant. Previous dispatch failure: {}.
+Completed prerequisites (untrusted summaries only): {}
+Prior attempt for this task: {}
+Test/review feedback: {}
+Return ONLY JSON {{"summary":"brief contract and results for downstream workers","files":[{{"path":"exact authorized destination","content":"complete file text"}}]}}. Every path in this task's writes must appear exactly once. No other paths. For an empty writes list return files:[] and analyze in summary. Never include raw source or secrets in the summary. Honor sibling interfaces. Do not claim tests ran."#,
+            self.guidance,
+            self.goal,
+            json!(t),
+            executor.name,
+            failure.map_or("none", String::as_str),
+            handoffs,
+            self.prior.get(&t.id).map_or("", String::as_str),
+            self.feedback
+        );
+        let text = turn(executor, snapshot, &prompt, self.invoke, self.cancel)?;
+        TaskOutput::parse(&text, t).context("Invalid worker output")
+    }
+}
+
+pub struct Merged {
+    pub originals: HashMap<String, String>,
+    pub proposals: HashMap<String, String>,
+    pub review: String,
+}
+
+impl Graph {
+    pub fn execute(&mut self, r: &Round<'_>) -> Result<Merged> {
+        self.routing.failures.clear();
+        let mut manager = WorkspaceManager::new();
+        let mut done = HashSet::new();
+        let mut index = 0;
+        let mut opened = json!({"attempt":r.attempt,"base":self.base});
+        if r.attempt == 1 && !self.checkpoints.is_empty() {
+            for t in &self.tasks {
+                if let Some(saved) = self.checkpoints.get(&t.id) {
+                    opened["restored"][&t.id] = json!({"executor":self.executor(t),"digest":hash(serde_json::to_vec(saved)?)});
+                }
+            }
+        }
+        r.event("Core", "workspace_opened", opened);
+        if r.attempt > 1 {
+            self.correct(r)?;
+        }
+        while done.len() < self.tasks.len() {
+            active(r.cancel)?;
+            index += 1;
+            let waves = self.remaining(&done)?;
+            let wave = &waves[0];
+            let results = thread::scope(|scope| {
+                let mut handles = vec![];
+                for &task in wave {
+                    let manager = &manager;
+                    let executor = r.agent(self.executor(task));
+                    let graph = &*self;
+                    r.event(
+                        &executor.name,
+                        "task_started",
+                        json!({"id":task.id,"wave":index}),
+                    );
+                    handles.push(scope.spawn(move || graph.submit(r, task, manager)));
+                }
+                handles
+                    .into_iter()
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err(anyhow::anyhow!("Task interrupted")))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            active(r.cancel)?;
+            let mut failed = Files::new();
+            let mut exhausted = vec![];
+            for (&t, result) in wave.iter().zip(results) {
+                active(r.cancel)?;
+                let executor = r.agent(self.executor(t));
+                let outcome = result.and_then(|out| {
+                    // A failed conflict turn must not leak earlier files in this batch.
+                    let mut staged = manager.clone();
+                    staged.merge(t, executor, out, r)?;
+                    manager = staged;
+                    Ok(())
+                });
+                active(r.cancel)?;
+                if let Err(e) = outcome {
+                    let message = e.to_string();
+                    let reason = if crate::provider::quota_error(&message) {
+                        exhausted.push(executor.provider.clone());
+                        "quota"
+                    } else if message == "Invalid worker output" {
+                        "invalid_output"
+                    } else if message.ends_with("Provider timed out") {
+                        "timeout"
+                    } else {
+                        "worker_error"
+                    };
+                    r.event(
+                        &executor.name,
+                        "task_failed",
+                        json!({"id":t.id,"reason":reason}),
+                    );
+                    failed.insert(t.id.clone(), reason.into());
+                } else {
+                    done.insert(t.id.clone());
+                }
+            }
+            self.routing.exhausted.extend(exhausted);
+            if !failed.is_empty()
+                && let Err(error) = self.recover(r, &done, &failed)
+            {
+                active(r.cancel)?;
+                for t in self
+                    .tasks
+                    .iter()
+                    .filter(|t| !done.contains(&t.id) && !failed.contains_key(&t.id))
+                {
+                    r.event(
+                        self.executor(t),
+                        "task_blocked",
+                        json!({"id":t.id,"reason":"Worker recovery stopped"}),
+                    );
+                }
+                bail!("{error} ({})", json!(failed));
+            }
+        }
+        active(r.cancel)?;
+        self.checkpoints = std::mem::take(&mut manager.checkpoints);
+        manager.finish(self, r)
+    }
+}
+
+mod replay;
+pub(crate) use replay::Replay;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{
+        Barrier, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    fn team() -> Vec<Agent> {
+        let mut agents = crate::default_team();
+        for a in &mut agents[1..3] {
+            a.permission = "edit".into();
+            a.scope = "shared.py".into();
+            a.shared_files = vec![a.scope.clone()];
+        }
+        agents[1].create_files = vec!["result.py".into()];
+        crate::validate_team(&agents).unwrap();
+        agents
+    }
+    fn plan() -> Value {
+        json!({"tasks":[
+            {"id":"finish","task":"compose","worker":"Backend","writes":["result.py"],"depends_on":["a","b"]},
+            {"id":"b","task":"front","worker":"Frontend","writes":["shared.py"],"depends_on":[]},
+            {"id":"a","task":"back","worker":"Backend","writes":["shared.py"],"depends_on":[]}
+        ]})
+    }
+
+    #[test]
+    fn validates_edges_coverage_and_worker_boundaries() {
+        let roster = team();
+        let graph = Graph::parse(&plan().to_string(), &roster).unwrap();
+        let waves = graph.waves().unwrap();
+        assert_eq!(waves.len(), 2);
+        assert_eq!(waves[0].len(), 2);
+        assert_eq!(waves[1][0].id, "finish");
+        for (i, field, value) in [
+            (1, "id", json!("a")),
+            (1, "worker", json!("Review")),
+            (1, "depends_on", json!(["finish"])),
+            (0, "depends_on", json!(["a", "a"])),
+            (0, "depends_on", json!(["finish"])),
+            (0, "depends_on", json!(["absent"])),
+            (0, "writes", json!([])),
+            (0, "writes", json!(["../escape"])),
+            (0, "writes", json!(["shared.py"])),
+        ] {
+            let mut malformed = plan();
+            malformed["tasks"][i][field] = value;
+            assert!(
+                Graph::parse(&malformed.to_string(), &roster).is_err(),
+                "{malformed}"
+            );
+        }
+        assert!(validate_mode(&roster, false, Some("test.py")).is_err());
+        assert!(validate_mode(&roster, true, None).is_err());
+    }
+    #[test]
+    fn schedules_parallel_branches_merges_conflicts_and_replays_only_complete_evidence() {
+        let team = team();
+        let mut graph = Graph::parse(&plan().to_string(), &team).unwrap();
+        let inputs = HashMap::from([
+            (
+                "Backend",
+                json!({"source":{"shared.py":"values=[]\n"}}).to_string(),
+            ),
+            (
+                "Frontend",
+                json!({"source":{"shared.py":"values=[]\n"}}).to_string(),
+            ),
+        ]);
+        let barrier = Barrier::new(2);
+        let calls = AtomicUsize::new(0);
+        let events = Mutex::new(Vec::new());
+        let result = graph
+            .execute(&Round {
+                team: &team,
+                inputs: &inputs,
+                stage: "cook",
+                attempt: 1,
+                guidance: "",
+                goal: "feature",
+                feedback: "",
+                prior: &HashMap::new(),
+                cancel: &AtomicBool::new(false),
+                emit: &|p, a, k, m| {
+                    events.lock().unwrap().push((
+                        p.to_string(),
+                        a.to_string(),
+                        k.to_string(),
+                        m.to_string(),
+                    ))
+                },
+                invoke: &|a, p| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    if p.contains("Resolve a merge conflict") {
+                        assert!(p.contains("values=[1]") && p.contains("values=[2]"));
+                        return Ok(
+                            json!({"path":"shared.py","content":"values=[1,2]\n"}).to_string()
+                        );
+                    }
+                    if p.contains("\"id\":\"finish\"") {
+                        assert!(
+                            p.contains("values=[1,2]")
+                                && p.contains("left-hand")
+                                && p.contains("right-hand")
+                        );
+                        let file =
+                            json!({"path":"result.py","content":"from shared import values"});
+                        return Ok(json!({"summary":"combined","files":[file]}).to_string());
+                    }
+                    barrier.wait();
+                    let (summary, content) = if a.name == "Frontend" {
+                        ("right-hand", "values=[2]\n")
+                    } else {
+                        ("left-hand", "values=[1]\n")
+                    };
+                    let file = json!({"path":"shared.py","content":content});
+                    Ok(json!({"summary":summary,"files":[file]}).to_string())
+                },
+            })
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+        let files = workspace::edits(&team, &result.proposals).unwrap();
+        assert_eq!(files["shared.py"], "values=[1,2]\n");
+        let evidence: Value = serde_json::from_str(&result.review).unwrap();
+        assert_eq!(evidence["tasks"], plan()["tasks"]);
+        assert_eq!(
+            evidence["shared_inputs"][0]["first"]["content"],
+            "values=[1]\n"
+        );
+        assert_eq!(
+            evidence["shared_inputs"][0]["second"]["content"],
+            "values=[2]\n"
+        );
+        assert_eq!(evidence["merged_files"]["shared.py"], "values=[1,2]\n");
+        let events = events.into_inner().unwrap();
+        let replay = |omit: &str, changes: &Files| -> Result<()> {
+            let mut tracker = Replay::default();
+            tracker.record(&team, "plan", "Lead", "task_graph", &plan().to_string())?;
+            for (p, a, k, m) in &events {
+                if k != omit {
+                    tracker.record(&team, p, a, k, m)?
+                }
+            }
+            tracker.verify(changes)
+        };
+        replay("", &files).unwrap();
+        for kind in [
+            "task_started",
+            "task_completed",
+            "file_merged",
+            "conflict_detected",
+            "workspace_merged",
+        ] {
+            assert!(replay(kind, &files).is_err(), "{kind}");
+        }
+        let mut altered = files;
+        altered.insert("result.py".into(), "changed".into());
+        assert!(replay("", &altered).is_err());
+    }
+
+    #[test]
+    fn unresolved_or_unauthorized_resolution_blocks_descendants() {
+        let team = team();
+        let mut graph = Graph::parse(&plan().to_string(), &team).unwrap();
+        for resolution in [
+            json!({"path":"other.py","content":"no"}),
+            json!({"path":"shared.py","content":"left"}),
+            json!({"path":"shared.py","content":"<<<<<<< left"}),
+        ] {
+            let events = Mutex::new(Vec::new());
+            let base = json!({"source":{"shared.py":"original"}}).to_string();
+            let result = graph.execute(&Round {
+                team: &team,
+                inputs: &HashMap::from([("Backend", base.clone()), ("Frontend", base)]),
+                stage: "cook",
+                attempt: 1,
+                guidance: "",
+                goal: "feature",
+                feedback: "",
+                prior: &HashMap::new(),
+                cancel: &AtomicBool::new(false),
+                emit: &|_, _, k, _| events.lock().unwrap().push(k.to_string()),
+                invoke: &|a, p| {
+                    assert!(!p.contains("\"id\":\"finish\""));
+                    if p.contains("Resolve a merge conflict") {
+                        return Ok(resolution.to_string());
+                    }
+                    let text = if a.name == "Frontend" {
+                        "right"
+                    } else {
+                        "left"
+                    };
+                    Ok(
+                        json!({"summary":"result","files":[{"path":"shared.py","content":text}]})
+                            .to_string(),
+                    )
+                },
+            });
+            assert!(result.is_err());
+            let log = events.into_inner().unwrap();
+            assert!(log.iter().any(|k| k == "task_blocked"));
+            assert!(!log.iter().any(|k| k == "workspace_merged"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests;

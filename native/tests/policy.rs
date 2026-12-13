@@ -1,0 +1,96 @@
+use omni_native::{default_team, validate_team};
+#[test]
+fn rejects_missing_review_conflicting_identity_unsafe_scope_and_invalid_api() {
+    let agents = default_team();
+    assert!(validate_team(&agents).is_ok());
+    assert!(validate_team(&agents[..3]).is_err());
+    for (ix, field, value) in [
+        (1, "name", "Lead"),
+        (0, "scope", "../secret"),
+        (3, "permission", "propose"),
+        (0, "connection", "api"),
+        (2, "scope", "/private"),
+        (1, "role", "lead"),
+    ] {
+        let mut team = agents.clone();
+        let a = &mut team[ix];
+        match field {
+            "name" => a.name = value.into(),
+            "role" => a.role = value.into(),
+            "permission" => a.permission = value.into(),
+            "connection" => a.connection = value.into(),
+            _ => {
+                a.permission = "read".into();
+                a.scope = value.into()
+            }
+        }
+        assert!(validate_team(&team).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn edits_require_distinct_explicit_worker_files_and_cli_connections() {
+    let mut team = default_team();
+    team[1].permission = "edit".into();
+    assert!(validate_team(&team).is_err());
+    team[1].scope = "src/calc.py".into();
+    assert!(validate_team(&team).is_ok());
+    team[2].permission = "edit".into();
+    team[2].scope = "src/CALC.py".into();
+    assert!(validate_team(&team).is_err());
+    team[2].scope = "src/items.py".into();
+    assert!(validate_team(&team).is_ok());
+    team[0].connection = "api".into();
+    team[0].model = "test".into();
+    assert!(validate_team(&team).is_err());
+}
+
+#[test]
+fn one_worker_can_own_many_distinct_existing_and_new_files() {
+    let mut roster = serde_json::json!(default_team());
+    roster[1]["permission"] = "edit".into();
+    roster[1]["scope"] = "src/lib.rs".into();
+    roster[1]["edit_files"] = serde_json::json!(["src/pricing.rs"]);
+    roster[1]["create_files"] = serde_json::json!(["src/pricing/tax.rs"]);
+    let valid = |v: serde_json::Value| {
+        serde_json::from_value::<Vec<omni_native::Agent>>(v)
+            .is_ok_and(|team| validate_team(&team).is_ok())
+    };
+    assert!(valid(roster.clone()));
+    for path in [
+        "../unsafe.rs",
+        "src/LIB.rs",
+        "src/pricing.rs",
+        "Cargo.toml",
+        "src/.env.rs",
+        "src/lib.rs/sub.rs",
+    ] {
+        let mut bad = roster.clone();
+        bad[1]["create_files"] = serde_json::json!([path]);
+        assert!(!valid(bad), "{path}");
+    }
+    roster[2]["permission"] = "edit".into();
+    roster[2]["create_files"] = serde_json::json!(["src/pricing/TAX.rs"]);
+    assert!(!valid(roster));
+}
+
+#[test]
+fn a_shared_file_requires_all_writers_to_opt_in_and_cannot_be_created_twice() {
+    let mut t = serde_json::json!(default_team());
+    for i in [1, 2] {
+        t[i]["permission"] = "edit".into();
+        t[i]["scope"] = "src/lib.rs".into();
+        t[i]["shared_files"] = serde_json::json!(["src/lib.rs"]);
+    }
+    let valid = |t: serde_json::Value| {
+        serde_json::from_value::<Vec<omni_native::Agent>>(t)
+            .is_ok_and(|team| validate_team(&team).is_ok())
+    };
+    assert!(valid(t.clone()));
+    t[1]["shared_files"] = serde_json::json!([]);
+    assert!(!valid(t.clone()));
+    t[1]["shared_files"] = serde_json::json!(["src/lib.rs"]);
+    t[1]["scope"] = "".into();
+    t[1]["create_files"] = serde_json::json!(["src/lib.rs"]);
+    assert!(!valid(t));
+}

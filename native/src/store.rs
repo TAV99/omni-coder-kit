@@ -1,0 +1,683 @@
+//! The UI never opens the database. Core serializes mutations and event appends.
+use crate::{Agent, label, validate_team, workspace};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Job {
+    pub key: String,
+    pub project: PathBuf,
+    pub goal: String,
+    pub team: Vec<Agent>,
+    pub rehearsal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub coordinated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
+    #[serde(default)]
+    pub allow_paid: bool,
+    #[serde(default)]
+    pub parent: Option<i64>,
+    #[serde(default)]
+    pub share_handoff: bool,
+}
+pub(crate) struct Launch {
+    pub id: i64,
+    pub job: Job,
+    pub handoff: String,
+    pub resume: Option<Box<crate::graph::Graph>>,
+}
+pub(crate) enum Started {
+    Existing(i64),
+    New(Launch),
+}
+
+pub(crate) struct Store(Connection);
+const INTERRUPTED: &str =
+    "Service stopped before the previous run finished. Review the activity before retrying.";
+
+// Replay the authoritative assignments, proposals and decision inside the
+// settlement transaction. Never use the phase name as proof of review.
+pub(crate) fn reviewed_output(
+    tx: &Connection,
+    id: i64,
+) -> Result<(String, Option<workspace::Evidence>, workspace::Files)> {
+    let raw: String = tx.query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))?;
+    let job: Job = serde_json::from_str(&raw)?;
+    validate_team(&job.team)?;
+    crate::graph::validate_mode(&job.team, job.coordinated, job.test.as_deref())?;
+    workspace::validate_mode(
+        &job.team,
+        job.test.as_deref(),
+        job.rehearsal,
+        job.allow_paid,
+    )?;
+    let reviewer = &job
+        .team
+        .iter()
+        .find(|a| a.role == "reviewer")
+        .context("No reviewer")?
+        .name;
+    let workers = job
+        .team
+        .iter()
+        .filter(|a| a.role == "worker")
+        .map(|a| a.name.as_str())
+        .collect::<Vec<_>>();
+    let mut assignments = Vec::new();
+    let mut proposals = std::collections::HashMap::new();
+    let mut graph = crate::graph::Replay::default();
+    let mut verdict = None;
+    let mut proof: Option<workspace::Evidence> = None;
+    let mut changes = workspace::Files::new();
+    let mut corrections = 0;
+    let mut build_digest = None;
+    let mut expected_phase = "cook";
+    let mut stmt =
+        tx.prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
+    let mut rows = stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        let phase: String = row.get(0)?;
+        let agent: String = row.get(1)?;
+        let kind: String = row.get(2)?;
+        let message: String = row.get(3)?;
+        if job.coordinated {
+            graph.record(&job.team, &phase, &agent, &kind, &message)?;
+        }
+        match kind.as_str() {
+            "assignment" => {
+                ensure!(
+                    phase == "plan"
+                        && expected_phase == "cook"
+                        && proposals.is_empty()
+                        && !message.trim().is_empty()
+                        && workers.contains(&agent.as_str())
+                        && !assignments.iter().any(|(name, _)| name == &agent),
+                    "Invalid assignment"
+                );
+                assignments.push((agent, message));
+            }
+            "proposal" => {
+                ensure!(
+                    verdict.is_none()
+                        && phase == expected_phase
+                        && workers.contains(&agent.as_str())
+                        && !message.trim().is_empty(),
+                    "Unexpected proposal"
+                );
+                ensure!(
+                    proposals.insert(agent, message).is_none(),
+                    "Duplicate proposal"
+                );
+            }
+            "build_passed" => {
+                ensure!(
+                    agent == "Core"
+                        && phase == "build"
+                        && verdict.is_none()
+                        && proof.is_none()
+                        && build_digest.is_none()
+                        && proposals.len() == workers.len()
+                        && job
+                            .test
+                            .as_ref()
+                            .is_some_and(|t| !workspace::configs(t).is_empty()),
+                    "Unexpected build evidence"
+                );
+                build_digest = Some(message);
+            }
+            "tests_passed" | "tests_failed" | "build_failed" => {
+                let test = job.test.as_deref().context("Unexpected test evidence")?;
+                ensure!(
+                    agent == "Core"
+                        && phase
+                            == if kind == "build_failed" {
+                                "build"
+                            } else {
+                                "test"
+                            }
+                        && verdict.is_none()
+                        && proof.is_none()
+                        && proposals.len() == workers.len()
+                        && assignments.len() == workers.len(),
+                    "Unexpected test result"
+                );
+                if kind != "tests_passed" {
+                    build_digest = None;
+                    corrections += 1;
+                    ensure!(corrections <= 2, "Test correction limit");
+                    proposals.clear();
+                    expected_phase = "fix";
+                } else {
+                    let evidence: workspace::Evidence = serde_json::from_str(&message)?;
+                    if !workspace::configs(test).is_empty() {
+                        ensure!(
+                            build_digest.take().as_ref() == Some(&evidence.digest),
+                            "Missing matching build evidence"
+                        );
+                    }
+                    changes = workspace::edits(&job.team, &proposals)?;
+                    if job.coordinated {
+                        graph.verify(&changes)?;
+                    }
+                    workspace::check_creation_grants(&job.team, &evidence.base)?;
+                    evidence.verify(&changes, test)?;
+                    proof = Some(evidence);
+                }
+            }
+            "review_approved" | "needs_fix" | "review_rejected" => {
+                ensure!(
+                    job.test.is_none() || proof.is_some(),
+                    "No passing tests for this candidate"
+                );
+                ensure!(
+                    verdict.is_none()
+                        && phase == "check"
+                        && &agent == reviewer
+                        && proposals.len() == workers.len()
+                        && assignments.len() == workers.len()
+                        && !message.trim().is_empty(),
+                    "Review evidence does not match this task"
+                );
+                if kind == "needs_fix" {
+                    corrections += 1;
+                    ensure!(
+                        corrections <= if job.test.is_some() { 2 } else { 1 },
+                        "Review correction limit"
+                    );
+                    proof = None;
+                    proposals.clear();
+                    expected_phase = "fix";
+                } else {
+                    ensure!(kind == "review_approved", "Review is unresolved");
+                    verdict = Some(message);
+                }
+            }
+            _ => {}
+        }
+    }
+    let notes = verdict.context("Missing independent review")?;
+    let mut parts = vec![if job.rehearsal {
+        "Rehearsal".to_owned()
+    } else if job.test.is_some() {
+        "Tested changes".to_owned()
+    } else {
+        "Proposals".to_owned()
+    }];
+    for (name, task) in assignments {
+        let text = proposals.get(&name).context("Missing worker output")?;
+        parts.push(format!("## {name} — {task}\n{text}"));
+    }
+    parts.push(format!("## Review by {reviewer}\n{notes}"));
+    Ok((parts.join("\n\n"), proof, changes))
+}
+
+impl Store {
+    pub fn open(home: &Path) -> Result<Self> {
+        let mut db = Connection::open(home.join("core.sqlite3"))?;
+        let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        ensure!(version <= 2, "Unsupported database version {version}");
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
+        )?;
+        let tx = db.transaction()?;
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS teams(name TEXT PRIMARY KEY, team TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS runs(
+       id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, project TEXT NOT NULL, job TEXT NOT NULL,
+       status TEXT NOT NULL, phase TEXT NOT NULL, output TEXT, error TEXT, started INTEGER NOT NULL DEFAULT(unixepoch()),
+       finished INTEGER, parent INTEGER REFERENCES runs(id));
+
+    CREATE TABLE IF NOT EXISTS events(
+       seq INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), phase TEXT NOT NULL, agent TEXT NOT NULL,
+       message TEXT NOT NULL, at INTEGER NOT NULL DEFAULT(unixepoch()));
+    CREATE INDEX IF NOT EXISTS run_events ON events(run_id,seq);
+    PRAGMA user_version=2;")?;
+        if version < 2 {
+            tx.execute_batch("ALTER TABLE events ADD COLUMN kind TEXT NOT NULL DEFAULT 'activity';
+            DROP INDEX IF EXISTS active_project;
+            CREATE UNIQUE INDEX active_project ON runs(project) WHERE status IN ('running','paused','cancelling');")?;
+        }
+        tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','interrupted',?1 FROM runs WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
+        tx.execute("UPDATE runs SET status='interrupted', error=?1,finished=unixepoch() WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
+        tx.commit()?;
+        Ok(Self(db))
+    }
+
+    pub fn save(&self, name: &str, team: &[Agent]) -> Result<()> {
+        ensure!(label(name), "Invalid team name");
+        crate::context::check_text(name)?;
+        validate_team(team)?;
+        self.0.execute(
+            "INSERT INTO teams VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET team=excluded.team",
+            params![name, serde_json::to_string(team)?],
+        )?;
+        Ok(())
+    }
+    pub fn team(&self, name: &str) -> Result<Vec<Agent>> {
+        let raw: String = self
+            .0
+            .query_row("SELECT team FROM teams WHERE name=?1", [name], |r| r.get(0))
+            .context("Unknown preset")?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+    pub fn teams(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT name FROM teams ORDER BY name LIMIT 500")?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
+        crate::context::check_text(&job.key)?;
+        crate::context::check_text(&job.goal)?;
+        ensure!(
+            label(&job.key),
+            "Provide a unique request key using letters, numbers, spaces, _ or -"
+        );
+        let raw = serde_json::to_string(&job)?;
+        let existing: Option<(i64, String)> = self
+            .0
+            .query_row("SELECT id,job FROM runs WHERE key=?1", [&job.key], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        if let Some((id, saved)) = existing {
+            ensure!(raw == saved, "Request key already used for different input");
+            return Ok(Started::Existing(id));
+        }
+        ensure!(capacity, "Service is busy");
+        ensure!(
+            !job.goal.trim().is_empty() && job.goal.len() <= 8192 && !job.goal.contains('\0'),
+            "Goal must contain 1–8192 bytes of text"
+        );
+        ensure!(
+            job.project.is_absolute()
+                && job.project.is_dir()
+                && job.project.canonicalize()?.as_os_str() == job.project.as_os_str(),
+            "Use a canonical absolute project directory"
+        );
+        validate_team(&job.team)?;
+        crate::graph::validate_mode(&job.team, job.coordinated, job.test.as_deref())?;
+        workspace::validate_mode(
+            &job.team,
+            job.test.as_deref(),
+            job.rehearsal,
+            job.allow_paid,
+        )?;
+        ensure!(
+            job.rehearsal || job.allow_paid || !job.team.iter().any(|a| a.connection == "api"),
+            "Paid API use requires explicit consent on each run"
+        );
+        let mut handoff = String::new();
+        let mut resume = None;
+        if let Some(parent) = job.parent {
+            let (prior, status): (String, String) = self
+                .0
+                .query_row("SELECT job,status FROM runs WHERE id=?1", [parent], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .context("Missing parent run")?;
+            let prev: Job = serde_json::from_str(&prior)?;
+            ensure!(
+                prev.project == job.project
+                    && prev.goal == job.goal
+                    && prev.rehearsal == job.rehearsal
+                    && prev.test == job.test
+                    && prev.coordinated == job.coordinated,
+                "Retry must retain project, goal and mode"
+            );
+            ensure!(
+                matches!(status.as_str(), "cancelled" | "failed" | "interrupted"),
+                "Only stopped or failed runs can be retried"
+            );
+            if job.share_handoff {
+                handoff = self.handoff(parent)?;
+            } else if job.coordinated && prev.team == job.team && !prev.share_handoff {
+                resume = self.replay(parent, &job.team)?.resume();
+            }
+        } else {
+            ensure!(!job.share_handoff, "Handoff requires a parent run");
+        }
+        let tx = self.0.transaction()?;
+        tx.execute("INSERT INTO runs(key,project,job,parent,status,phase) VALUES(?1,?2,?3,?4,'running','think')",
+        params![job.key,job.project.to_str(),raw,job.parent]).context("Cannot start another run on this project while one is active")?;
+        let id = tx.last_insert_rowid();
+        let mode = if job.rehearsal {
+            "Local rehearsal. No providers called."
+        } else {
+            "Live provider run. Team and permissions locked for this run."
+        };
+        tx.execute(
+            "INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','started',?2)",
+            (id, mode),
+        )?;
+        if job.share_handoff {
+            tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','handoff','Previous activity shared with the new Lead by request.')",[id])?;
+        }
+        tx.commit()?;
+        Ok(Started::New(Launch {
+            id,
+            job,
+            handoff,
+            resume,
+        }))
+    }
+
+    pub fn handoff(&self, id: i64) -> Result<String> {
+        let mut stmt = self.0.prepare(
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind!='task_completed' ORDER BY seq DESC LIMIT 12",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let mut items = vec![];
+        while let Some(row) = rows.next()? {
+            let message: String = row.get(2)?;
+            let item = format!(
+                "[{} / {}] {}",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                message.chars().take(380).collect::<String>()
+            );
+            if items.iter().map(String::len).sum::<usize>() + item.len() > 8100 {
+                break;
+            }
+            items.push(item);
+        }
+        ensure!(!items.is_empty(), "No handoff found");
+        items.reverse();
+        Ok(items.join("\n"))
+    }
+
+    pub fn update(
+        &mut self,
+        id: i64,
+        phase: &str,
+        agent: &str,
+        kind: &str,
+        message: &str,
+    ) -> Result<()> {
+        ensure!(message.len() <= 65536, "Event too large");
+        let tx = self.0.transaction()?;
+        ensure!(
+            tx.execute(
+                "UPDATE runs SET phase=?2 WHERE id=?1 AND status='running'",
+                (id, phase)
+            )? == 1,
+            "Run no longer active"
+        );
+        tx.execute(
+            "INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,?2,?3,?4,?5)",
+            (id, phase, agent, kind, message),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn pause(&mut self, id: i64, paused: bool) -> Result<()> {
+        let (old, new, kind) = if paused {
+            ("running", "paused", "paused")
+        } else {
+            ("paused", "running", "resumed")
+        };
+        let tx = self.0.transaction()?;
+        ensure!(
+            tx.execute(
+                "UPDATE runs SET status=?2 WHERE id=?1 AND status=?3",
+                (id, new, old)
+            )? == 1,
+            "Invalid pause transition"
+        );
+        tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core',?2,?2 FROM runs WHERE id=?1",(id,kind))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn cancel(&mut self, id: i64) -> Result<()> {
+        let tx = self.0.transaction()?;
+        ensure!(
+            tx.execute(
+                "UPDATE runs SET status='cancelling' WHERE id=?1 AND status IN ('running','paused')",
+                [id]
+            )? == 1,
+            "Run is not running"
+        );
+        tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','cancelling','Cancellation requested' FROM runs WHERE id=?1",[id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn finish(&mut self, id: i64, result: Result<String>) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let (status, phase): (String, String) =
+            tx.query_row("SELECT status,phase FROM runs WHERE id=?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        ensure!(
+            matches!(status.as_str(), "running" | "paused" | "cancelling"),
+            "Run already settled"
+        );
+        let (state, output, error) = if status == "cancelling" {
+            ("cancelled", None, None)
+        } else {
+            let verified = result.and_then(|text| {
+                ensure!(
+                    phase == "accept" && !text.is_empty() && text.len() <= 524288,
+                    "Invalid settlement"
+                );
+                let (expected, _, _) = reviewed_output(&tx, id)?;
+                ensure!(
+                    expected == text,
+                    "Submitted output differs from reviewed proposals"
+                );
+                Ok(expected)
+            });
+            match verified {
+                Ok(text) => ("awaiting_human", Some(text), None),
+                Err(err) => (
+                    "failed",
+                    None,
+                    Some(format!("{err:#}").chars().take(1500).collect::<String>()),
+                ),
+            }
+        };
+        tx.execute(
+            "UPDATE runs SET status=?2,output=?3,error=?4,finished=unixepoch() WHERE id=?1",
+            params![id, state, output, error],
+        )?;
+        tx.execute(
+            "INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,?2,'Core',?3,?4)",
+            (id, phase, state, error.as_deref().unwrap_or(state)),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn run(&self, id: i64) -> Result<Value> {
+        let mut stmt = self.0.prepare(
+            "SELECT job,status,phase,started,finished,output,error FROM runs WHERE id=?1",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let r = rows.next()?.context("Unknown run")?;
+        let mut value: Value = serde_json::from_str(&r.get::<_, String>(0)?)?;
+        value["id"] = json!(id);
+        for field in ["status", "phase", "output", "error"] {
+            value[field] = json!(r.get::<_, Option<String>>(field)?);
+        }
+        for field in ["started", "finished"] {
+            value[field] = json!(r.get::<_, Option<i64>>(field)?);
+        }
+        Ok(value)
+    }
+    pub fn history(&self, before: Option<i64>) -> Result<Value> {
+        let mut stmt = self.0.prepare(
+            "SELECT id, project, status, phase, started, json_extract(job,'$.rehearsal'),
+                    substr(json_extract(job,'$.goal'),1,120)
+             FROM runs WHERE id<?1 ORDER BY id DESC LIMIT 50",
+        )?;
+        let rows = stmt.query_map([before.unwrap_or(i64::MAX)], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "project": r.get::<_, String>(1)?,
+                "status": r.get::<_, String>(2)?,
+                "phase": r.get::<_, String>(3)?,
+                "started": r.get::<_, i64>(4)?,
+                "rehearsal": r.get::<_, bool>(5)?,
+                "goal": r.get::<_, String>(6)?,
+            }))
+        })?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+    }
+    pub fn graph(&self, id: i64) -> Result<Value> {
+        let (raw, status): (String, String) = self
+            .0
+            .query_row("SELECT job,status FROM runs WHERE id=?1", [id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .context("Unknown run")?;
+        let job: Job = serde_json::from_str(&raw)?;
+        ensure!(job.coordinated, "This run does not use a task graph");
+        Ok(self.replay(id, &job.team)?.view(id, &status))
+    }
+    fn replay(&self, id: i64, team: &[Agent]) -> Result<crate::graph::Replay> {
+        let mut graph = crate::graph::Replay::default();
+        let mut stmt = self
+            .0
+            .prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
+        let mut rows = stmt.query([id])?;
+        while let Some(row) = rows.next()? {
+            graph.record(
+                team,
+                &row.get::<_, String>(0)?,
+                &row.get::<_, String>(1)?,
+                &row.get::<_, String>(2)?,
+                &row.get::<_, String>(3)?,
+            )?;
+        }
+        Ok(graph)
+    }
+
+    pub fn events(&self, id: i64, after: i64) -> Result<Value> {
+        ensure!(
+            self.0
+                .prepare("SELECT 1 FROM runs WHERE id=?1")?
+                .exists([id])?,
+            "Unknown run"
+        );
+        let mut stmt = self.0.prepare(
+            "SELECT seq,phase,agent,message,at,kind FROM events
+             WHERE run_id=?1 AND seq>?2 ORDER BY seq LIMIT 8",
+        )?;
+        let rows = stmt.query_map((id, after), |r| {
+            Ok(json!({
+                "kind": r.get::<_, String>(5)?,
+                "seq": r.get::<_, i64>(0)?,
+                "phase": r.get::<_, String>(1)?,
+                "agent": r.get::<_, String>(2)?,
+                "message": r.get::<_, String>(3)?,
+                "at": r.get::<_, i64>(4)?,
+            }))
+        })?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::default_team;
+
+    fn proposed_run(db: &mut Store, project: &Path, key: &str) -> i64 {
+        let Started::New(launch) = db
+            .start(
+                Job {
+                    key: key.into(),
+                    project: project.canonicalize().unwrap(),
+                    goal: "Review".into(),
+                    team: default_team(),
+                    rehearsal: true,
+                    coordinated: false,
+                    test: None,
+                    allow_paid: false,
+                    parent: None,
+                    share_handoff: false,
+                },
+                true,
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let id = launch.id;
+        for name in ["Backend", "Frontend"] {
+            db.update(id, "plan", name, "assignment", "analysis")
+                .unwrap();
+        }
+        for name in ["Backend", "Frontend"] {
+            db.update(id, "cook", name, "proposal", "first version")
+                .unwrap();
+        }
+        id
+    }
+
+    #[test]
+    fn settlement_uses_only_the_reviewed_correction_in_plan_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let id = proposed_run(&mut db, dir.path(), "corrected");
+        db.update(id, "check", "Review", "needs_fix", "revise both")
+            .unwrap();
+        db.update(id, "fix", "Frontend", "proposal", "second UI")
+            .unwrap();
+        db.update(id, "fix", "Backend", "proposal", "second API")
+            .unwrap();
+        db.update(id, "check", "Review", "review_approved", "verified")
+            .unwrap();
+        db.update(id, "accept", "Review", "stage_started", "accept")
+            .unwrap();
+        let expected = "Rehearsal\n\n## Backend — analysis\nsecond API\n\n## Frontend — analysis\nsecond UI\n\n## Review by Review\nverified";
+        db.finish(id, Ok(expected.into())).unwrap();
+        let run = db.run(id).unwrap();
+        assert_eq!(run["status"], "awaiting_human");
+        assert_eq!(run["output"], expected);
+    }
+
+    #[test]
+    fn phase_alone_cannot_authorize_an_unreviewed_or_superseded_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        for (key, agent, stale) in [
+            ("absent", None, false),
+            ("wrong", Some("Backend"), false),
+            ("superseded", Some("Review"), true),
+            ("altered", Some("Review"), false),
+        ] {
+            let id = proposed_run(&mut db, dir.path(), key);
+            if let Some(name) = agent {
+                db.update(id, "check", name, "review_approved", "old verdict")
+                    .unwrap();
+            }
+            if stale {
+                db.update(id, "fix", "Backend", "proposal", "new version")
+                    .unwrap();
+            }
+            db.update(id, "accept", "Review", "stage_started", "accept")
+                .unwrap();
+            let expected = "Rehearsal\n\n## Backend — analysis\nfirst version\n\n## Frontend — analysis\nfirst version\n\n## Review by Review\nold verdict";
+            db.finish(
+                id,
+                Ok(if key == "altered" {
+                    "tampered".into()
+                } else {
+                    expected.into()
+                }),
+            )
+            .unwrap();
+            let run = db.run(id).unwrap();
+            assert_eq!(run["status"], "failed", "{key}");
+            assert_eq!(run["output"], Value::Null);
+        }
+    }
+}

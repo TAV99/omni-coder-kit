@@ -1,0 +1,59 @@
+{
+  "attempt": 1,
+  "id": 3,
+  "shared_files": {
+    "src/features.ts": {
+      "digest": "63d483a31d6f022aafefb0b6c3b7109dd131c21aea9bf0bd6ab4e97c15acd84c",
+      "first": "A",
+      "method": "editor",
+      "path": "src/features.ts",
+      "second": "B",
+      "status": "resolved"
+    }
+  },
+  "status": "awaiting_human",
+  "tasks": [
+    {
+      "depends_on": [],
+      "id": "A",
+      "status": "completed",
+      "summary": "Exports subtotal(unit: number, qty: number): number, returning unit * qty. Registers 'pricing' once in the shared enabled array for Core to merge.",
+      "task": "Export subtotal(unit: number, qty: number): number from src/pricing.ts and return unit multiplied by qty. Add only 'pricing', exactly once, to the shared enabled array for Core to merge. Hand off the subtotal signature.",
+      "wave": 1,
+      "worker": "Pricing",
+      "writes": [
+        "src/pricing.ts",
+        "src/features.ts"
+      ]
+    },
+    {
+      "depends_on": [],
+      "id": "B",
+      "status": "completed",
+      "summary": "Exported `shipping(subtotal: number): number` from `src/shipping.ts` returning `500` when `subtotal < 5000` and `0` otherwise. Registered `'shipping'` once in `enabled: string[]` in `src/features.ts`.",
+      "task": "Export shipping(subtotal: number): number from src/shipping.ts and return 500 cents below 5000 cents and zero otherwise. Add only 'shipping', exactly once, to the shared enabled array for Core to merge. Hand off the shipping signature.",
+      "wave": 1,
+      "worker": "Delivery",
+      "writes": [
+        "src/shipping.ts",
+        "src/features.ts"
+      ]
+    },
+    {
+      "depends_on": [
+        "A",
+        "B"
+      ],
+      "id": "C",
+      "status": "completed",
+      "summary": "Exports checkout(unit: number, qty: number): number, returning the subtotal plus shipping in cents.",
+      "task": "Create src/checkout.ts and export checkout(unit: number, qty: number): number in strict TypeScript. Import subtotal and shipping using NodeNext .js relative imports and their handed-off signatures. Compute subtotal for ordinary nonnegative integer inputs, pass it to shipping, and return the sum in cents.",
+      "wave": 2,
+      "worker": "Pricing",
+      "writes": [
+        "src/checkout.ts"
+      ]
+    }
+  ],
+  "workspace_digest": "8aeb7c5388dc7f8f7e1cd57bfd094031aef4c6ebe2c9ef184a0c6d6f0dbde103"
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Lead",
+    "permission": "read",
+    "provider": "codex",
+    "role": "lead",
+    "scope": "src",
+    "skills": []
+  },
+  {
+    "connection": "cli",
+    "instructions": "Follow the current task's exact JSON schema and file list. Work only on your assigned files.",
+    "model": "",
+    "name": "Pricing",
+    "permission": "edit",
+    "provider": "codex",
+    "role": "worker",
+    "scope": "src/pricing.ts",
+    "skills": [],
+    "edit_files": [
+      "src/features.ts"
+    ],
+    "create_files": [
+      "src/checkout.ts"
+    ],
+    "shared_files": [
+      "src/features.ts"
+    ]
+  },
+  {
+    "connection": "cli",
+    "instructions": "Follow the current task's exact JSON schema and file list. Work only on your assigned files.",
+    "model": "gemini-4-hydrogen-low",
+    "name": "Delivery",
+    "permission": "edit",
+    "provider": "agy",
+    "role": "worker",
+    "scope": "src/shipping.ts",
+    "skills": [],
+    "edit_files": [
+      "src/features.ts"
+    ],
+    "create_files": [],
+    "shared_files": [
+      "src/features.ts"
+    ]
+  },
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Review",
+    "permission": "read",
+    "provider": "codex",
+    "role": "reviewer",
+    "scope": "src",
+    "skills": []
+  }
+]

@@ -1,0 +1,189 @@
+//! Shared contracts for the native service and local clients.
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Agent {
+    pub name: String,
+    pub role: String,
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    pub connection: String,
+    pub permission: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edit_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub create_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_workers: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    pub provider: String,
+    pub version: String,
+    pub available: bool,
+    pub detail: String,
+}
+
+pub fn default_team() -> Vec<Agent> {
+    [
+        ("Lead", "lead", "codex"),
+        ("Backend", "worker", "claude"),
+        ("Frontend", "worker", "agy"),
+        ("Review", "reviewer", "codex"),
+    ]
+    .into_iter()
+    .map(|(name, role, provider)| Agent {
+        name: name.into(),
+        role: role.into(),
+        provider: provider.into(),
+        model: String::new(),
+        connection: "cli".into(),
+        permission: "prompt".into(),
+        instructions: String::new(),
+        scope: String::new(),
+        edit_files: vec![],
+        create_files: vec![],
+        shared_files: vec![],
+        fallback_workers: vec![],
+        skills: vec![],
+    })
+    .collect()
+}
+
+pub fn label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s == s.trim()
+        && s.chars().all(|c| c.is_alphanumeric() || " _-".contains(c))
+}
+
+pub fn validate_team(team: &[Agent]) -> Result<()> {
+    ensure!(
+        (3..=6).contains(&team.len()),
+        "Expected a Lead, 1–4 workers and a reviewer"
+    );
+    let mut names = HashSet::new();
+    for a in team {
+        for value in [&a.name, &a.instructions, &a.model, &a.scope] {
+            context::check_text(value)?;
+        }
+        for skill in &a.skills {
+            context::check_text(skill)?;
+        }
+        ensure!(
+            label(&a.name)
+                && a.name.to_lowercase() != "core"
+                && names.insert(a.name.to_lowercase()),
+            "Invalid or duplicate agent name"
+        );
+        ensure!(
+            matches!(a.role.as_str(), "lead" | "worker" | "reviewer"),
+            "Unsupported role"
+        );
+        ensure!(
+            matches!(a.provider.as_str(), "codex" | "agy" | "claude"),
+            "Unknown provider"
+        );
+        ensure!(
+            matches!(a.connection.as_str(), "cli" | "api"),
+            "Unsupported connection"
+        );
+        ensure!(
+            a.connection != "api" || !a.model.is_empty(),
+            "API requires an explicit model"
+        );
+        ensure!(
+            a.model.len() <= 120
+                && !a.model.starts_with('-')
+                && a.model
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c)),
+            "Invalid model identifier"
+        );
+        ensure!(
+            matches!(a.permission.as_str(), "read" | "prompt")
+                || matches!(a.permission.as_str(), "propose" | "edit") && a.role == "worker",
+            "Unsupported permission for role"
+        );
+        ensure!(
+            a.scope.is_empty()
+                || a.permission != "prompt"
+                    && a.scope.len() <= 512
+                    && !a.scope.contains(['\\', ':'])
+                    && !a.scope.chars().any(char::is_control)
+                    && a.scope
+                        .trim_end_matches('/')
+                        .split('/')
+                        .all(|s| !s.is_empty() && !s.starts_with('.')),
+            "Expected a relative project scope with read permission"
+        );
+        ensure!(
+            a.skills.len() <= 10
+                && a.skills
+                    .iter()
+                    .all(|s| label(s) && s.is_ascii() && !s.contains(' ')),
+            "Invalid skills"
+        );
+        ensure!(
+            a.instructions.len() <= 4096 && !a.instructions.contains('\0'),
+            "Invalid instructions"
+        );
+    }
+    for role in ["lead", "reviewer"] {
+        ensure!(
+            team.iter().filter(|a| a.role == role).count() == 1,
+            "Exactly one {role} required"
+        );
+    }
+    for owner in team {
+        let mut seen = HashSet::new();
+        for name in &owner.fallback_workers {
+            ensure!(
+                owner.role == "worker"
+                    && owner.connection == "cli"
+                    && seen.insert(name)
+                    && team.iter().any(|a| a.name == *name
+                        && a.name != owner.name
+                        && a.role == "worker"
+                        && a.connection == "cli"
+                        && a.permission == owner.permission),
+                "Fallbacks must be distinct CLI workers with matching permission"
+            );
+        }
+    }
+    workspace::validate_editors(team)
+}
+pub mod client;
+mod context;
+mod engine;
+mod provider;
+pub mod service;
+mod store;
+
+pub mod integration;
+mod workspace;
+
+fn private_scratch() -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .prefix("omni-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+}
+
+mod build;
+
+mod graph;

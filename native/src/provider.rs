@@ -1,0 +1,783 @@
+use crate::{Agent, ProviderInfo};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    env,
+    io::{Read, Write},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const MAX_OUTPUT: u64 = 2 * 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(180);
+
+fn binary(provider: &str) -> Result<PathBuf> {
+    ensure!(
+        matches!(provider, "codex" | "claude" | "agy"),
+        "Unknown provider"
+    );
+    let home = PathBuf::from(env::var_os("HOME").context("No home directory")?);
+    let mut dirs = vec![
+        home.join(".local/bin"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+    ];
+    dirs.extend(
+        env::split_paths(&env::var_os("PATH").unwrap_or_default()).filter(|p| p.is_absolute()),
+    );
+    // Finder does not normally inherit the user's shell or nvm configuration.
+    if let Ok(versions) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut bins: Vec<_> = versions.flatten().map(|v| v.path().join("bin")).collect();
+        bins.sort();
+        dirs.extend(bins.into_iter().rev());
+    }
+    dirs.into_iter()
+        .map(|p| p.join(provider))
+        .find(|p| p.is_file())
+        .with_context(|| format!("{provider} CLI not found"))?
+        .canonicalize()
+        .map_err(Into::into)
+}
+
+pub fn probe() -> Vec<ProviderInfo> {
+    ["codex", "claude", "agy"]
+        .into_iter()
+        .map(|provider| {
+            let result = binary(provider).and_then(|exe| {
+                let scratch = crate::private_scratch()?;
+                let mut cmd = sandbox(&exe, provider, scratch.path())?;
+                cmd.arg("--version");
+                execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(4))
+            });
+            let (version, available, detail) = match result {
+                Ok(text) if !text.trim().is_empty() => (
+                    text.lines().next().unwrap().chars().take(64).collect(),
+                    true,
+                    "CLI detected. Login and quota unchecked.".into(),
+                ),
+                Ok(_) => (String::new(), false, "No CLI version returned".into()),
+                Err(err) => (String::new(), false, err.to_string()),
+            };
+            ProviderInfo {
+                provider: provider.into(),
+                version,
+                available,
+                detail,
+            }
+        })
+        .collect()
+}
+
+pub fn invoke(agent: &Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String> {
+    ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
+    ensure!(
+        !prompt.trim().is_empty() && prompt.len() <= 256 * 1024,
+        "Prompt is empty or exceeds 256 KiB"
+    );
+    let provider = agent.provider.as_str();
+    let model = &agent.model;
+    ensure!(
+        model.len() <= 120
+            && !model.starts_with('-')
+            && model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c)),
+        "Invalid model ID"
+    );
+    let scratch = crate::private_scratch()?;
+    let text = match agent.connection.as_str() {
+        "cli" => {
+            let mut cmd = sandbox(&binary(provider)?, provider, scratch.path())?;
+            let input = cli_request(&mut cmd, provider, model, prompt, scratch.path())?;
+            cli_reply(provider, &execute(cmd, &input, cancelled, TIMEOUT)?)?
+        }
+        "api" => {
+            let name = match provider {
+                "codex" => "OPENAI_API_KEY",
+                "claude" => "ANTHROPIC_API_KEY",
+                "agy" => "GEMINI_API_KEY",
+                _ => bail!("Unknown API provider"),
+            };
+            let key = env::var(name)
+                .with_context(|| format!("Set {name} in the Core environment to use this API"))?;
+            let (mut cmd, config) = api_request(provider, model, prompt, &key)?;
+            cmd.current_dir(scratch.path());
+            let reply = execute(cmd, &config, cancelled, TIMEOUT)?;
+            let (body, status) = reply
+                .rsplit_once('\n')
+                .context("API returned no HTTP status")?;
+            match status {
+                "200" => api_reply(provider, &serde_json::from_str(body)?)?,
+                "401" | "403" => {
+                    bail!("API authentication failed. Check credentials and permissions")
+                }
+                "429" => bail!("API rate limit or quota reached"),
+                "400" | "404" => bail!("API rejected the request. Check the model ID"),
+                _ => bail!("API request failed"),
+            }
+        }
+        _ => bail!("Unknown connection type"),
+    };
+    ensure!(
+        !text.trim().is_empty() && text.len() <= 128 * 1024,
+        "Provider response empty or exceeds 128 KiB"
+    );
+    Ok(text)
+}
+
+// Keep CLI credentials in their normal stores. Permit only the provider's own
+// state and this disposable working directory for writes. No shell or MCP
+// subprocess can be launched by a tool call. Unsupported platforms fail closed.
+#[cfg(target_os = "macos")]
+fn sandbox(exe: &Path, provider: &str, scratch: &Path) -> Result<Command> {
+    let home = PathBuf::from(env::var_os("HOME").context("No home directory")?).canonicalize()?;
+    let config = home.join(match provider {
+        "codex" => ".codex",
+        "claude" => ".claude",
+        "agy" => ".gemini",
+        _ => bail!("Unknown provider"),
+    });
+    let scratch = scratch.canonicalize()?;
+    let metadata = match provider {
+        "claude" => home.join(".claude.json"),
+        "agy" => home.join("Library/Application Support/Antigravity/credential-user-scope"),
+        _ => config.clone(),
+    };
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    cmd.env_clear()
+        .env("HOME", &home)
+        .env("TMPDIR", &scratch)
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("LANG", "en_US.UTF-8")
+        .current_dir(&scratch);
+    if provider == "claude" {
+        // Claude otherwise uses a shared /tmp/claude-UID even with TMPDIR set.
+        cmd.env("CLAUDE_CODE_TMPDIR", &scratch)
+            .env("CLAUDE_TMPDIR", &scratch);
+    }
+    if let Some(user) = env::var_os("USER") {
+        cmd.env("USER", user);
+    }
+    for (name, path) in [
+        ("EXE", exe),
+        ("HOME", &home),
+        ("METADATA", &metadata),
+        ("CONFIG", &config),
+        ("SCRATCH", &scratch),
+    ] {
+        cmd.arg("-D").arg(format!(
+            "{name}={}",
+            path.to_str().context("Non-UTF-8 provider path")?
+        ));
+    }
+    let mut profile = String::from(
+        r#"(version 1)
+        (allow default)
+        (deny process-exec)
+        (allow process-exec (literal (param "EXE")))
+        (deny file-read-data (subpath "/Users") (subpath (param "HOME"))
+            (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+        (deny file-write* (subpath "/"))
+        (allow file-read-data (literal (param "EXE")) (literal (param "METADATA")))
+        (allow file-read-data file-write* (subpath (param "CONFIG"))
+            (subpath (param "SCRATCH")) (literal "/dev/null"))"#,
+    );
+    // These two native clients resolve their signed-in session through macOS
+    // Keychain. Keep the exception limited to the system helper and login DB.
+    if matches!(provider, "agy" | "claude") {
+        profile.push_str(r#"
+        (allow process-exec (literal "/usr/bin/security"))
+        (allow file-read-data (literal (string-append (param "HOME") "/Library/Keychains/login.keychain-db")))"#);
+    }
+    cmd.arg("-p").arg(profile).arg(exe);
+    Ok(cmd)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sandbox(_: &Path, _: &str, _: &Path) -> Result<Command> {
+    bail!("Provider sandbox unavailable on this platform")
+}
+
+fn cli_request(
+    cmd: &mut Command,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cwd: &Path,
+) -> Result<String> {
+    match provider {
+        "codex" => {
+            cmd.args([
+                "exec",
+                "--json",
+                "--skip-git-repo-check",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "web_search=\"disabled\"",
+            ]);
+            for feature in [
+                "shell_tool",
+                "unified_exec",
+                "apps",
+                "plugins",
+                "hooks",
+                "multi_agent",
+            ] {
+                cmd.args(["--disable", feature]);
+            }
+        }
+        "claude" => {
+            cmd.args([
+                "--print",
+                "--output-format",
+                "json",
+                "--restricted",
+                "--safe-mode",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--permission-prompts",
+                "none",
+                "--no-session-persistence",
+            ]);
+        }
+        "agy" => {
+            cmd.args(["--new-project","--disable-slash-commands","--input-format","stream-json",
+                "--output-format","stream-json","--print-timeout","165s","--settings",
+                r#"{"toolPermission":"strict","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}"#,
+                "--add-dir"]).arg(cwd);
+        }
+        _ => bail!("Unknown CLI provider"),
+    };
+    if !model.is_empty() {
+        cmd.args(["--model", model]);
+    }
+    if provider == "codex" {
+        cmd.arg("-");
+    }
+    if provider == "agy" {
+        Ok(format!(
+            "{}\n",
+            json!({"event":"user","message":{"content":prompt}})
+        ))
+    } else {
+        Ok(prompt.into())
+    }
+}
+
+pub(crate) fn quota_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "resource_exhausted",
+        "usage_limit_reached",
+        "insufficient_quota",
+        "quota exceeded",
+        "quota reached",
+        "usage limit",
+        "rate limit",
+        "rate_limit_error",
+        "5-hour limit",
+        "weekly limit",
+        "hit your limit",
+        "out of extra usage",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+}
+
+pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
+    if provider == "claude" {
+        let v: Value = serde_json::from_str(text)?;
+        if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
+            bail!("Claude CLI usage limit reached. Check the account reset time")
+        }
+        ensure!(v["is_error"] == false, "Claude failed the turn");
+        return value_text(&v["result"]);
+    }
+    let mut reply = None;
+    let mut completed = false;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let record: Value = serde_json::from_str(line)?;
+        match provider {
+            "codex" => match record["type"].as_str() {
+                Some("turn.failed" | "error") => {
+                    if quota_error(line) {
+                        bail!("Codex CLI usage limit reached")
+                    }
+                    bail!("Codex failed the turn")
+                }
+                Some("turn.completed") => completed = true,
+                Some("item.completed" | "item.started") => {
+                    let item = &record["item"];
+                    match item["type"].as_str() {
+                        Some("agent_message") if record["type"] == "item.completed" => {
+                            reply = Some(value_text(&item["text"])?)
+                        }
+                        Some("reasoning" | "agent_message") => {}
+                        _ => bail!("Codex emitted an unexpected tool or item"),
+                    }
+                }
+                _ => {}
+            },
+            "agy" => {
+                ensure!(
+                    record["step_update"]["step_type"] != "tool",
+                    "AGY attempted a tool"
+                );
+                if record["event"] == "result" {
+                    let v = &record["result"];
+                    if v["status"] != "SUCCESS" && quota_error(line) {
+                        bail!("AGY CLI usage limit reached")
+                    }
+                    ensure!(
+                        !completed && v["status"] == "SUCCESS",
+                        "AGY failed the turn"
+                    );
+                    reply = Some(value_text(&v["response"])?);
+                    completed = true;
+                }
+            }
+            _ => bail!("Unknown CLI provider"),
+        }
+    }
+    ensure!(completed, "Incomplete CLI response");
+    reply.context("Missing CLI response")
+}
+
+fn value_text(value: &Value) -> Result<String> {
+    Ok(value
+        .as_str()
+        .context("Missing provider response text")?
+        .to_owned())
+}
+
+// The key and JSON body travel on stdin, never in argv, logs, or a team preset.
+// Curl's default config and ambient variables are disabled. No redirects or retries.
+fn api_request(provider: &str, model: &str, prompt: &str, key: &str) -> Result<(Command, String)> {
+    ensure!(
+        !model.is_empty()
+            && model.len() <= 120
+            && model.as_bytes()[0].is_ascii_alphanumeric()
+            && model
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c)),
+        "Expected an API model ID"
+    );
+    ensure!(
+        !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "Invalid API credential"
+    );
+    let (url, auth, body) = match provider {
+        "codex" => (
+            "https://api.openai.com/v1/responses".into(),
+            format!("Authorization: Bearer {key}"),
+            json!({"model":model,"input":prompt,"max_output_tokens":8192,"store":false}),
+        ),
+        "claude" => (
+            "https://api.anthropic.com/v1/messages".into(),
+            format!("x-api-key: {key}"),
+            json!({"model":model,"messages":[{"role":"user","content":prompt}],"max_tokens":8192}),
+        ),
+        "agy" => (
+            format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            ),
+            format!("x-goog-api-key: {key}"),
+            json!({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"maxOutputTokens":8192}}),
+        ),
+        _ => bail!("Unknown API provider"),
+    };
+    let mut cmd = Command::new("/usr/bin/curl");
+    cmd.env_clear().args([
+        "-q",
+        "--silent",
+        "--show-error",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "15",
+        "--write-out",
+        "\n%{http_code}",
+        "--header",
+        "Content-Type: application/json",
+        "--config",
+        "-",
+    ]);
+    if provider == "claude" {
+        cmd.args(["--header", "anthropic-version: 2023-06-01"]);
+    }
+    cmd.arg(url);
+    let body = serde_json::to_string(&body.to_string())?;
+    Ok((cmd, format!("header = \"{auth}\"\ndata-binary = {body}\n")))
+}
+
+fn api_reply(provider: &str, body: &Value) -> Result<String> {
+    let text = match provider {
+        "codex" if body["status"] == "completed" => body["output"]
+            .as_array()
+            .and_then(|items| items.iter().find(|v| v["type"] == "message"))
+            .and_then(|message| message["content"].as_array())
+            .and_then(|items| items.iter().find(|v| v["type"] == "output_text"))
+            .map(|item| &item["text"]),
+        "claude" if body["stop_reason"] == "end_turn" => body["content"]
+            .as_array()
+            .and_then(|items| items.iter().find(|v| v["type"] == "text"))
+            .map(|item| &item["text"]),
+        "agy" if body["candidates"][0]["finishReason"] == "STOP" => {
+            body["candidates"][0]["content"]["parts"]
+                .as_array()
+                .and_then(|parts| {
+                    parts
+                        .iter()
+                        .find(|v| v["thought"] != true && v["text"].is_string())
+                })
+                .map(|item| &item["text"])
+        }
+        _ => None,
+    };
+    value_text(text.context("Missing or incomplete API reply")?)
+}
+
+fn capture(stream: impl Read, overflow: Arc<AtomicBool>) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    stream.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_OUTPUT {
+        overflow.store(true, Ordering::Release);
+        bail!("Provider exceeded output limit");
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn capture_process(
+    mut cmd: Command,
+    input: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
+    ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .context("Failed to start provider")?;
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let input = input.to_owned();
+    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let overflow = Arc::new(AtomicBool::new(false));
+    let stdout_cap = overflow.clone();
+    let stderr_cap = overflow.clone();
+    let out = thread::spawn(move || capture(stdout, stdout_cap));
+    let err = thread::spawn(move || capture(stderr, stderr_cap));
+    let start = Instant::now();
+    let result = loop {
+        if cancelled.load(Ordering::Acquire) {
+            break Err("Turn cancelled");
+        }
+        if start.elapsed() >= timeout {
+            break Err("Provider timed out");
+        }
+        if overflow.load(Ordering::Acquire) {
+            break Err("Provider exceeded output limit");
+        }
+        if writer.is_finished() && out.is_finished() && err.is_finished() {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => {}
+                Err(_) => break Err("Could not wait for provider"),
+            }
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let status = result.map_err(|message| {
+        // SAFETY: process_group(0) established a fresh group with this ID.
+        // The child has not been reaped and cannot have its PID reused here.
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        let _ = child.wait();
+        anyhow::anyhow!(message)
+    })?;
+    let stdout = out
+        .join()
+        .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
+    let stderr = err
+        .join()
+        .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
+    let written = writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("Process write failed"))?;
+    if status.success() {
+        written?;
+    }
+    Ok((status, stdout, stderr))
+}
+
+fn execute(cmd: Command, input: &str, cancelled: &AtomicBool, timeout: Duration) -> Result<String> {
+    let (status, stdout, stderr) = capture_process(cmd, input, cancelled, timeout)?;
+    if !status.success() {
+        // Provider diagnostics may contain credentials or project text.
+        // Claude reports sign-in errors as JSON on stdout with exit code 1.
+        // Classify known diagnostics only. Never persist the provider payload.
+        let diagnostic = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
+        let output = String::from_utf8_lossy(&stdout).to_ascii_lowercase();
+        if output.contains("not logged in")
+            || output.contains("please run /login")
+            || diagnostic.contains("authentication required")
+        {
+            bail!("Check CLI sign-in")
+        }
+        if quota_error(&diagnostic) || quota_error(&output) {
+            bail!("CLI usage limit reached. Check the account reset time")
+        }
+        let message = diagnostic.as_str();
+        if message.contains("eperm") || message.contains("operation not permitted") {
+            bail!("Provider filesystem access denied. Check sandbox and temporary directory")
+        }
+        if message.contains("quota") || message.contains("rate limit") {
+            bail!("Provider quota or rate limit reached")
+        }
+        if message.contains("model") {
+            bail!("CLI rejected the request. Check model availability")
+        }
+        if message.contains("auth") || message.contains("login") || message.contains("logged in") {
+            bail!("Check CLI sign-in")
+        }
+        bail!("Provider exited with {status}. Check CLI installation, login, model and access")
+    }
+    String::from_utf8(stdout).map_err(|_| anyhow::anyhow!("Provider output was not UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_cli_json_errors_without_echoing_private_output() {
+        let flag = AtomicBool::new(false);
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", r#"printf '%s' '{"is_error":true,"result":"Not logged in · Please run /login PRIVATE"}'; exit 1"#]);
+        let message = execute(cmd, "", &flag, Duration::from_secs(2))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("sign-in"));
+        assert!(!message.contains("PRIVATE"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_cli_login_keeps_temp_files_private_and_denies_other_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        for provider in ["claude", "agy", "codex"] {
+            let mut cmd = sandbox(Path::new("/bin/cat"), provider, &dir).unwrap();
+            if provider == "claude" {
+                assert!(
+                    cmd.get_envs()
+                        .any(|(k, v)| k == "CLAUDE_CODE_TMPDIR" && v == Some(dir.as_os_str()))
+                );
+            }
+            let profile = cmd
+                .get_args()
+                .map(|a| a.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert_eq!(profile.contains("/usr/bin/security"), provider != "codex");
+            assert_eq!(profile.contains("login.keychain-db"), provider != "codex");
+            assert!(!profile.contains("/bin/sh"));
+            cmd.arg(outside.path());
+            assert!(execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(2)).is_err());
+        }
+    }
+
+    #[test]
+    fn claude_subscription_limit_is_detected_without_leaking_the_reply() {
+        let json = r#"{"is_error":true,"result":"You've hit your 5-hour limit · resets 1:30am (PRIVATE)"}"#;
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "cat; exit 1"]);
+        for error in [
+            execute(cmd, json, &AtomicBool::new(false), Duration::from_secs(2)).unwrap_err(),
+            cli_reply("claude", json).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("usage limit"));
+            assert!(!error.to_string().contains("PRIVATE"));
+        }
+    }
+
+    #[test]
+    fn provider_outputs_require_terminal_success_and_no_tools() {
+        let codex = r#"{"type":"item.completed","item":{"type":"agent_message","text":"ready"}}
+{"type":"turn.completed"}"#;
+        let agy = r#"{"event":"result","result":{"status":"SUCCESS","response":"ready"}}"#;
+        assert_eq!(cli_reply("codex", codex).unwrap(), "ready");
+        assert_eq!(cli_reply("agy", agy).unwrap(), "ready");
+        assert_eq!(
+            cli_reply("claude", r#"{"is_error":false,"result":"ready"}"#).unwrap(),
+            "ready"
+        );
+        for (runtime, output) in [
+            ("codex", codex.lines().next().unwrap()),
+            (
+                "agy",
+                r#"{"event":"result","result":{"status":"ERROR","response":"ready"}}"#,
+            ),
+            ("claude", r#"{"is_error":true,"result":"ready"}"#),
+            (
+                "codex",
+                &format!(
+                    "{{\"type\":\"item.started\",\"item\":{{\"type\":\"command_execution\"}}}}\n{codex}"
+                ),
+            ),
+            (
+                "agy",
+                &format!(
+                    "{{\"event\":\"step_update\",\"step_update\":{{\"step_type\":\"tool\"}}}}\n{agy}"
+                ),
+            ),
+        ] {
+            assert!(cli_reply(runtime, output).is_err());
+        }
+    }
+
+    #[test]
+    fn api_selects_only_approved_hosts_and_rejects_partial_replies() {
+        for (runtime, response) in [
+            (
+                "codex",
+                json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"done"}]}]}),
+            ),
+            (
+                "claude",
+                json!({"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}),
+            ),
+            (
+                "agy",
+                json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"done"}]}}]}),
+            ),
+        ] {
+            assert_eq!(api_reply(runtime, &response).unwrap(), "done");
+            assert!(api_reply(runtime, &json!({"error":"private"})).is_err());
+            assert!(api_request(runtime, "", "goal", "fake").is_err());
+            assert!(api_request(runtime, "../attack", "goal", "fake").is_err());
+            assert!(api_request(runtime, "model", "goal", "bad\nheader").is_err());
+            let (cmd, config) =
+                api_request(runtime, "model", "goal\nurl = \"example\"", "secret_test").unwrap();
+            assert!(!format!("{cmd:?}").contains("secret_test"));
+            assert!(
+                config
+                    .lines()
+                    .all(|line| line.starts_with("header") || line.starts_with("data-binary"))
+            );
+        }
+        assert!(api_request("unknown", "model", "goal", "fake").is_err());
+    }
+
+    #[test]
+    fn cancellation_timeout_and_output_cap_stop_subprocesses() {
+        let flag = AtomicBool::new(false);
+        let run = |script: &str, timeout, stop: &AtomicBool| {
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", script]);
+            execute(cmd, "hello", stop, Duration::from_millis(timeout))
+        };
+        assert_eq!(run("cat", 1500, &flag).unwrap(), "hello");
+        assert!(run("cat", 1500, &AtomicBool::new(true)).is_err());
+        assert!(
+            run("sleep 5", 80, &flag)
+                .unwrap_err()
+                .to_string()
+                .contains("timed out")
+        );
+        assert!(
+            run("head -c 3000000 /dev/zero; sleep 4", 1500, &flag)
+                .unwrap_err()
+                .to_string()
+                .contains("limit")
+        );
+        let message = run("echo private-key >&2; exit 1", 1000, &flag)
+            .unwrap_err()
+            .to_string();
+        assert!(!message.contains("private-key"));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                flag.store(true, Ordering::Release);
+            });
+            assert!(
+                run("sleep 5", 3000, &flag)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("cancel")
+            );
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_scope_excludes_sibling_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        let flag = AtomicBool::new(false);
+        let cat = || sandbox(Path::new("/bin/cat"), "codex", scratch.path()).unwrap();
+        let mut command = cat();
+        command.arg(outside.path());
+        assert!(execute(command, "", &flag, Duration::from_secs(2)).is_err());
+        assert_eq!(
+            execute(cat(), "input", &flag, Duration::from_secs(2)).unwrap(),
+            "input"
+        );
+    }
+
+    #[test]
+    fn cli_prompt_stays_on_stdin_and_never_sets_paid_credentials() {
+        for provider in ["codex", "claude", "agy"] {
+            let mut cmd = Command::new(provider);
+            let stdin = cli_request(
+                &mut cmd,
+                provider,
+                "chosen-model",
+                "secret-input",
+                Path::new("/tmp"),
+            )
+            .unwrap();
+            assert!(stdin.contains("secret-input"));
+            let args = cmd
+                .get_args()
+                .map(|s| s.to_string_lossy())
+                .collect::<Vec<_>>();
+            assert!(args.iter().any(|arg| arg == "chosen-model"));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.contains("secret-input") || arg.contains("skip-permissions"))
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "opt in to checking installed CLI versions"]
+    fn local_version_report() {
+        for p in probe() {
+            println!("{} {} {}", p.provider, p.version, p.detail);
+            assert!(p.available);
+        }
+    }
+}

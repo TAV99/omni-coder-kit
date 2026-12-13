@@ -1,0 +1,5 @@
+(version 1)
+(deny default)
+(allow process-exec (literal (param "EXE")))
+(allow sysctl-read file-read-metadata)
+(allow file-read* (literal "/") (literal (param "EXE")) (subpath (param "WORK")) (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework") (subpath "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework") (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/null"))

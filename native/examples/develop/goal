@@ -1,0 +1,1 @@
+Fix total_cents in price.py. Logic implements the function and Cases analyzes tests. Respect the docstring and the existing test suite, including business rules in test diagnostics. Only ordinary integer inputs. Keep changes minimal. Reviewer should check the combined work with the supplied test evidence.

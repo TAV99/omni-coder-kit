@@ -1,0 +1,73 @@
+# Omni Native Core handoff · 2026-12-14
+
+**Resume here.** The Rust Core and macOS CLI can coordinate a multi-module feature through independent review. The latest checkout demo stopped at `awaiting_human`. Dynamic replanning and agent recovery are implemented for CLI-only coordinated jobs. The recovery exercises used offline CLI doubles. No integration has been authorized.
+
+**Preserve the checkout.** Work on branch `3.2.0`. The Native Core was added after `9d43cdb`. Keep generated builds and local service state out of Git. Avoid cleaning unrelated untracked files. Commit or push only when the user requests it. Integration approval belongs to the user.
+
+## User decisions
+
+- Speak Vietnamese with the user. Write code comments and docs in English. Read the repository [working rules](../docs/HANDOFF-P7.md) before development. The older P7 and P8 instructions concern the Node CLI and Squad daemon. Keep their state and gates separate.
+- macOS first, Windows and Linux later. Independent Rust Core, GPUI desktop, no Electron or WebView. The user is sourcing the UI separately using the [design brief](DESIGN-PROMPT.md). GPUI and packaging are pending that design.
+- Rust enforces permissions, scheduling, evidence and approval. A configurable AI Lead proposes work. Teams specify roles, providers, models, skills and scopes. The Core embeds stage guidance from the [Omni CLI SDLC registry](../templates/workflows/superpower-sdlc.md).
+- Use signed-in CLI sessions only. Codex uses the ChatGPT session, AGY uses `gemini-4-hydrogen-low`, and Claude Code has been tested with `sonnet`. Keep all connections set to `cli`. Leave paid flags and API fallback off. A version probe cannot establish current login or quota.
+
+## Where the implementation lives
+
+| Area | Entry points and behavior |
+| --- | --- |
+| CLI and IPC | [core.rs](src/bin/core.rs), [service.rs](src/service.rs), [IPC contract](IPC.md). One writer owns a private Unix socket and SQLite database under `OMNI_NATIVE_HOME`, defaulting to `~/.omni-native`. |
+| Teams and execution | [lib.rs](src/lib.rs), [context.rs](src/context.rs), [provider.rs](src/provider.rs), [engine.rs](src/engine.rs). The Lead, 1–4 workers and an independent reviewer use a frozen team snapshot. |
+| Scheduling | [graph.rs](src/graph.rs). `coordinate` validates 1–16 tasks, unique IDs, complete write grants and acyclic dependencies. Ready tasks run in waves, one per worker at a time. `develop` retains one assignment per worker. |
+| Recovery | [recovery.rs](src/graph/recovery.rs), [checkpoint.rs](src/graph/checkpoint.rs). The Lead adjusts pending dependencies and executors. Core checks the frozen grants, exclusions, revision budget and checkpoint fingerprints. |
+| Workspace | [manager.rs](src/graph/manager.rs), [workspace.rs](src/workspace.rs), [build.rs](src/build.rs). Each task receives a scoped in-memory snapshot and direct dependency summaries. Rust validates whole-file JSON, stages the merged candidate and runs the selected suite in a disposable workspace. |
+| Evidence and approval | [replay.rs](src/graph/replay.rs), [store.rs](src/store.rs), [integration.rs](src/integration.rs). `graph ID` reconstructs the attempt from events. `changes ID` shows the diff. Only a human at a local TTY can authorize integration of the reviewed bytes. |
+
+## Invariants and known limits
+
+1. Each editor has 1–12 explicit targets. New paths have one owner. Exactly two editors can opt into an existing path through matching `shared_files` and existing grants. Dependency edges convey summaries without widening source access.
+2. Shared writers use the same base. Core merges compatible line edits. Ambiguous changes get one resolution turn from the second authorized writer. A failed merge discards that task’s partial changes before recovery. Build, tests and review still need to catch semantic conflicts.
+3. Keep original per-task outputs for retries. Give the reviewer the DAG, both original inputs for shared paths and a single merged candidate. Persist canonical final proposals grouped by worker. Mixing these formats caused the first two live failures described below.
+4. Worker recovery has two revisions per run. The separate two-correction budget covers build, tests and reviewer feedback. The Lead selects correction roots. Core invalidates descendants and checks saved submissions before reuse. Restart marks unfinished jobs interrupted. Explicit same-team retries can reuse a partial first workspace. See [scope and limitations](README.md#dynamic-replanning-and-agent-recovery).
+5. One selected test entry runs per job. Python and Node suites, a single Cargo package and TypeScript with the pinned compiler are supported. See [runner limits and integration caveats](README.md#compiled-project-support). SQLite contains plaintext source and diagnostics. Keep test state private and use disposable projects for experiments.
+
+## Evidence from the last session
+
+| Exercise | Result |
+| --- | --- |
+| [Three-provider smoke](examples/cli-sdlc/README.md) | Codex planned and reviewed. Claude and Gemini worked in parallel. This was a proposal workflow. Claude later reached a subscription limit. Check current availability before relying on it. |
+| [Rust and TypeScript module runs](examples/modules/README.md) | Recorded CLI edits, builds and tests. A separate scripted Rust DAG regression exercises a real Cargo E0308 failure, correction and SQLite settlement. |
+| [Coordinated checkout](examples/coordinate/README.md) | Run 1 misattributed merged bytes to both authors. Run 2 passed review but settlement rejected a formatting mismatch. Both bugs were fixed. Run 3 took 43 seconds with Codex and AGY. Pricing and Delivery ran together, Delivery resolved a same-line overlap, then Pricing composed checkout. Four candidate files passed compilation, 5/5 Node tests and reviewer approval. |
+
+The [graph](examples/coordinate/graph.json), [event trace](examples/coordinate/activity.json) and [diff](examples/coordinate/review.diff) are portable evidence. Restart preserved the graph and diff. Resubmitting the same key returned run 3 without new model calls. Six original files retained their hashes and the proposed checkout file stayed absent. The test daemon was stopped. Run 3 belongs to a temporary demo database, never assume that ID in the default database.
+
+## Resume and verify on macOS
+
+Run from the repository root with Xcode Command Line Tools, rustup, Node and npm available. On a fresh setup, run `bash setup.sh` inside `native/` once to fetch locked dependencies and install the pinned TypeScript tools.
+
+```sh
+cd native
+source "$HOME/.cargo/env"
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release
+cargo test --locked --all-features -- --include-ignored
+```
+
+Expected baseline is 70 passing tests across 55 library, 11 lifecycle and 4 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+
+Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
+
+```sh
+demo=/private/tmp/omni-dag.HrmCgq
+if test -f "$demo/state/core.sqlite3"; then
+  OMNI_NATIVE_HOME="$demo/state" ./target/release/omni-core changes 3
+fi
+```
+
+## Recovery verification
+
+Run `cargo test --locked --test lifecycle coordinate_cli_recovers` for an offline end-to-end exercise with three CLI protocol doubles. AGY reports quota exhaustion, the Lead changes task B's executor and prerequisites, and the successful sibling runs once. Real Node tests, independent scripted review, SQLite settlement and a service restart verify the diff and graph. The source project stays unchanged.
+
+The Rust correction regression combines a simulated quota error and real Cargo E0308 diagnostics. Only the affected branch and its dependent task are regenerated. The explicit retry test reopens SQLite and checks changed grants, changed source and unchanged inputs. The earlier checkout artifacts still replay with their original shape.
+
+The [opt-in checkout preset](examples/coordinate/recovery-team.json) permits both editors to act for one another. Real subscription limits and live model decisions during recovery remain unverified. A Lead or reviewer outage still stops the run. No automatic restart or API fallback is enabled.

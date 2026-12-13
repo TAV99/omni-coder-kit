@@ -1,0 +1,8 @@
+(version 1)
+(deny default)
+(allow sysctl-read file-read-metadata)
+(allow process-exec (literal (param "NODE")))
+(allow file-read* (literal "/") (literal (param "NODE")) (subpath (param "ROOT"))
+  (subpath (param "TOOLS")) (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share")
+  (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/null"))
+(allow file-read* file-write* (subpath (param "OUT")) (literal "/dev/null"))

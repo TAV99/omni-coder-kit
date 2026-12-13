@@ -1,0 +1,46 @@
+[
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Lead",
+    "permission": "read",
+    "provider": "codex",
+    "role": "lead",
+    "scope": "price.py",
+    "skills": []
+  },
+  {
+    "connection": "cli",
+    "instructions": "Implement price.py. Return the full replacement as strict JSON with path and content, no formatting fences.",
+    "model": "sonnet",
+    "name": "Logic",
+    "permission": "edit",
+    "provider": "claude",
+    "role": "worker",
+    "scope": "price.py",
+    "skills": []
+  },
+  {
+    "connection": "cli",
+    "instructions": "Suggest concise edge cases. Honor any additional business rules discovered by Core tests.",
+    "model": "gemini-4-hydrogen-low",
+    "name": "Cases",
+    "permission": "read",
+    "provider": "agy",
+    "role": "worker",
+    "scope": "price.py",
+    "skills": []
+  },
+  {
+    "connection": "cli",
+    "instructions": "Use JSON exactly as requested, no Markdown fences.",
+    "model": "",
+    "name": "Review",
+    "permission": "read",
+    "provider": "codex",
+    "role": "reviewer",
+    "scope": "price.py",
+    "skills": []
+  }
+]
