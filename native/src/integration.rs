@@ -1,4 +1,6 @@
 //! Local CLI gate only. No network or IPC operation accepts consent.
+mod github;
+pub use github::github;
 pub(crate) mod shipping;
 use crate::{
     client::private_dir,
@@ -164,6 +166,13 @@ fn ship_view(db: &Connection, id: i64) -> Result<(Value, Option<Candidate>)> {
 }
 
 pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) -> Result<Value> {
+    if method == "v1.github_status" {
+        ensure!(
+            params.as_object().is_some_and(|p| p.len() == 1),
+            "Expected only a run ID"
+        );
+        return github::status(db, id);
+    }
     if method == "v1.ship" {
         ensure!(
             params.as_object().is_some_and(|p| p.len() == 1),

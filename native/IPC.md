@@ -289,3 +289,25 @@ Git receipt states describe the branch independently of the persisted run status
 ### Draft text
 
 Call `v1.ship_draft` with only id and the full reviewed candidate digest. As with v1.export_patch, the candidate must be selected, tested, reviewed and current. Git availability is optional. The response contains id, digest, tested_digest, suggested_branch, pull_request with title, body and draft true, release_notes and published false. The suggested branch is a name proposal. The published flag describes this local operation only. No remote state is queried. The copy excludes goal text, absolute project paths, source contents, model responses, credentials and raw diagnostics. Relative paths and hashes can still be sensitive.
+
+## P4 GitHub draft receipts
+
+Negotiate `v1.github_status` through health. Its only parameter is the integer run id. Unknown IDs and extra parameters fail. The method reads local SQLite history only. There is no network check, push, draft submission, confirmation or publication RPC.
+
+A new run with no attempts has this result.
+
+```json
+{"id":3,"pr":null,"release":null}
+```
+
+Each non-null slot contains id, kind (pr or release), digest, repo, repo_id, visibility, reference, branch, base_head, commit, title_sha256, body_sha256, state, url and at. Reference is a PR base branch or release tag. Digest identifies the reviewed candidate. Commit and base_head identify the P3 commit and parent. The title hash covers the exact UTF-8 title. The body hash normalizes CRLF to LF and removes trailing LF characters. Times are local Unix seconds.
+
+| State | Meaning |
+| --- | --- |
+| null slot | No local attempt recorded for this kind |
+| pending | A human authorized a send. Its remote outcome is uncertain. The URL is null. |
+| verified | A matching remote draft was observed at the recorded time. The URL identifies the draft on github.com. |
+
+The two slots are independent. A verified receipt is historical evidence. It gives no current merge or publication status. Reconnect and re-read the selected run after github_pending or github_verified events. Their timeline data contains kind, repo, reference, commit, state and url. The outer event kind identifies the transition. The inner kind distinguishes pr from release. No draft text, CLI diagnostics, tokens or account login are stored in these receipts. Repository names and hashes may be sensitive.
+
+[Terminal commands and recovery](P4.md) describe the separate GitHub workflow. The local v1.ship_draft response retains its original semantics, including published false. Use v1.ship and v1.git_status independently for patch selection and local Git evidence.

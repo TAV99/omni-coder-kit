@@ -291,7 +291,7 @@ impl Inspection {
     }
 }
 
-fn recheck(db: &Connection, id: i64, digest: &str) -> Result<Candidate> {
+pub(super) fn recheck(db: &Connection, id: i64, digest: &str) -> Result<Candidate> {
     let c = load(db, id)?;
     ensure!(
         c.digest == digest && selected(db, id)?.as_deref() == Some(digest),

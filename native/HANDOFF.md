@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**P3 update.** Read [local Git handoff and drafts](P3.md) and [IPC additions](IPC.md#p3-local-git-and-draft-handoff). The service exposes Git inspection and offline PR and release drafts. Only a human in a terminal can authorize one commit on a new local branch. The current checkout and staging stay unchanged. Branch creation, export, integration and publication are distinct. No remote write is implemented. Tests use temporary repositories and CLI doubles. The SwiftUI agent has a separate prompt in P3.md.
+**P4 update.** Read [GitHub draft instructions](P4.md) and [IPC additions](IPC.md#p4-github-draft-receipts). Only explicit terminal commands contact GitHub. The signed-in GitHub CLI can create one separately confirmed draft PR and draft release per run against existing remote refs. The service exposes local receipts only. No push, tag creation, merge or release publication is implemented. Verification used offline doubles and temporary Git projects. Live GitHub behavior remains unverified. The SwiftUI prompt is in P4.md.
+
+**P3 update.** Read [local Git handoff and drafts](P3.md) and [IPC additions](IPC.md#p3-local-git-and-draft-handoff). The service exposes Git inspection and offline PR and release drafts. Only a human in a terminal can authorize one commit on a new local branch. The current checkout and staging stay unchanged. Branch creation, export, integration and publication are distinct. The P3 commands remain local. Tests use temporary repositories and CLI doubles. The SwiftUI agent has a separate prompt in P3.md.
 
 **P2 update.** Read [project extensions and patch handoff](P2.md) and the [IPC additions](IPC.md#p2-extensions-and-ship). The native CLI now inspects skill availability, pins exact inputs, lists disabled MCP and plugin declarations and exports a selected patch to a new file. The separate SwiftUI adapter must preserve skill_pins on every round trip. The release rehearsal found 44 readable skills in this checkout and verified the Lead hash against the selected file. No live model call or project integration was needed.
 
@@ -26,6 +28,7 @@
 | Scheduling | [graph.rs](src/graph.rs). `coordinate` validates 1–16 tasks, unique IDs, complete write grants and acyclic dependencies. Ready tasks run in waves, one per worker at a time. `develop` retains one assignment per worker. |
 | Recovery | [recovery.rs](src/graph/recovery.rs), [checkpoint.rs](src/graph/checkpoint.rs). The Lead adjusts pending dependencies and executors. Core checks the frozen grants, exclusions, revision budget and checkpoint fingerprints. |
 | Workspace | [manager.rs](src/graph/manager.rs), [workspace.rs](src/workspace.rs), [build.rs](src/build.rs). Each task receives a scoped in-memory snapshot and direct dependency summaries. Rust validates whole-file JSON, stages the merged candidate and runs the selected suite in a disposable workspace. |
+| GitHub drafts | [github.rs](src/integration/github.rs) checks remote refs and records attempts and verified drafts. [cli.rs](src/integration/github/cli.rs) runs the signed-in GitHub CLI and Git outside the project. |
 | Local Git | [shipping.rs](src/integration/shipping.rs) verifies HEAD against the tested inputs, creates a commit with an isolated index after confirmation and reconciles the recorded ref on restart. |
 | Evidence and approval | [replay.rs](src/graph/replay.rs), [store.rs](src/store.rs), [integration.rs](src/integration.rs). `graph ID` reconstructs the attempt from events. `changes ID` shows the diff. Only a human at a local TTY can authorize integration of the reviewed bytes. |
 
@@ -60,7 +63,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 90 passing tests across 66 library, 17 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 97 passing tests across 72 library, 18 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

@@ -1235,3 +1235,54 @@ fn skill_preflight_covers_delegation_and_combined_limits() {
     fs::write(project.join(".agents/skills/first/SKILL.md"), "different").unwrap();
     assert!(!pin().status.success());
 }
+
+#[test]
+fn github_receipts_are_local_only_and_never_authorize_network_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&home);
+    let methods = request(&home, "health", json!({})).unwrap()["methods"].clone();
+    assert!(
+        methods
+            .as_array()
+            .unwrap()
+            .contains(&json!("v1.github_status"))
+    );
+    for method in [
+        "github_check",
+        "github_draft",
+        "github_push",
+        "github_publish",
+    ] {
+        assert!(request(&home, method, json!({"id":1})).is_err());
+    }
+    assert!(request(&home, "github_status", json!({"id":1})).is_err());
+    request(&home, "start", start(&home, "offline")).unwrap();
+    assert!(request(&home, "github_status", json!({"id":1,"repo":"org/repo"})).is_err());
+    let expected = json!({"id":1,"pr":null,"release":null});
+    assert_eq!(
+        request(&home, "github_status", json!({"id":1})).unwrap(),
+        expected
+    );
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .env_clear()
+            .env("OMNI_NATIVE_HOME", &home)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let response = cli(&["github-status", "1"]);
+    assert!(response.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response.stdout).unwrap(),
+        expected
+    );
+    let refused = cli(&["github-draft", "1", "digest", "org/repo", "pr", "main"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("terminal"));
+    let uncommitted = cli(&["github-check", "1", "digest", "org/repo", "pr", "main"]);
+    assert!(!uncommitted.status.success());
+    assert!(String::from_utf8_lossy(&uncommitted.stderr).contains("commit"));
+}

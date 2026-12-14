@@ -26,6 +26,9 @@ const HELP: &str = r#"Omni Core · native workspace service
   extensions PROJECT [PRESET]                local inventory and skill diagnostics
   pin-skills PROJECT PRESET                  print a pinned team, no preset changes
   ship ID                                    inspect candidate selection and evidence
+  github-status ID                           read local GitHub draft receipts
+  github-check ID DIGEST OWNER/REPO pr BASE | release TAG
+  github-draft ID DIGEST OWNER/REPO pr BASE | release TAG
   git-status ID                              check HEAD and local branch readiness
   git-commit ID DIGEST                       confirm one new local branch on a terminal
   ship-draft ID DIGEST                       preview PR and release notes locally
@@ -61,7 +64,8 @@ Live calls send the goal, scoped inputs, selected skills and team handoffs to pr
 Use a new run for changed goals. Coordinate supports per-worker fallback_workers.
 A same-team retry can reuse valid tasks from a partially completed graph.
 Use changes ID to inspect and integrate ID for interactive local approval.
-Only git-commit can create a local commit. No command pushes or publishes."#;
+Only git-commit can create a local commit. GitHub check and draft commands use the network.
+Only github-draft can send a draft after terminal confirmation. No push or release publication."#;
 
 fn up(home: &Path) -> Result<Value> {
     if let Ok(info) = request(home, "health", json!({})) {
@@ -175,6 +179,16 @@ fn main() -> Result<()> {
                 report
             }
         }
+        "github-status" if args.len() == 2 => call("github_status", json!({"id":number(1)?}))?,
+        "github-check" | "github-draft" if args.len() == 6 => omni_native::integration::github(
+            &h,
+            number(1)?,
+            arg(2)?,
+            arg(3)?,
+            arg(4)?,
+            arg(5)?,
+            command == "github-draft",
+        )?,
         "git-status" if args.len() == 2 => call("git_status", json!({"id":number(1)?}))?,
         "ship-draft" if args.len() == 3 => {
             call("ship_draft", json!({"id":number(1)?,"digest":arg(2)?}))?

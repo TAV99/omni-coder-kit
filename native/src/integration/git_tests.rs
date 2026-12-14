@@ -1,7 +1,7 @@
 use super::{tests::fixture, *};
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
-fn git(project: &Path, args: &[&str]) -> String {
+pub(super) fn git(project: &Path, args: &[&str]) -> String {
     let out = Command::new("/usr/bin/git")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -18,7 +18,7 @@ fn git(project: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 
-fn repo(home: &Path) -> (Connection, PathBuf, String) {
+pub(super) fn repo(home: &Path) -> (Connection, PathBuf, String) {
     let (mut store, project) = fixture(home, true);
     git(&project, &["init", "-q", "-b", "main"]);
     git(&project, &["config", "user.name", "Test"]);
