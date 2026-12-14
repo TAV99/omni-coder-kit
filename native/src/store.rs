@@ -438,7 +438,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('task_completed','skills_resolved') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('task_completed','skills_resolved','git_prepared','git_committed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -588,6 +588,10 @@ impl Store {
         tx.commit()?;
         Ok(json!({"id":id,"accepted":true}))
     }
+    pub fn git_inspection(&self, id: i64) -> Result<crate::integration::shipping::Inspection> {
+        crate::integration::shipping::inspect(&self.0, id)
+    }
+
     pub fn inspect(&self, id: i64, method: &str, params: &Value) -> Result<Value> {
         let tx = self.0.unchecked_transaction()?;
         let result = crate::integration::inspect(&tx, id, method, params)?;

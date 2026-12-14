@@ -1,4 +1,5 @@
 //! Local CLI gate only. No network or IPC operation accepts consent.
+pub(crate) mod shipping;
 use crate::{
     client::private_dir,
     store::{self, Job},
@@ -6,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
+pub use shipping::commit_branch;
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
@@ -31,7 +33,7 @@ fn load(db: &Connection, id: i64) -> Result<Candidate> {
     let job: Job = serde_json::from_str(&raw)?;
     ensure!(
         job.test.is_some() && !job.rehearsal,
-        "Only tested development runs can be integrated"
+        "This run has no tested candidate. Use a reviewed develop or coordinate run"
     );
     let (reviewed, proof, mut changes) = store::reviewed_output(db, id)?;
     ensure!(reviewed == output, "Reviewed result changed");
@@ -128,13 +130,18 @@ fn selected(db: &Connection, id: i64) -> Result<Option<String>> {
 
 // Keep selection, export and terminal integration separate. Revalidate the
 // original project and review evidence on every request, including after restart.
-fn ship(db: &Connection, id: i64) -> Result<Value> {
+fn ship_view(db: &Connection, id: i64) -> Result<(Value, Option<Candidate>)> {
     let (status, raw): (String, String) =
         db.query_row("SELECT status, job FROM runs WHERE id=?1", [id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let job: Job = serde_json::from_str(&raw)?;
-    let inactive = |state: &str| json!({"id":id,"status":status,"state":state,"can_export":false});
+    let inactive = |state: &str| {
+        (
+            json!({"id":id,"status":status,"state":state,"can_export":false}),
+            None,
+        )
+    };
     match status.as_str() {
         "integrated" | "rejected" => return Ok(inactive(&status)),
         "awaiting_human" if job.test.is_some() && !job.rehearsal => (),
@@ -148,10 +155,12 @@ fn ship(db: &Connection, id: i64) -> Result<Value> {
         Some(digest) if digest == c.digest => "ready",
         Some(_) => return Ok(inactive("stale")),
     };
-    Ok(
-        json!({"id":id,"status":status,"state":state,"can_export":state=="ready",
-        "digest":c.digest,"tested_digest":c.tested_digest,"test":c.test,"file_count":c.changes.len()}),
-    )
+    let ready = state == "ready";
+    let view = json!({
+        "id":id,"status":status,"state":state,"can_export":ready,
+        "digest":c.digest,"tested_digest":c.tested_digest,"test":c.test,"file_count":c.changes.len()
+    });
+    Ok((view, ready.then_some(c)))
 }
 
 pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) -> Result<Value> {
@@ -160,7 +169,7 @@ pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) ->
             params.as_object().is_some_and(|p| p.len() == 1),
             "Expected only a run ID"
         );
-        return ship(db, id);
+        return Ok(ship_view(db, id)?.0);
     }
     if method == "v1.integration_status" {
         let status: String =
@@ -178,12 +187,15 @@ pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) ->
         params["digest"] == c.digest,
         "Missing or stale candidate digest"
     );
-    if method == "v1.export_patch" {
+    if matches!(method, "v1.export_patch" | "v1.ship_draft") {
         ensure!(
             params.as_object().is_some_and(|p| p.len() == 2)
                 && selected(db, id)?.as_ref() == Some(&c.digest),
-            "Select the reviewed candidate before exporting"
+            "Select the reviewed candidate before requesting a draft or export"
         );
+    }
+    if method == "v1.ship_draft" {
+        return Ok(shipping::draft(id, &c));
     }
     if method == "v1.evidence" {
         let (_, proof, _) = store::reviewed_output(db, id)?;
@@ -563,7 +575,7 @@ mod tests {
 
     // Synthetic local fixture. This exercises the file transaction independently
     // of the interactive human-only entry point.
-    fn fixture(home: &Path, include_pass: bool) -> (Store, PathBuf) {
+    pub(super) fn fixture(home: &Path, include_pass: bool) -> (Store, PathBuf) {
         let mut store = Store::open(home).unwrap();
         let project = home.join("demo");
         fs::create_dir(&project).unwrap();
@@ -774,3 +786,6 @@ mod tests {
         assert_eq!(fs::read_to_string(b).unwrap(), "external");
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod git_tests;

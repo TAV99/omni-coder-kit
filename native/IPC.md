@@ -259,3 +259,33 @@ After resolving a nonempty selection, Core emits one `skills_resolved` event. It
 Only pending_decision and ready include test, file_count, tested_digest and digest. The tested digest identifies the workspace evidence. The reviewed candidate digest binds the run, job, evidence and output. Use the latter for `v1.decide_candidate` and `v1.export_patch`. Re-read Ship after any uncertain decision response. Selection keeps the run at awaiting_human.
 
 `v1.export_patch` takes only id and digest. It revalidates the selected candidate and returns id, digest, patch and patch_sha256. Hash the returned patch as UTF-8 without normalization. No destination path crosses IPC. The older `v1.patch` remains available for reviewed previews before selection. Access to preview bytes does not establish a selection or prove an export. No method records a file save or Git operation.
+
+## P3 local Git and draft handoff
+
+Negotiate `v1.git_status` and `v1.ship_draft` independently. Both are read-only. There is no RPC for creating a branch, committing, confirming terminal consent, opening a PR or releasing. [P3 terminal instructions](P3.md) describe the separate local operation.
+
+### Git readiness
+
+Call `v1.git_status` with only `{"id":3}`. Core loads candidate evidence and any Git receipt in one SQLite snapshot, then releases the service lock before invoking local Git. The result is a point-in-time observation. Refresh on demand, after returning from the terminal and after reconnecting. A ref can move without producing a Core event.
+
+The result includes id, persisted run status, state and can_commit. Only ready sets can_commit true. This means the terminal operation can be offered. It grants no permission to perform the operation. Use v1.ship separately for export. Optional fields include digest, tested_digest, test, file_count, head, branch, base_head, commit and recovered. The current head and the recorded parent base_head can differ.
+
+| state | Interpretation |
+| --- | --- |
+| unavailable, pending_decision, stale, rejected, integrated | The candidate is in the corresponding Ship state. |
+| project_active | Another run is active on the project. |
+| not_repository | The selected directory has no Git worktree marker. |
+| git_unavailable | The worktree or its HEAD could not be inspected. |
+| identity_required | Git could not resolve a configured author or committer. |
+| signing_required | Commit signing is enabled. Use the normal signed workflow. |
+| base_mismatch | Core could not verify the tested files and expected absences against HEAD. |
+| branch_exists | The proposed branch name is occupied. |
+| ready | A person may review the CLI command for the displayed digest. |
+| committed | The local branch points at the recorded commit. Recovered is true when this was established from the prepared object and matching ref after a missing receipt. |
+| branch_changed | A recorded branch has moved or disappeared. Inspect it manually. |
+
+Git receipt states describe the branch independently of the persisted run status. The timeline projects git_prepared and git_committed with head, branch, commit and digest. The first identifies an intended ref update. The second records successful creation. Use Git status for current branch evidence. A commit does not mark the checkout integrated.
+
+### Draft text
+
+Call `v1.ship_draft` with only id and the full reviewed candidate digest. As with v1.export_patch, the candidate must be selected, tested, reviewed and current. Git availability is optional. The response contains id, digest, tested_digest, suggested_branch, pull_request with title, body and draft true, release_notes and published false. The suggested branch is a name proposal. The published flag describes this local operation only. No remote state is queried. The copy excludes goal text, absolute project paths, source contents, model responses, credentials and raw diagnostics. Relative paths and hashes can still be sensitive.

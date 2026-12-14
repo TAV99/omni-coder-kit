@@ -57,6 +57,11 @@ fn survives_disconnect_rejects_duplicate_edits_and_waits_for_humans() {
         assert!(Instant::now() < until);
         thread::sleep(Duration::from_millis(50));
     }
+    let refusal = request(h, "ship_draft", json!({"id":id,"digest":"stale"})).unwrap_err();
+    assert!(
+        refusal.to_string().contains("tested candidate"),
+        "{refusal}"
+    );
     let log = request(h, "events", json!({"id":id})).unwrap();
     assert!(log.as_array().unwrap().len() > 3);
     assert!(request(h, "approve", json!({"id":id})).is_err());
@@ -566,6 +571,11 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     assert!(request(&state, "patch", json!({"id":1,"digest":"stale"})).is_err());
     let pending = request(&state, "ship", json!({"id":1})).unwrap();
     assert_eq!(pending["state"], "pending_decision");
+    assert!(request(&state, "ship_draft", candidate.clone()).is_err());
+    assert_eq!(
+        request(&state, "git_status", json!({"id":1})).unwrap()["state"],
+        "pending_decision"
+    );
     assert_eq!(pending["can_export"], false);
     assert_eq!(pending["digest"], *digest);
     assert!(request(&state, "export_patch", candidate.clone()).is_err());
@@ -574,6 +584,53 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     cli(&["select-patch", "1", key]);
     let selected: Value = serde_json::from_str(&cli(&["ship", "1"])).unwrap();
     assert_eq!(selected["state"], "ready");
+    let git: Value = serde_json::from_str(&cli(&["git-status", "1"])).unwrap();
+    assert_eq!(git["state"], "not_repository");
+    assert_eq!(git["can_commit"], false);
+    let draft: Value = serde_json::from_str(&cli(&["ship-draft", "1", key])).unwrap();
+    assert_eq!(draft["digest"], *digest);
+    assert_eq!(draft["published"], false);
+    assert!(
+        draft["pull_request"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("test.js")
+    );
+    assert!(draft["release_notes"].as_str().unwrap().contains("a.js"));
+    assert!(
+        !draft.to_string().contains("PRIVATE") && !draft.to_string().contains("module.exports")
+    );
+    assert!(request(&state, "ship_draft", json!({"id":1,"digest":"wrong"})).is_err());
+    assert!(request(&state, "git_status", json!({"id":1,"command":"git push"})).is_err());
+    let git_cli = |args: &[&str]| {
+        let out = Command::new("/usr/bin/git")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    };
+    git_cli(&["init", "-q", "-b", "main"]);
+    git_cli(&["config", "user.name", "Local test"]);
+    git_cli(&["config", "user.email", "test@example.invalid"]);
+    git_cli(&["add", "a.js", "b.js", "test.js"]);
+    git_cli(&["commit", "-qm", "fixture"]);
+    let ready: Value = serde_json::from_str(&cli(&["git-status", "1"])).unwrap();
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(ready["head"], git_cli(&["rev-parse", "HEAD"]));
+    assert_eq!(draft["suggested_branch"], ready["branch"]);
+    let refused = command().args(["git-commit", "1", key]).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("terminal"));
+    assert_eq!(git_cli(&["branch", "--list", "codex/*"]), "");
     assert_eq!(selected["test"], "test.js");
     assert_eq!(selected["can_export"], true);
     assert_eq!(selected["file_count"], 2);
@@ -780,6 +837,14 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     drop(daemon);
     let _next = start();
     assert_eq!(request(&state, "ship", json!({"id":1})).unwrap(), selected);
+    assert_eq!(
+        request(&state, "git_status", json!({"id":1})).unwrap(),
+        ready
+    );
+    assert_eq!(
+        request(&state, "ship_draft", candidate.clone()).unwrap(),
+        draft
+    );
     assert_eq!(cli(&["graph", "1"]), graph);
     assert_eq!(
         request(&state, "changes", json!({"id":4})).unwrap()["files"],
@@ -813,6 +878,11 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     fs::write(project.join("b.js"), "different").unwrap();
     let stale = request(&state, "ship", json!({"id":1})).unwrap();
     assert_eq!(stale["state"], "stale");
+    assert!(request(&state, "ship_draft", candidate.clone()).is_err());
+    assert_eq!(
+        request(&state, "git_status", json!({"id":1})).unwrap()["state"],
+        "stale"
+    );
     assert_eq!(stale["can_export"], false);
     assert!(request(&state, "export_patch", candidate.clone()).is_err());
     assert!(request(&state, "patch", candidate).is_err());
@@ -841,11 +911,20 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.extensions",
         "v1.ship",
         "v1.export_patch",
+        "v1.git_status",
+        "v1.ship_draft",
         "v1.graph",
     ] {
         assert!(methods.contains(&json!(name)));
     }
-    for name in ["v1.approve", "v1.integrate", "v1.apply"] {
+    for name in [
+        "v1.approve",
+        "v1.integrate",
+        "v1.apply",
+        "v1.git_commit",
+        "v1.push",
+        "v1.publish",
+    ] {
         assert!(!methods.contains(&json!(name)));
     }
     let job = start(&home, "snapshot");

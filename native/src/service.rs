@@ -47,6 +47,7 @@ rpc_methods! {
     CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
     RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
     DecideCandidate => "v1.decide_candidate",
+    GitStatus => "v1.git_status", ShipDraft => "v1.ship_draft",
     Ship => "v1.ship", ExportPatch => "v1.export_patch",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
     Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
@@ -216,7 +217,17 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             Ok(view)
         }
         Method::DecideCandidate => state.db.decide(id()?, &params),
-        Method::Ship
+        Method::GitStatus => {
+            ensure!(
+                params.as_object().is_some_and(|o| o.len() == 1),
+                "Expected only a run ID"
+            );
+            let inspection = state.db.git_inspection(id()?)?;
+            drop(state);
+            Ok(inspection.status())
+        }
+        Method::ShipDraft
+        | Method::Ship
         | Method::ExportPatch
         | Method::Changes
         | Method::Diff

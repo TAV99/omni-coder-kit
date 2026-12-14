@@ -33,6 +33,8 @@ A separate [live CLI example](examples/cli-sdlc/README.md) includes the tested G
 
 See [P2 CLI commands](P2.md) for the project extension inventory, per-agent skill pinning and reviewed patch export.
 
+For an already selected candidate, see [P3 local Git and drafts](P3.md). Inspect with `git-status ID` and preview PR and release text with `ship-draft ID DIGEST`. Only a person in a terminal can authorize a new local branch and commit. This leaves the current checkout and staging untouched.
+
 ## Configure a team
 
 Edit the array printed by `template` and save it with `save NAME FILE`. Saving an existing name replaces the preset. `teams` lists names and `team NAME` exports the current array. Each run locks a snapshot. Choose one Lead, one to four workers and one reviewer. Names and instructions define specializations within those roles. By default the Lead proposes a task per worker. The coordinate command supports multiple tasks per worker. Core checks the assignment set and retains control over permissions and execution.

@@ -194,6 +194,9 @@ impl Timeline {
             | "integrated" | "candidate_accepted" | "candidate_rejected" | "worker_failed" => {
                 json!({})
             }
+            "git_prepared" | "git_committed" => {
+                fields(&parse()?, &["head", "commit", "branch", "digest"])
+            }
             "awaiting_input" => {
                 let v = parse()?;
                 if v["kind"] == "plan" {

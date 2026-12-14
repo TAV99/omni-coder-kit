@@ -26,6 +26,9 @@ const HELP: &str = r#"Omni Core · native workspace service
   extensions PROJECT [PRESET]                local inventory and skill diagnostics
   pin-skills PROJECT PRESET                  print a pinned team, no preset changes
   ship ID                                    inspect candidate selection and evidence
+  git-status ID                              check HEAD and local branch readiness
+  git-commit ID DIGEST                       confirm one new local branch on a terminal
+  ship-draft ID DIGEST                       preview PR and release notes locally
   select-patch ID DIGEST | reject-candidate ID DIGEST
   export-patch ID DIGEST FILE                save selected patch to a new file
   projects [BEFORE]                          projects by most recent run ID
@@ -58,7 +61,7 @@ Live calls send the goal, scoped inputs, selected skills and team handoffs to pr
 Use a new run for changed goals. Coordinate supports per-worker fallback_workers.
 A same-team retry can reuse valid tasks from a partially completed graph.
 Use changes ID to inspect and integrate ID for interactive local approval.
-No command commits or publishes."#;
+Only git-commit can create a local commit. No command pushes or publishes."#;
 
 fn up(home: &Path) -> Result<Value> {
     if let Ok(info) = request(home, "health", json!({})) {
@@ -171,6 +174,13 @@ fn main() -> Result<()> {
             } else {
                 report
             }
+        }
+        "git-status" if args.len() == 2 => call("git_status", json!({"id":number(1)?}))?,
+        "ship-draft" if args.len() == 3 => {
+            call("ship_draft", json!({"id":number(1)?,"digest":arg(2)?}))?
+        }
+        "git-commit" if args.len() == 3 => {
+            return omni_native::integration::commit_branch(&h, number(1)?, arg(2)?);
         }
         "select-patch" | "reject-candidate" if args.len() == 3 => call(
             "decide_candidate",
