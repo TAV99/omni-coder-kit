@@ -1,6 +1,6 @@
 # P9 · Subagent Experience Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Implemented in Rust Core. See [P9](../P9.md) and the [published contract](../IPC.md#p9-subagent-cards). Desktop verification remains separate.
 
 **Goal** — Show one expandable thread of delegated work with trustworthy status, attempts and reassignment history.
 
@@ -24,7 +24,7 @@ While the Lead explains progress, I expand two parallel tasks. Backend has finis
 
 Create `src/store/agents.rs`. Fold safe events into a per-run view and use `src/graph/replay.rs` for authoritative owner, executor, dependencies and reuse. Use `src/store/activity.rs` for the same allowlisted reasons and routes as the timeline. A card identifies work, not a provider. Use `(run_id, role, task_id)` as the logical identity, with a separate reviewer card. P13 must extend identity for replaced nodes. Group changes by workspace attempt and task attempt. Preserve parallel ordering by first visible sequence.
 
-Schema stays v2. Prefer existing `task_started`, `task_completed`, `task_reused`, `graph_revised`, `role_switched`, `turn_finished` and review events. In `src/interaction.rs` and `src/engine.rs` emit a matching `turn_started` with the allocated turn ID, task ID and executor before provider invocation for interactive workers. Carry turn ID into the finish event. Older recordings may lack exact timing. Use null when unknown. Never infer a model call from a task start or a completion from elapsed time.
+Schema stays v2. Approved DAG tasks now emit one task_declared each for unique card cursors. Legacy DAG cards begin at their first task_started. Prefer existing `task_started`, `task_completed`, `task_reused`, `graph_revised`, `role_switched`, `turn_finished` and review events. In `src/interaction.rs` and `src/engine.rs` emit a matching `turn_started` with the allocated turn ID, task ID and executor before provider invocation for interactive workers. Carry turn ID into the finish event. Older recordings may lack exact timing. Use null when unknown. Never infer a model call from a task start or a completion from elapsed time.
 
 ## Proposed IPC and CLI
 
@@ -46,16 +46,16 @@ The response envelope contains `id`, `through_seq`, `lead`, `cards`, `has_more` 
 
 ### 1. Reconstruct the cards
 
-- [ ] Write `p09_agents_replay` in `src/store/agents.rs` and register the module in `src/store.rs`. Feed events for worker A completion, worker B quota, reassignment and review. Assert two worker cards and one reviewer, with two attempts on B.
-- [ ] Run `cargo test --locked --lib p09_agents_replay`. Confirm a failing fold before implementing `Store::agents` in one read transaction. Handle pre-P9 recordings without inventing turn IDs.
-- [ ] In `src/graph/replay.rs` expose the minimal read-only fields needed by the fold. For independent work use assignment owner and phase. A reviewer retry appends an attempt to its existing card. Rerun the focused test.
+- [x] Write `p09_agents_replay` in `src/store/agents.rs` and register the module in `src/store.rs`. Feed events for worker A completion, worker B quota, reassignment and review. Assert two worker cards and one reviewer, with two attempts on B.
+- [x] Run `cargo test --locked --lib p09_agents_replay`. Confirm a failing fold before implementing `Store::agents` in one read transaction. Handle pre-P9 recordings without inventing turn IDs.
+- [x] Use the existing read-only `Replay::view` fields in `src/graph/replay.rs` for the fold. For independent work use assignment owner and phase. A reviewer retry appends an attempt to its existing card. Rerun the focused test.
 
 ### 2. Correlate live turns and reconnect
 
-- [ ] Add `p09_agents_reconnect` to `tests/lifecycle.rs` using `install_recovery_fixture` and `start_recovery_daemon`. Start the existing interactive manual-recovery scenario. Expect a missing method before registration.
-- [ ] In `src/interaction.rs` reserve the ID under the mutex and release it before emitting turn events. Match finish and cancellation by ID even when the owner has changed. Cross-check with `src/engine.rs` and worker execution in `src/graph.rs`.
-- [ ] Wire `v1.agents` into `src/service.rs` and `agents` into `src/bin/core.rs`. Validate positive bounds, reject future cursors, and compare a frozen page before and after stopping the disposable daemon.
-- [ ] Run `cargo test --locked --test lifecycle p09_agents_reconnect` and `cargo test --locked --test lifecycle coordinate_cli_recovers`. Require both to pass.
+- [x] Add `p09_agents_reconnect` to `tests/lifecycle.rs` using `install_recovery_fixture` and `start_recovery_daemon`. Start the existing interactive manual-recovery scenario. Expect a missing method before registration.
+- [x] In `src/interaction.rs` reserve the ID under the mutex and release it before emitting turn events. Match finish and cancellation by ID even when the owner has changed. Cross-check with `src/engine.rs` and worker execution in `src/graph.rs`.
+- [x] Wire `v1.agents` into `src/service.rs` and `agents` into `src/bin/core.rs`. Validate positive bounds, reject future cursors, and compare a frozen page before and after stopping the disposable daemon.
+- [x] Run `cargo test --locked --test lifecycle p09_agents_reconnect` and `cargo test --locked --test lifecycle coordinate_cli_recovers`. Require both to pass.
 
 Example after reassignment in the run 1 fixture with service home `h`
 
@@ -85,9 +85,9 @@ assert!(!view.to_string().contains("BASE_B"));
 
 ## Definition of Done
 
-- [ ] Independent and coordinated jobs, including an old recording, have deterministic cards with no raw source. Restart keeps pinned results stable.
-- [ ] Document the new projection, ordering and live-action restrictions in `IPC.md` and `P9.md`.
+- [x] Independent and coordinated jobs, including an old recording, have deterministic cards with no raw source. Restart keeps pinned results stable.
+- [x] Document the new projection, ordering and live-action restrictions in `IPC.md` and `P9.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P8](P08-interactive-questions.md) ← [Roadmap](../ROADMAP.md) → [P10](P10-live-conversation-steering.md)

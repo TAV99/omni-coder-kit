@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P9.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Subagent Experience plan](plans/P09-subagent-experience.md). P8 is implemented in the working tree. Its live-provider behavior is unverified and SwiftUI is maintained separately.
+**Next native milestone · P10.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Live Conversation & Steering plan](plans/P10-live-conversation-steering.md).
+
+**P9 update.** Read [subagent cards](P9.md) and [IPC](IPC.md#p9-subagent-cards). Rust exposes source-free cards and attempts using graph and route replay. New task declarations provide unique paging cursors. Worker start and finish events share a turn ID. Reviewer failover stays inside a review attempt. CLI doubles verify reuse, reassignment and restart. Live providers and SwiftUI rendering remain unverified.
 
 **P8 update.** Read [Interactive Questions](P8.md) and [IPC](IPC.md#p8-interactive-questions). Opt-in independent and DAG planners can request typed questions. Answers are validated and journaled before planning resumes. Restart preserves history and answer receipts. Pending clarification invalidates an older recovery plan. CLI doubles verify both planner paths without model prompts.
 
@@ -76,7 +78,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 121 passing tests across 86 library, 28 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 124 passing tests across 87 library, 30 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

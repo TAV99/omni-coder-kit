@@ -19,13 +19,14 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 
 | [P8](P8.md) | Interactive Questions with typed answers, private history and keyed receipts. [Implementation plan](plans/P08-interactive-questions.md). |
 
-## Remaining sequence after P8
+| [P9](P9.md) | Subagent cards, attempt history, safe route observations and pinned pagination. [Implementation plan](plans/P09-subagent-experience.md). |
 
-Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. The eight phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
+## Remaining sequence after P9
+
+Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. The seven phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P9](plans/P09-subagent-experience.md) | Subagent Experience | Group delegated work under the Lead. Expand each worker or reviewer to inspect role, task, model, progress, results, reassignment and available controls. |
 | [P10](plans/P10-live-conversation-steering.md) | Live Conversation & Steering | Stream replies and accept follow-up instructions during execution. Surface plan changes for explicit review before dispatch. |
 | [P11](plans/P11-quota-auto-resume.md) | Quota Detection & Auto Resume | Distinguish observed limits, wait for a known recovery window and resume eligible work under the user's policy. |
 | [P12](plans/P12-mcp-plugin-execution.md) | MCP & Plugin Execution | Execute authorized tools with scoped permissions and an auditable record. |

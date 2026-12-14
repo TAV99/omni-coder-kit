@@ -1,6 +1,7 @@
 //! The UI never opens the database. Core serializes mutations and event appends.
 use crate::{Agent, label, validate_team, workspace};
 mod activity;
+mod agents;
 mod conversation;
 mod questions;
 mod session;

@@ -38,6 +38,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| agents | id, through?, after?, limit? | Source-free delegated cards and attempts |
 | questions | id, through? | Private clarification history |
 | answer_questions | id, question_id, version, key, answers | Keyed answer receipt |
 | chat | id, key, text | [P7](#p7-ai-lead-conversations) durable, replay-safe message receipt |
@@ -465,3 +466,43 @@ v1.questions accepts only id and optional through, an inclusive event sequence. 
 At most three groups may open per planning cycle. Requesting a plan change begins another cycle while group IDs and question versions continue increasing. A fourth group fails before workers start. While waiting, the run keeps its active project lock and normal chat can still be answered. Restart marks unanswered groups interrupted. Recovery cannot use an older plan while a replacement is awaiting clarification.
 
 Question bodies and answers remain private local history. Filtered timeline exposes only question_id and version. Handoff excludes both question events. See [P8](P8.md) for the terminal example and SwiftUI brief.
+
+## P9 subagent cards
+
+Discover v1.agents in health. This is a read-only projection for both independent and coordinated runs. It makes no provider calls. Parameters are id and optional through, after and limit. Reject unknown fields. through is an inclusive event sequence defaulting to the run's latest event. after is an exclusive card first_seq, default zero. Require zero <= after <= through <= latest and limit 1–16, default 16.
+
+The response contains id, through_seq, lead, cards, has_more and nullable next_after. Sort cards by first_seq. For the next page send next_after as after with the same through_seq. Refresh without through to see new state. Pinned responses remain stable after restart, including their historical lifecycle state.
+
+Example card from the cards array
+
+```json
+{
+  "card_id":"worker:b","role":"worker","task_id":"b","owner":"Frontend",
+  "executor":"Backend","status":"completed","wave":2,"depends_on":["a"],
+  "reused":false,"first_seq":50,
+  "attempts":[
+    {"workspace_attempt":1,"task_attempt":1,"executor":"Frontend",
+     "state":"failed","reason":"quota","turn_id":2,"provider":"agy","model":"",
+     "configured_provider":"agy","configured_model":"",
+     "elapsed_ms":80,"reused":false,"started_seq":60,"finished_seq":66,
+     "observations":[{"seq":64,"provider":"agy","model":"","outcome":"quota","skipped":false,"elapsed_ms":75}]},
+    {"workspace_attempt":1,"task_attempt":2,"executor":"Backend",
+     "state":"completed","reason":null,"turn_id":3,"provider":"claude","model":"",
+     "configured_provider":"claude","configured_model":"",
+     "elapsed_ms":180,"reused":false,"started_seq":70,"finished_seq":76,
+     "observations":[{"seq":74,"provider":"claude","model":"","outcome":"response","skipped":false,"elapsed_ms":175}]}
+  ]
+}
+```
+
+Logical identity is run ID plus card_id. Coordinated worker IDs use the DAG task ID. Independent assignments use the worker name. Reviewer card_id is reviewer:review and task_id is null. The lead field names the frozen Lead. A card represents delegated work, so no card is emitted before approval has created an assignment or task declaration.
+
+New coordinated runs emit task_declared with an id, one Core event per approved task. Legacy coordinated cards begin at first task_started. Independent cards begin at assignment. Every card uses a distinct first_seq. Old queued tasks with no start or declaration are available in graph and do not get invented card cursors.
+
+attempts contains each workspace execution of that task. task_attempt increases across workspace rounds. workspace_attempt identifies the development round. An independent reviewer uses its review round. Legacy or pre-workspace recordings can carry workspace_attempt zero. Statuses include queued, running, completed, failed, blocked, cancelled and interrupted. Reviewer verdict states are approved, rejected and needs_fix. Preserve unfamiliar values.
+
+turn_started includes id (the task ID), turn_id, provider and model. It is committed after reserving the active interactive worker ID and before invoking the CLI. turn_finished carries the same turn_id plus the existing metadata and elapsed_ms. Its duration includes any pause before publication. Reviewer cards do not expose worker controls. A reviewer provider switch appends observations inside its current attempt. It does not create a second verdict.
+
+Null turn ID or timing means unavailable. An empty model string means no explicit model was configured. Configured fields describe the frozen executor, while provider/model and observations describe attributed execution. Ambiguous legacy parallel observations are omitted. A skipped route reports no new process. Reused checkpoint attempts have reused true and null observed provider, model, turn ID and duration. They can finish without any CLI observation.
+
+Reasons and observation outcomes use safe classifications. No card includes code, checkpoint payloads, instructions, summaries, raw errors, chat or review text. Both graph transitions and role-route observations are verified during replay. Unknown historical timing is never synthesized. For controls fetch the live snapshot and match the selected run, task, turn or gate. A card, pinned page or elapsed duration cannot authorize an action. See [P9](P9.md) for the SwiftUI prompt.

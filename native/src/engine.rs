@@ -191,7 +191,12 @@ impl WorkerTurn<'_> {
             .map(|m| m.keys().collect::<Vec<_>>())
             .unwrap_or_default();
         let started = std::time::Instant::now();
-        let result = ui.worker(self.id, cancel, |stop| {
+        let mut turn_id = None;
+        let result = ui.worker_identified(self.id, cancel, |stop,id| {
+            turn_id=Some(id);
+            emit(self.stage,&self.executor.name,"turn_started",
+                &json!({"id":self.id,"turn_id":id,"provider":self.executor.provider,"model":self.executor.model}).to_string());
+
             turn(
                 self.executor,
                 self.snapshot,
@@ -205,7 +210,7 @@ impl WorkerTurn<'_> {
             )
         });
         let meta = json!({
-            "id":self.id,"provider":self.executor.provider,"model":self.executor.model,
+            "id":self.id,"turn_id":turn_id,"provider":self.executor.provider,"model":self.executor.model,
             "skills":self.owner.skills,"input_files":files,"elapsed_ms":started.elapsed().as_millis()
         });
         emit(
@@ -633,6 +638,16 @@ fn execute(
             "task_graph",
             &serde_json::to_string(graph)?,
         );
+    }
+    if dag.is_some() {
+        for task in &tasks {
+            emit(
+                "plan",
+                "Core",
+                "task_declared",
+                &json!({"id":task.id}).to_string(),
+            );
+        }
     }
     let assignments_summary = assignments
         .iter()

@@ -275,11 +275,20 @@ impl Interaction {
     }
 
     // Pause holds the result before publication. Stop kills only this CLI process.
+    #[cfg(test)]
     pub fn worker<T>(
         &self,
         task: &str,
         cancel: &AtomicBool,
         run: impl FnOnce(&AtomicBool) -> Result<T>,
+    ) -> Result<T> {
+        self.worker_identified(task, cancel, |stop, _| run(stop))
+    }
+    pub fn worker_identified<T>(
+        &self,
+        task: &str,
+        cancel: &AtomicBool,
+        run: impl FnOnce(&AtomicBool, u64) -> Result<T>,
     ) -> Result<T> {
         let mut state = self.state.lock().unwrap();
         crate::engine::active(cancel)?;
@@ -288,10 +297,11 @@ impl Interaction {
             id: state.turn_id,
             ..Default::default()
         };
+        let id = turn.id;
         let stop = turn.stop.clone();
         state.turns.insert(task.into(), turn);
         drop(state);
-        let result = run(&stop);
+        let result = run(&stop, id);
         let mut state = self.state.lock().unwrap();
         while state.turns[task].paused && !stop.load(Ordering::SeqCst) {
             state = self.wake.wait(state).unwrap();

@@ -867,6 +867,7 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.recovery_status",
         "v1.chat",
         "v1.conversation",
+        "v1.agents",
         "v1.questions",
         "v1.answer_questions",
         "v1.save_team",
@@ -1983,4 +1984,160 @@ fn p08_question_budget_blocks_fourth_group() {
         request(&h, "graph", json!({"id":1})).unwrap()["tasks"],
         json!([])
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p09_agents_reconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    install_recovery_fixture(&home);
+    let daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    recovery_cli(&home, &["save", "Team", "team.json"]);
+    recovery_cli(
+        &home,
+        &[
+            "interactive",
+            "--manual-recovery",
+            "coordinate",
+            "project",
+            "agents",
+            "manual-check",
+            "Team",
+            "test.js",
+        ],
+    );
+    wait_gate(&h, 1, "plan");
+    assert_eq!(
+        request(&h, "agents", json!({"id":1})).unwrap()["cards"],
+        json!([])
+    );
+    recovery_cli(&home, &["approve-plan", "1", "1"]);
+    wait_gate(&h, 1, "recovery");
+    recovery_cli(&home, &["reassign-task", "1", "1", "b", "Backend"]);
+    wait_gate(&h, 1, "correction");
+    let view = request(&h, "agents", json!({"id":1})).unwrap();
+    let b = view["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["card_id"] == "worker:b")
+        .unwrap();
+    assert_eq!(b["owner"], "Frontend");
+    assert_eq!(b["executor"], "Backend");
+    assert_eq!(b["attempts"].as_array().unwrap().len(), 2);
+    assert_eq!(b["attempts"][0]["reason"], "quota");
+    assert!(b["attempts"][0]["turn_id"].is_u64());
+    assert!(b["attempts"][1]["elapsed_ms"].is_u64());
+    assert_eq!(view["cards"].as_array().unwrap().len(), 3);
+    assert!(!view.to_string().contains("BASE_B") && !view.to_string().contains("Check b"));
+    let page = request(
+        &h,
+        "agents",
+        json!({"id":1,"through":view["through_seq"],"limit":1}),
+    )
+    .unwrap();
+    let mut cards = page["cards"].as_array().unwrap().clone();
+    let mut page = page;
+    while page["has_more"] == true {
+        page = request(
+            &h,
+            "agents",
+            json!({"id":1,"through":view["through_seq"],"after":page["next_after"],"limit":1}),
+        )
+        .unwrap();
+        cards.extend(page["cards"].as_array().unwrap().iter().cloned());
+    }
+    assert_eq!(cards, view["cards"].as_array().unwrap().clone());
+    for bad in [
+        json!({"id":1,"limit":0}),
+        json!({"id":1,"through":999999}),
+        json!({"id":1,"after":-1}),
+        json!({"id":1,"extra":true}),
+        json!({"id":999}),
+    ] {
+        assert!(request(&h, "agents", bad).is_err());
+    }
+    recovery_cli(
+        &home,
+        &["send-correction", "1", "1", "b", "Please verify", "F1"],
+    );
+    recovery_cli(&home, &["watch", "1"]);
+    let final_view = request(&h, "agents", json!({"id":1})).unwrap();
+    let a = final_view["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["card_id"] == "worker:a")
+        .unwrap();
+    assert!(a["reused"] == true);
+    assert!(a["attempts"].as_array().unwrap().last().unwrap()["turn_id"].is_null());
+    assert!(a["attempts"].as_array().unwrap().last().unwrap()["elapsed_ms"].is_null());
+    assert_eq!(
+        final_view["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["role"] == "reviewer")
+            .unwrap()["attempts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let printed: Value = serde_json::from_str(&recovery_cli(&home, &["agents", "1"])).unwrap();
+    assert_eq!(printed, final_view);
+    drop(daemon);
+    let _daemon = start_recovery_daemon(&home);
+    assert_eq!(
+        request(&h, "agents", json!({"id":1,"through":view["through_seq"]})).unwrap(),
+        view
+    );
+    let latest = request(&h, "agents", json!({"id":1})).unwrap();
+    assert_eq!(latest["cards"], final_view["cards"]);
+    assert!(
+        request(
+            &h,
+            "stop_turn",
+            json!({"id":1,"task_id":"b","turn_id":b["attempts"][0]["turn_id"]})
+        )
+        .is_err()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p09_reviewer_routes_remain_distinct_from_verdicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    for index in [0, 3] {
+        team[index].provider = "agy".into();
+        team[index].fallback_clis.push(omni_native::FallbackCli {
+            provider: "codex".into(),
+            model: String::new(),
+        });
+    }
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    request(&h,"start",json!({"key":"routes","goal":"sum","project":home.join("project"),"team":team,"rehearsal":false,"coordinated":true,"test":"test.js"})).unwrap();
+    recovery_cli(&home, &["watch", "1"]);
+    let view = request(&h, "agents", json!({"id":1})).unwrap();
+    let reviewer = view["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["role"] == "reviewer")
+        .unwrap();
+    assert_eq!(reviewer["status"], "approved");
+    assert_eq!(reviewer["attempts"].as_array().unwrap().len(), 1);
+    let attempt = &reviewer["attempts"][0];
+    assert_eq!(attempt["configured_provider"], "agy");
+    assert_eq!(attempt["provider"], "codex");
+    assert_eq!(attempt["observations"][0]["outcome"], "quota");
+    assert_eq!(attempt["observations"][1]["outcome"], "response");
+    assert!(attempt["turn_id"].is_null());
+    assert!(attempt["elapsed_ms"].is_null());
+    assert!(!view.to_string().contains("PRIVATE"));
 }

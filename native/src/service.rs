@@ -42,6 +42,7 @@ macro_rules! rpc_methods {
 }
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    Agents => "v1.agents",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
     Conversation => "v1.conversation", Chat => "v1.chat",
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
@@ -199,6 +200,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::Agents => state.db.agents(from_value(params)?),
         Method::Questions => state.db.questions(from_value(params)?),
         Method::Conversation => {
             let can_send = state.active.get(&id()?).is_some_and(|control| {

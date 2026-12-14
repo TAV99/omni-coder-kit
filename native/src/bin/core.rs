@@ -54,6 +54,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   events ID [AFTER] | watch ID               read durable activity
   interactive [--manual-recovery] [--questions] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
+  agents ID [THROUGH]                        read delegated work and attempts
   questions ID [THROUGH]                     read private clarification history
   answer-questions ID QUESTION VERSION KEY FILE
   chat ID KEY TEXT                           queue one Lead message, safe to replay
@@ -310,6 +311,13 @@ fn main() -> Result<()> {
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
         )?,
+        "agents" if (2..=3).contains(&args.len()) => {
+            let mut p = json!({"id":number(1)?});
+            if args.len() == 3 {
+                p["through"] = json!(number(2)?);
+            }
+            call("agents", p)?
+        }
         "questions" if (2..=3).contains(&args.len()) => {
             let mut p = json!({"id":number(1)?});
             if args.len() == 3 {
