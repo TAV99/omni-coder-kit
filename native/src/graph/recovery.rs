@@ -129,6 +129,10 @@ impl Graph {
         failed: &Files,
     ) -> Result<()> {
         active(r.cancel)?;
+        ensure!(
+            !failed.values().any(|s| s == "cancelled"),
+            "Required task cancelled"
+        );
         let n = self.routing.revision;
         ensure!(n < MAX_REVISIONS, "Worker recovery budget exhausted");
         let lead = r
@@ -165,25 +169,65 @@ Cover every failed ID and any pending task whose current executor is unavailable
             "replan_requested",
             json!({"revision":n,"failed":failed,"retries_remaining":MAX_REVISIONS-n}),
         );
-        let raw = turn(
-            lead,
-            r.inputs
-                .get(lead.name.as_str())
-                .context("Missing Lead inputs")?,
-            &prompt,
-            r.invoke,
-            r.cancel,
-        )?;
-        let decision: Decision =
-            serde_json::from_str(&raw).context("Invalid Lead recovery decision")?;
-        let rev = Revision {
-            revision: n + 1,
-            retries_remaining: MAX_REVISIONS - n - 1,
-            changes: decision.changes,
+        let revise = |changes| -> Result<(Graph, Revision)> {
+            let rev = Revision {
+                revision: n + 1,
+                retries_remaining: MAX_REVISIONS - n - 1,
+                changes,
+            };
+            Ok((self.revised(r.team, done, failed, &rev)?, rev))
         };
-        let next = self.revised(r.team, done, failed, &rev)?;
+        let automatic = || -> Result<(Graph, Revision)> {
+            let raw = turn(
+                lead,
+                r.inputs
+                    .get(lead.name.as_str())
+                    .context("Missing Lead inputs")?,
+                &prompt,
+                r.invoke,
+                r.cancel,
+            )?;
+            let decision: Decision =
+                serde_json::from_str(&raw).context("Invalid Lead recovery decision")?;
+            revise(decision.changes)
+        };
+        let manual = r
+            .interactive
+            .is_some_and(|ui| ui.manual_recovery || failed.values().any(|v| v == "stopped"));
+        let (author, (next, rev)) = match if manual {
+            Err(anyhow::anyhow!("Manual recovery"))
+        } else {
+            automatic()
+        } {
+            Ok(next) => (lead.name.as_str(), next),
+            Err(error) => {
+                let Some(ui) = r.interactive else {
+                    return Err(error);
+                };
+                let mut changes = Vec::new();
+                for t in self.tasks.iter().filter(|t| !done.contains(&t.id)) {
+                    let options = &eligible[&t.id];
+                    if !failed.contains_key(&t.id) && options.iter().any(|a| a == self.executor(t))
+                    {
+                        continue;
+                    }
+                    active(r.cancel)?;
+                    r.event("Core","awaiting_input",json!({"kind":"recovery","version":n+1,"task_id":t.id,"executor":self.executor(t),"options":options,"reason":failed.get(&t.id)}));
+                    let selected = ui.wait(r.cancel, r.answer)?;
+                    changes.push(Dispatch {
+                        id: t.id.clone(),
+                        worker: selected["worker"]
+                            .as_str()
+                            .context("Missing selection")?
+                            .into(),
+                        depends_on: None,
+                    });
+                }
+                ("Human", revise(changes)?)
+            }
+        };
         active(r.cancel)?;
-        r.event(&lead.name, "graph_revised", json!(rev));
+        r.event(author, "graph_revised", json!(rev));
         *self = next;
         Ok(())
     }

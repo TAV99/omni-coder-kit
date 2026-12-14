@@ -25,8 +25,47 @@ use std::{
     time::Duration,
 };
 
+// Keep the health handshake and dispatcher on the same list of wire names.
+macro_rules! rpc_methods {
+    ($($variant:ident => $wire:literal),+ $(,)?) => {
+        enum Method { $($variant),+ }
+        impl Method {
+            const NAMES: &[&str] = &[$($wire),+];
+            fn parse(name: &str) -> Result<Self> {
+                match name {
+                    $($wire => Ok(Self::$variant),)+
+                    _ => bail!("Unknown method or protocol version"),
+                }
+            }
+        }
+    };
+}
+rpc_methods! {
+    ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
+    PauseTask => "v1.pause_task", ResumeTask => "v1.resume_task", StopTurn => "v1.stop_turn",
+    CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
+    RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
+    DecideCandidate => "v1.decide_candidate",
+    Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
+    Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
+    History => "v1.history", Events => "v1.events", Graph => "v1.graph",
+    Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
+    Teams => "v1.teams", Team => "v1.team", SaveTeam => "v1.save_team",
+    Pause => "v1.pause", Resume => "v1.resume", Cancel => "v1.cancel", Start => "v1.start",
+}
+
+#[derive(Deserialize)]
+struct EventPage {
+    id: i64,
+    #[serde(default)]
+    after: i64,
+    through: Option<i64>,
+}
+
 #[derive(Default)]
 struct Control {
+    interactive: Option<Arc<crate::interaction::Interaction>>,
     cancelled: Arc<AtomicBool>,
     paused: bool,
     wake: Arc<Condvar>,
@@ -60,6 +99,7 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
         handoff,
         resume,
     } = launch;
+    let interactive = shared.lock().unwrap().active[&id].interactive.clone();
     let event_failed = AtomicBool::new(false);
     let emit = |phase: &str, name: &str, kind: &str, message: &str| {
         let mut state = shared.lock().unwrap();
@@ -78,10 +118,26 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
             eprintln!("Run {id} could not save activity: {e}");
             event_failed.store(true, Ordering::SeqCst);
             state.active[&id].wake.notify_all();
+            if let Some(ui) = &state.active[&id].interactive {
+                ui.abort();
+            }
+        }
+        if kind == "awaiting_input"
+            && !cancel.load(Ordering::SeqCst)
+            && let Some(ui) = &interactive
+        {
+            ui.publish(message);
         }
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        engine::run_job(&job, &cancel, &emit, &handoff, resume)
+        engine::run_job(
+            &job,
+            &cancel,
+            &emit,
+            &handoff,
+            resume,
+            interactive.as_deref(),
+        )
     }))
     .unwrap_or_else(|_| Err(anyhow::anyhow!("Execution interrupted by a runtime error")));
     let mut state = shared.lock().unwrap();
@@ -99,7 +155,9 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
 fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     let id = || params["id"].as_i64().context("Expected a numeric run ID");
     ensure!(params.is_object(), "Expected an object");
-    if method == "v1.probe" {
+    let wire = method;
+    let method = Method::parse(method)?;
+    if matches!(method, Method::Probe) {
         return Ok(json!(provider::probe()));
     }
     let mut state = shared
@@ -107,7 +165,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
     ensure!(!state.stopping, "Service is shutting down");
     match method {
-        "v1.stop" => {
+        Method::Stop => {
             ensure!(
                 state.active.is_empty(),
                 "Wait for active runs or cancel them first"
@@ -115,30 +173,73 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             state.stopping = true;
             Ok(json!({"stopping":true}))
         }
-        "v1.health" => Ok(
-            json!({"protocol":1,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
+        Method::Health => Ok(
+            json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
-        "v1.history" => state.db.history(params["before"].as_i64()),
-        "v1.events" => state
-            .db
-            .events(id()?, params["after"].as_i64().unwrap_or(0)),
-        "v1.graph" => state.db.graph(id()?),
-        "v1.run" => state.db.run(id()?),
-        "v1.handoff" => Ok(json!(state.db.handoff(id()?)?)),
-        "v1.teams" => Ok(json!(state.db.teams()?)),
-        "v1.team" => {
+        Method::History => state.db.history(params["before"].as_i64()),
+        Method::Events => {
+            let page: EventPage = from_value(params)?;
+            state
+                .db
+                .events(page.id, page.after, page.through.unwrap_or(i64::MAX))
+        }
+        Method::Snapshot => {
+            let id = id()?;
+            let mut view = state.db.snapshot(id)?;
+            if let Some(ui) = state.active.get(&id).and_then(|c| c.interactive.as_ref()) {
+                ui.snapshot(&mut view);
+            }
+            Ok(view)
+        }
+        Method::DecideCandidate => state.db.decide(id()?, &params),
+        Method::Changes
+        | Method::Diff
+        | Method::Evidence
+        | Method::Patch
+        | Method::IntegrationStatus => state.db.inspect(id()?, wire, &params),
+        Method::ApprovePlan
+        | Method::RequestPlanChange
+        | Method::SendLeadMessage
+        | Method::SendCorrection
+        | Method::PauseTask
+        | Method::ResumeTask
+        | Method::StopTurn
+        | Method::CancelTask
+        | Method::RetryTask
+        | Method::ReassignTask
+        | Method::RecoveryOptions => {
+            let id = id()?;
+            let c = state.active.get(&id).context("Inactive run")?;
+            ensure!(
+                !c.paused && !c.cancelled.load(Ordering::SeqCst),
+                "Run paused or cancelling"
+            );
+            let ui = c.interactive.clone().context("Not an interactive run")?;
+            let run = state.db.run(id)?;
+            let phase = run["phase"].as_str().context("Missing phase")?;
+            ui.command(wire, &params, |kind, message| {
+                state
+                    .db
+                    .update(id, phase, "Human", kind, &message.to_string())
+            })
+        }
+        Method::Graph => state.db.graph(id()?),
+        Method::Run => state.db.run(id()?),
+        Method::Handoff => Ok(json!(state.db.handoff(id()?)?)),
+        Method::Teams => Ok(json!(state.db.teams()?)),
+        Method::Team => {
             Ok(json!(state.db.team(
                 params["name"].as_str().context("Expected a team name")?
             )?))
         }
-        "v1.save_team" => {
+        Method::SaveTeam => {
             let preset: Preset = from_value(params)?;
             state.db.save(&preset.name, &preset.team)?;
             Ok(json!({"saved":preset.name}))
         }
-        "v1.pause" | "v1.resume" => {
+        Method::Pause | Method::Resume => {
             let id = id()?;
-            let pause = method == "v1.pause";
+            let pause = matches!(method, Method::Pause);
             let control = state.active.get(&id).context("Run is not active")?;
             ensure!(
                 !control.cancelled.load(Ordering::SeqCst),
@@ -154,7 +255,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({"id":id,"status":if pause{"paused"}else{"running"}}))
         }
-        "v1.cancel" => {
+        Method::Cancel => {
             let id = id()?;
             let cancel = state
                 .active
@@ -166,10 +267,13 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 state.db.cancel(id)?;
                 cancel.store(true, Ordering::SeqCst);
                 state.active[&id].wake.notify_all();
+                if let Some(ui) = &state.active[&id].interactive {
+                    ui.abort();
+                }
             }
             Ok(json!({"id":id,"status":"cancelling"}))
         }
-        "v1.start" => {
+        Method::Start => {
             let capacity = state.active.len() < 4;
             let launch = match state.db.start(from_value(params)?, capacity)? {
                 Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
@@ -180,6 +284,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             state.active.insert(
                 id,
                 Control {
+                    interactive: launch.job.interactive.then(|| {
+                        Arc::new(crate::interaction::Interaction::new(
+                            launch.job.manual_recovery,
+                        ))
+                    }),
                     cancelled: flag.clone(),
                     ..Control::default()
                 },
@@ -195,7 +304,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({"id":id,"replayed":false}))
         }
-        _ => bail!("Unknown method or protocol version"),
+        Method::Probe => unreachable!("provider probe runs outside the service lock"),
     }
 }
 

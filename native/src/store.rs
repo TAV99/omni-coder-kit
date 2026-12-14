@@ -16,6 +16,10 @@ pub(crate) struct Job {
     pub rehearsal: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub coordinated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interactive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<String>,
     #[serde(default)]
@@ -68,6 +72,8 @@ pub(crate) fn reviewed_output(
         .filter(|a| a.role == "worker")
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>();
+    let mut awaiting = None;
+    let mut approved = None;
     let mut assignments = Vec::new();
     let mut proposals = std::collections::HashMap::new();
     let mut graph = crate::graph::Replay::default();
@@ -85,6 +91,49 @@ pub(crate) fn reviewed_output(
         let agent: String = row.get(1)?;
         let kind: String = row.get(2)?;
         let message: String = row.get(3)?;
+        if job.interactive && phase == "plan" {
+            match kind.as_str() {
+                "awaiting_input" => {
+                    let gate: Value = serde_json::from_str(&message)?;
+                    ensure!(
+                        agent == "Core" && gate["kind"] == "plan" && approved.is_none(),
+                        "Invalid plan gate"
+                    );
+                    awaiting = Some(gate);
+                }
+                "plan_approved" => {
+                    let decision: Value = serde_json::from_str(&message)?;
+                    let gate = awaiting.take().context("No proposed plan")?;
+                    ensure!(
+                        agent == "Human" && decision["version"] == gate["version"],
+                        "Approval does not match plan"
+                    );
+                    approved = Some(gate["tasks"].clone());
+                }
+                "plan_change_requested" => awaiting = None,
+                "task_graph" => {
+                    let plan: Value = serde_json::from_str(&message)?;
+                    ensure!(
+                        approved.as_ref() == Some(&plan["tasks"]),
+                        "Unapproved graph"
+                    );
+                }
+                "assignment" => {
+                    let tasks = approved
+                        .as_ref()
+                        .and_then(Value::as_array)
+                        .context("Missing plan approval")?;
+                    ensure!(
+                        job.coordinated
+                            || tasks
+                                .iter()
+                                .any(|t| t["worker"] == agent && t["task"] == message),
+                        "Unapproved assignment"
+                    );
+                }
+                _ => {}
+            }
+        }
         if job.coordinated {
             graph.record(&job.team, &phase, &agent, &kind, &message)?;
         }
@@ -273,6 +322,14 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
+        ensure!(
+            !job.interactive || (!job.allow_paid && job.team.iter().all(|a| a.connection == "cli")),
+            "Interactive runs require CLI only"
+        );
+        ensure!(
+            !job.manual_recovery || job.interactive && job.coordinated,
+            "Manual recovery requires interactive coordination"
+        );
         crate::context::check_text(&job.key)?;
         crate::context::check_text(&job.goal)?;
         ensure!(
@@ -495,6 +552,37 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    pub fn decide(&mut self, id: i64, params: &Value) -> Result<Value> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let accept = params["accept"]
+            .as_bool()
+            .context("Expected acceptance flag")?;
+        let manifest = crate::integration::inspect(&tx, id, "v1.changes", params)?;
+        ensure!(
+            params["digest"] == manifest["digest"]
+                && params.as_object().is_some_and(|o| o.len() == 3),
+            "Invalid candidate decision"
+        );
+        let kind = if accept {
+            "candidate_accepted"
+        } else {
+            "candidate_rejected"
+        };
+        ensure!(tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT ?1,'accept','Human',?2,?3 WHERE NOT EXISTS(SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('candidate_accepted','candidate_rejected'))",params![id,kind,params["digest"].as_str()])?==1,"Candidate already decided");
+        if !accept {
+            tx.execute("UPDATE runs SET status='rejected' WHERE id=?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(json!({"id":id,"accepted":true}))
+    }
+    pub fn inspect(&self, id: i64, method: &str, params: &Value) -> Result<Value> {
+        let tx = self.0.unchecked_transaction()?;
+        let result = crate::integration::inspect(&tx, id, method, params)?;
+        tx.commit()?;
+        Ok(result)
+    }
     pub fn run(&self, id: i64) -> Result<Value> {
         let mut stmt = self.0.prepare(
             "SELECT job,status,phase,started,finished,output,error FROM runs WHERE id=?1",
@@ -530,6 +618,25 @@ impl Store {
         })?;
         Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
     }
+    // Integration can commit on a separate connection. The cursor, graph and
+    // job status must all come from one SQLite read snapshot.
+    pub fn snapshot(&self, id: i64) -> Result<Value> {
+        let tx = self.0.unchecked_transaction()?;
+        let run = self.run(id)?;
+        let graph = if run["coordinated"] == true {
+            self.graph(id)?
+        } else {
+            Value::Null
+        };
+        let through: i64 = tx.query_row(
+            "SELECT coalesce(max(seq),0) FROM events WHERE run_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        tx.commit()?;
+        Ok(json!({"run":run,"graph":graph,"through_seq":through}))
+    }
+
     pub fn graph(&self, id: i64) -> Result<Value> {
         let (raw, status): (String, String) = self
             .0
@@ -559,7 +666,8 @@ impl Store {
         Ok(graph)
     }
 
-    pub fn events(&self, id: i64, after: i64) -> Result<Value> {
+    pub fn events(&self, id: i64, after: i64, through: i64) -> Result<Value> {
+        ensure!(after >= 0 && through >= after, "Invalid event cursor range");
         ensure!(
             self.0
                 .prepare("SELECT 1 FROM runs WHERE id=?1")?
@@ -568,9 +676,9 @@ impl Store {
         );
         let mut stmt = self.0.prepare(
             "SELECT seq,phase,agent,message,at,kind FROM events
-             WHERE run_id=?1 AND seq>?2 ORDER BY seq LIMIT 8",
+             WHERE run_id=?1 AND seq>?2 AND seq<=?3 ORDER BY seq LIMIT 8",
         )?;
-        let rows = stmt.query_map((id, after), |r| {
+        let rows = stmt.query_map((id, after, through), |r| {
             Ok(json!({
                 "kind": r.get::<_, String>(5)?,
                 "seq": r.get::<_, i64>(0)?,
@@ -593,6 +701,8 @@ mod tests {
         let Started::New(launch) = db
             .start(
                 Job {
+                    interactive: false,
+                    manual_recovery: false,
                     key: key.into(),
                     project: project.canonicalize().unwrap(),
                     goal: "Review".into(),

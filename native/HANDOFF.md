@@ -7,7 +7,7 @@
 ## User decisions
 
 - Speak Vietnamese with the user. Write code comments and docs in English. Read the repository [working rules](../docs/HANDOFF-P7.md) before development. The older P7 and P8 instructions concern the Node CLI and Squad daemon. Keep their state and gates separate.
-- macOS first, Windows and Linux later. Independent Rust Core, GPUI desktop, no Electron or WebView. The user is sourcing the UI separately using the [design brief](DESIGN-PROMPT.md). GPUI and packaging are pending that design.
+- macOS first, Windows and Linux later. Independent Rust Core with an existing SwiftUI design worktree. Keep the native interface and separate CLI verification path.
 - Rust enforces permissions, scheduling, evidence and approval. A configurable AI Lead proposes work. Teams specify roles, providers, models, skills and scopes. The Core embeds stage guidance from the [Omni CLI SDLC registry](../templates/workflows/superpower-sdlc.md).
 - Use signed-in CLI sessions only. Codex uses the ChatGPT session, AGY uses `gemini-4-hydrogen-low`, and Claude Code has been tested with `sonnet`. Keep all connections set to `cli`. Leave paid flags and API fallback off. A version probe cannot establish current login or quota.
 
@@ -53,7 +53,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 70 passing tests across 55 library, 11 lifecycle and 4 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 71 passing tests across 55 library, 12 lifecycle and 4 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 
@@ -63,6 +63,10 @@ if test -f "$demo/state/core.sqlite3"; then
   OMNI_NATIVE_HOME="$demo/state" ./target/release/omni-core changes 3
 fi
 ```
+
+## Swift contract
+
+[IPC v1](IPC.md) defines the shared contract. The SwiftUI worktree now has an opt-in RustSession and RustWindow in both executables. Use the [desktop runbook](DESKTOP.md) for offline tests and launch options. The [UI requirements](SWIFTUI-REQUIREMENTS.md) and [implementation prompt](SWIFTUI-PROMPT.md) cover the remaining UI work. Keep terminal integration separate. Plan gates, Lead questions, per-turn control, manual recovery, corrective review and reviewed candidate selection are implemented. Restart remains explicit.
 
 ## Recovery verification
 

@@ -2,7 +2,7 @@
 
 Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work.
 
-This directory contains a standalone Rust service and terminal client for macOS. A future GPUI client can attach through [local IPC](IPC.md). The [design prompt](DESIGN-PROMPT.md) is ready for a separate designer. The existing Omni Node CLI is unchanged.
+This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
 ## Try a local rehearsal
 
@@ -62,7 +62,7 @@ The CLI adapter uses macOS `sandbox-exec`, restricted process execution and a te
 - Use `pause ID` and `resume ID` to hold execution at activity boundaries. In-flight requests can finish and incur charges. `cancel ID` requests cancellation. It cannot recall data already sent.
 - Repeating an identical request key returns the existing run. Changing fields requires a new key. Core allows one active run per canonical project path and four active runs total.
 - After an unexpected service exit, unfinished runs become `interrupted`. Preview `handoff ID` before using `retry ID NEW_KEY [PRESET] [--share-handoff] [--allow-paid]`. Retry starts a new attempt for a failed, cancelled or interrupted run. A different preset can replace the Lead. Sharing a short prior activity excerpt with the new Lead requires explicit opt-in.
-- `stop` refuses to interrupt active work. Closing a future desktop window should detach the client.
+- `stop` refuses to interrupt active work. Closing a desktop window detaches the client.
 
 ## Develop with isolated tests and human integration
 
@@ -73,7 +73,7 @@ See the [CLI-only example](examples/develop/README.md) for a complete run. Core 
 3. The workspace contains selected source snapshots, explicitly granted new paths, recognized build files and the immutable test file, up to 64 files total. The test file is separate from model input unless explicitly included in an agent scope. Failure diagnostics may include test code and are shared with workers. Use only trusted inputs. Local activity and candidate source are stored in plaintext SQLite.
 4. Each attempt runs a fresh read-only macOS sandbox with a cleared environment, no outbound network, 30-second timeout and bounded output. Use Python unittest, Node tests, a Cargo integration target or a TypeScript Node test file. JavaScript and TypeScript need Node with --test-isolation=none on the service PATH. No dependency installation or arbitrary shell command is supported. Empty or skipped suites fail. Tests are project-controlled code. The sandbox is defense in depth and a passing report is not a security guarantee.
 5. Build failures and failing tests feed the real diagnostics back to workers. A reviewer request also triggers a fresh edit and test. Both share a budget of two corrections. Passing tests and independent review of that exact candidate are mandatory. Review rejection or exhaustion leaves the project unchanged.
-6. Use `changes ID` to inspect the diff. A person can run `integrate ID` in a terminal and type a one-use challenge after reviewing the destination and digest. No approval endpoint exists on IPC. Core rechecks the full source and test snapshot and the stored review under an immediate SQLite transaction. Approval only applies to the exact reviewed run. It neither approves legacy Omni Squad gates nor performs any Git operations.
+6. Use `changes ID` to inspect the diff. A person can run `integrate ID` in a terminal and type a one-use challenge after reviewing the destination and digest. IPC candidate selection only saves an export decision. Core rechecks the full source and test snapshot and the stored review under an immediate SQLite transaction. Approval only applies to the exact reviewed run. It neither approves legacy Omni Squad gates nor performs any Git operations.
 
 On macOS existing files use atomic swaps. New files use exclusive renames that cannot replace another file. Missing parent directories are created at approval time with mode 0700 and new files with mode 0600. Empty directories created by a failed integration are removed on rollback. The CLI retains the originals beside their destinations until all swaps and database updates succeed. It rolls back on ordinary failures and will preserve a backup if another process writes during rollback. A crash or power loss can still leave a partial multi-file update and hidden .omni-* files. Inspect those files and the working tree before retrying. Source file permission bits are preserved. Extended attributes, ACLs and inode identity are outside this version's guarantees.
 

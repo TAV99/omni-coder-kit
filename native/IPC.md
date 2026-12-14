@@ -1,6 +1,14 @@
 # Omni Core local protocol v1
 
-Use `omni_native::client::home()` and `client::request(&home, "health", json!({}))` from a background thread. The Rust client supplies the version prefix. Keep blocking I/O off the GPUI render thread. The desktop can run `omni-core up` once on demand. Verify `protocol == 1` before use. The service handles all IPC mutations. Only the local human decision CLI also opens SQLite. Closing a window discards its subscriptions without stopping Core.
+This document defines the v1 wire contract for Rust Core, the terminal client and the Swift OmniCore module. Rust owns scheduling, authorization, review evidence and persisted state. The app connects through `RustCoreClient`. The Swift `OmniCore` protocol and `CoreEvent` describe presentation intents and mock scenarios. Their synthesized Codable shapes stay inside the app.
+
+## Discovery and compatibility
+
+- Resolve the private service directory from the absolute `OMNI_NATIVE_HOME` override or `$HOME/.omni-native`. Core creates it with mode 0700. The macOS client verifies the directory owner, permissions and socket peer UID. Keep blocking I/O and JSON decoding off the main actor.
+- Start `omni-core up` on demand. Connect with `v1.health`, require integer `protocol == 1` and check the fully qualified names in `methods`. Availability of a method says nothing about whether it is valid for this run. Reconnect and negotiate again after a transport failure. No command runs automatically on reconnect.
+- A pre-discovery v1 daemon can omit `methods`. The Swift client treats missing capabilities as unavailable. Restart an older service when idle before using the desktop client. Existing CLI requests still work.
+- New fields and event kinds are additive. Ignore unknown result fields, preserve unfamiliar phase/status strings and display unknown event kinds without inferring success. Breaking changes require a new protocol major and method prefix.
+- Only Core and the local human integration CLI open SQLite. Detaching a client does not stop a run. The desktop client exposes CLI-only submissions and no remote service shutdown, integration or publishing operation.
 
 ## Wire format
 
@@ -24,7 +32,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| health | {} | protocol, version, pid, running count |
+| health | {} | protocol, version, pid, running count and an array of supported wire names in `methods` |
 | probe | {} | Array of provider, version, available and detail. Availability means the CLI printed a version |
 | teams | {} | Up to 500 preset names sorted by name |
 | team | name | Agent array |
@@ -33,12 +41,38 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | history | before? | Up to 50 rows in descending ID order, exclusive cursor. Each has id, project, status, phase, started, rehearsal and a goal excerpt |
 | run | id | All job fields plus id, status, phase, started, finished, output and error. The last three may be null |
 | graph | id | Coordinated run status, current attempt, tasks, shared_files and workspace_digest |
-| events | id, after? | Up to eight events with seq greater than after, ascending. Default cursor 0 |
+| snapshot | id | Consistent `{run, graph, through_seq}` as of one SQLite read transaction. Graph is null outside coordinate mode |
+| events | id, after?, through? | Up to eight rows ordered by seq in the interval `after < seq <= through`. Defaults are zero and the largest signed 64-bit integer |
 | pause, resume, cancel | id | id and current requested status. Cancellation is asynchronous |
-| handoff | id | Text excerpt from the last 12 events, up to 380 characters per message, bounded to 8 KiB |
+| handoff | id | Text excerpt from the last 12 events excluding task completions, up to 380 characters per message, bounded to 8 KiB |
 | stop | {} | stopping flag. Refused during active work |
 
-Timestamps are Unix seconds. Use sequence numbers for ordering. They are global, so gaps within a run are normal. Poll the run snapshot first, then drain events in pages using the last displayed seq. Repeat while active, typically every 250 ms. Drain the final page after observing a terminal snapshot. Deduplicate on reconnect and preserve scroll position.
+## Reconnecting and polling
+
+Timestamps are Unix seconds. A run ID is a positive signed 64-bit integer. A task ID is a string scoped to one run. Event `seq` is a persistent global SQLite integer. Gaps within one run are normal. Restarting the process does not reset it. Keep the cursor per service database and run. Keep local presentation sequence numbers separate.
+
+1. Request `v1.snapshot` for the selected run. It includes the full `v1.run` result, the matching `v1.graph` view for coordinated jobs, and the last event sequence for that run.
+2. Page `v1.events` from the last applied cursor up to the snapshot's `through_seq`. Ignore duplicates. Advance by the last returned sequence, never by the number of events. Discard a partial batch on transport failure and resume from the prior applied cursor.
+3. Apply the snapshot as current state and use the ordered events for activity. Persist the new cursor only after applying the batch. Do not reapply old task transitions over a newer snapshot. Poll active runs roughly every 250 ms. Drain the last page at settlement and refresh on foreground entry after local integration.
+4. A backwards cursor, mismatched run or missing final row requires resynchronization. Never resubmit a job just to rediscover state.
+
+Example bounded activity request for a snapshot ending at 78
+
+```json
+{"jsonrpc":"2.0","id":"c-18","method":"v1.events","params":{"id":3,"after":42,"through":78}}
+```
+
+## Swift type mapping
+
+| Swift | Wire semantics |
+| --- | --- |
+| `CoreIPC.Job` | Immutable submission. Use POSIX realpath, the complete preset snapshot and the same key and payload on transport retry. Swift creates CLI-only agents and sends `allow_paid: false`. |
+| `CoreIPC.Mode` | Rehearse sets rehearsal. Live has no test. Develop supplies a test. Coordinate additionally sets coordinated. Only the last two accept edit grants. |
+| `CoreIPC.Run` | Status is distinct from phase. Optional coordinated defaults to false. Resolve reviewer by role in the frozen team. The plan phase alone does not imply a human approval gate. |
+| `CoreIPC.Graph` | Attempt is the workspace attempt. Revision counts worker recovery decisions. Neither is a human plan version. |
+| `CoreIPC.Node` | Worker owns the grant. Executor identifies the current agent. Task attempt counts task starts within this run, including starts settled from checkpoint. It is not a count of provider calls. |
+| `CoreIPC.Event` | Message is a string. Decode JSON only for the matching kind. Revision and test evidence have typed accessors. Activity summaries omit raw content. |
+| `CoreIPC.Cursor` | Per-run durable position. Never interpret global cursor gaps as lost presentation events. |
 
 ## Job submitted to start
 
@@ -67,9 +101,9 @@ The final three job fields default to the values shown. Live API use requires fr
 ## Rendering progress
 
 - Active statuses are `running`, `paused` and `cancelling`. Pause holds the next event. A current model request can complete.
-- Terminal statuses are `failed`, `cancelled`, `interrupted`, `awaiting_human` and `integrated`. Always display rehearsal mode separately. A terminal proposal is ready for inspection. No approval, application or publishing endpoint exists.
-- Phases are `think`, `skill`, `plan`, `cook`, `check`, optional `fix` followed by another `check`, and `accept`.
-- Events carry seq, phase, agent, kind, message and at. Kinds include `started`, `handoff`, `stage_started`, `assignments` (summary), `assignment` (one per worker), `proposal`, `worker_failed`, `needs_fix`, `review_approved`, `review_rejected`, `paused`, `resumed`, `cancelling` and terminal statuses. Render unknown kinds as text. Treat all provider text as untrusted.
+- Terminal statuses are `failed`, `cancelled`, `interrupted`, `awaiting_human`, `rejected` and `integrated`. Always display rehearsal mode separately. A terminal proposal is ready for inspection. Plan approval and candidate selection never authorize integration or publishing.
+- Phases include `think`, `skill`, `plan`, `cook`, optional `build` and `test`, `check`, `fix`, `accept` and `integrate`. Corrections repeat validation. A rehearsal is never test evidence.
+- Events carry seq, phase, agent, kind, message and at. Kinds include `started`, `handoff`, `stage_started`, `assignments` (summary), `assignment` (one per worker), `proposal`, `worker_failed`, `needs_fix`, `review_approved`, `review_rejected`, `paused`, `resumed`, `cancelling` and terminal statuses. Render an unfamiliar kind by its name. Omit raw payloads from standard logs and clipboard actions. Treat all provider text as untrusted.
 - Show one worker lane per agent name. Replace a proposal only when its corrected version arrives. Retain the previous version in history. Read the final result from `run.output`. A phase change or review event alone cannot authorize a result.
 
 ## Development mode
@@ -78,7 +112,7 @@ Supply the additional `test` field on start with one project-relative test file 
 
 After workspace_ready, Rust and TypeScript enter the build phase. The build_passed event carries the SHA-256 candidate digest. On build_failed, display the compiler diagnostics and wait for fix or failure. No tests ran for that failed build. Other languages proceed directly to test. New destinations have the literal value "absent" in the base hash map. Render those entries as creations. The `test` phase finishes with `tests_failed` containing diagnostic text or `tests_passed` containing serialized JSON with base file hashes, candidate digest, test path and report. A failed test or a reviewer correction may return to fix twice in total. Each correction invalidates earlier evidence. The final checked replacement remains pending at awaiting_human. The final approval digest also binds the run and review, so it differs from the test candidate digest.
 
-The local CLI exposes changes and integrate. There is no RPC approval or apply method. A successful terminal decision appends an `integrated` event in the `integrate` phase and updates the run status to `integrated`. Refresh the run when the workspace regains focus. A declined prompt keeps the run pending and leaves the project untouched.
+The local CLI exposes changes and integrate. Only the terminal challenge authorizes integration. A successful terminal decision appends an `integrated` event in the `integrate` phase and updates the run status to `integrated`. Refresh the run when the workspace regains focus. A declined prompt keeps the run pending and leaves the project untouched.
 
 ## Coordinated development
 
@@ -89,7 +123,7 @@ Call `v1.graph` with `{"id":3}` to reload the current state from events. See the
 - `task_graph` contains the validated Lead plan. The message is serialized JSON, as are the workspace, task and file events below.
 - `workspace_opened` starts a fresh numbered attempt. Reset current task states and resolution indicators. Retain the previous checkpoints for validation. Track each task by run, attempt and task ID. Follow `task_started`, `task_completed`, `task_failed` and `task_blocked`. Completions are recorded in merge order at the wave boundary.
 - `file_overlap` names the path and two tasks. An optional `conflict_detected` precedes a resolver turn. `file_merged` records method three_way or editor and the file digest. The graph maps each shared path to its last status of overlap, conflict or resolved.
-- `workspace_merged` binds the sorted output file map. Build and test evidence additionally bind the base and test path. Each editor's proposal contains its final granted files, so the same merged bytes appear for both owners. Render shared files once. The final diff and approval still belong to the local CLI.
+- `workspace_merged` binds the sorted output file map. Build and test evidence additionally bind the base and test path. Each editor's proposal contains its final granted files, so the same merged bytes appear for both owners. Render shared files once. The app can export a reviewed patch. Only the local CLI can integrate it.
 
 ### Recovery events in coordinated jobs
 
@@ -99,4 +133,41 @@ The optional worker array field `fallback_workers` lists unique names of other C
 - The event actor for task execution is the executor. `task_failed.reason` is a short category such as `quota`, `timeout`, `invalid_output` or `worker_error`. Core emits `replan_requested` when a decision is possible. The Lead's validated `graph_revised` contains `revision`, `retries_remaining` and `changes`. Each change gives a pending task ID, a worker to execute it and optionally replacement dependencies. Refresh `v1.graph` to obtain updated wave numbers. Revisions start at zero and are capped at two per run.
 - After a failed build, failed test or NEEDS_FIX, `correction_plan.redo` lists the root tasks to rerun. Descendants also rerun. The workspace attempt count is separate from the recovery revision.
 - `task_completed.checkpoint` contains the original submission and a key derived from its inputs. Treat it as private source. `task_reused` identifies a checkpoint loaded before a fresh merge. Never treat it as test or approval evidence.
-- New graph views include `revision`, `retries_remaining`, `exhausted_providers` and per-task `executor` and `reused`. For legacy records, use `worker` as executor. Task owners and the original assignment messages remain stable across revisions.
+- New graph views include `revision`, `retries_remaining`, `exhausted_providers` and per-task `executor`, `task_attempt` and `reused` after workspace opening. For legacy records, use `worker` as executor and false for reuse. Leave missing counters unknown. Task owners and the original assignment messages remain stable across revisions.
+
+## Interactive desktop runs
+
+All methods below use the `v1.` prefix. Set `interactive: true` on start for CLI-only runs. Both `interactive` and `manual_recovery` default to false and absent fields preserve old job keys. The second flag requires interactive coordinate mode. The original terminal start commands retain automatic scheduling. An interactive retry must request interactive mode again.
+
+A waiting run keeps its active project lock and status `running`. Interpret a non-null `snapshot.gate` as a decision request. The UI label AWAITING_PLAN_APPROVAL corresponds to `gate.kind == "plan"`. The service commits the proposal as `awaiting_input` and persists each decision before waking the engine. One command wins. Stale versions, extra fields, paused runs and duplicate decisions fail. Mutations return `{id, accepted:true}`. A lost reply requires refreshing the snapshot. A socket disconnect leaves the gate open. A service restart marks the run interrupted and requires a new explicit retry.
+
+| Method | Required parameters | Effect |
+| --- | --- | --- |
+| approve_plan | id, version | Release exactly the proposed plan. The gate includes reviewer and tasks with id, worker, task, depends_on, writes. Core emits task_graph and assignments only after approval. |
+| request_plan_change | id, version, note | Ask the Lead to revise the previous proposal under unchanged grants. A new version requires fresh approval. Versions run from 1 to 8. |
+| send_lead_message | id, text | Queue a question while chat_open is true. Up to 32 messages per run. Delivery happens at a safe boundary or while waiting. |
+| pause_task, resume_task | id, task_id, turn_id | Hold or release publication of an active worker result. The running CLI can finish and consume quota. |
+| stop_turn, cancel_task | id, task_id, turn_id | Interrupt this worker CLI. Stop offers recovery on a coordinated run when eligible. Cancellation makes the required task unavailable and prevents an incomplete candidate. |
+| recovery_options | id, task_id | Read the current recovery gate with version, task_id, reason, executor and options. Options are worker names. |
+| retry_task, reassign_task | id, task_id, version, worker | Pick the same or a different eligible executor at a recovery gate. Each required task gets a separate selection. All are validated as a single graph revision. |
+| send_correction | id, version, task_id, finding_ids, note | Submit a nonempty unique subset of this task’s finding IDs at a correction gate. The note may be empty. A coordinated correction includes the selected task and invalidates descendants. |
+| changes | id | Return id, reviewed digest and a sorted list of files with path and created. Each changed path occurs once. |
+| diff | id, digest, path | Return id, digest, path and raw unified diff of one manifest entry. |
+| evidence | id, digest | Return id, digest and evidence with base hashes, test, tested digest and report. |
+| patch | id, digest | Return id, digest and Git patch text. The app chooses the destination locally. |
+| decide_candidate | id, digest, accept | Record a single candidate_accepted or candidate_rejected event for the entire tested set. Acceptance selects export and keeps awaiting_human. Rejection settles as rejected and disables integration. |
+| integration_status | id | Return id, status, can_preview and requires_terminal. Only integrated means that Core applied changes. |
+
+Notes and messages are bounded to 2048 UTF-8 bytes. Messages use `lead_message`, `lead_delivered`, then `lead_answer` or `lead_answer_failed`, correlated by message_id. Delivery records an attempt. Messages are advisory. Plan edits use the dedicated change request. A cancelled or interrupted run can leave queued messages undelivered. Never forward queued messages on restart.
+
+Snapshot turns contain task_id, turn_id, paused and stopping. A worker turn can start or end between events. Refresh turns even when through_seq stays constant. The `turn_finished` event describes provider, configured model, supplied input_files, skills and elapsed_ms including any hold. This is no evidence of model reads or quota remaining.
+
+Automatic recovery remains the default. Forced manual recovery, a stopped worker or an unusable Lead replan can request intervention when choices exist. Record each selection as `recovery_selected`. A Human graph_revised must match those selections and preserve dependencies. Exhausted providers, unauthorized workers and completed tasks remain excluded. With no available route or no budget, settle as failed. Use an explicit parent retry after fixing the preset. No partial draft resumes.
+
+Interactive `structured_review` carries verdict APPROVE, NEEDS_FIX or REJECT, notes and findings. Each finding includes id, task_id, severity (must_fix or suggestion), title, suggestion and nullable path and line. A supplied path must belong to the task. A legacy NEEDS_FIX without findings becomes a general finding on the first task. The correction gate version is the current workspace attempt. A terminal rejection or spent budget cannot be overridden. Always revalidate after corrections.
+
+Preview and decision methods replay the reviewed result and check original contents, absent destinations, immutable tests and build inputs. Discard stale previews on error. A manifest digest binds the run, job, evidence and reviewed output. Only tested development runs have a manifest. Integrated and rejected runs remain in history. There is no RPC for applying, committing, merging or publishing.
+
+## Cross-language verification
+
+From the repository root, run `bash native/test-swift-contract.sh /path/to/apps/macos/OmniKit`. Omit the argument when both source trees share a checkout. The test builds the Rust binary and compiles three CLI doubles under a private temporary HOME. Swift starts a disposable service and exercises the real socket, idempotent submission, quota recovery, graph replay, test evidence, cursor bounds, reconnect and run controls. No subscription prompts or integration commands are sent.

@@ -1,0 +1,331 @@
+//! A single in-flight decision per run. The service persists each command before
+//! waking the engine. Never call emit or a provider while holding this mutex.
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet, VecDeque},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Default)]
+pub struct Interaction {
+    state: Mutex<State>,
+    wake: Condvar,
+    pub manual_recovery: bool,
+}
+#[derive(Default)]
+struct State {
+    gate: Value,
+    decision: Option<Value>,
+    messages: VecDeque<Value>,
+    count: u32,
+    closed: bool,
+    turn_id: u64,
+    turns: BTreeMap<String, Turn>,
+}
+#[derive(Default)]
+struct Turn {
+    id: u64,
+    stop: Arc<AtomicBool>,
+    paused: bool,
+    cancelled: bool,
+}
+
+fn note(value: &Value, optional: bool) -> Result<()> {
+    let text = value.as_str().context("Expected text")?;
+    ensure!(
+        text.len() <= 2048 && (optional || !text.trim().is_empty()),
+        "Invalid text"
+    );
+    crate::context::check_text(text)
+}
+
+impl Interaction {
+    pub fn new(manual_recovery: bool) -> Self {
+        Self {
+            manual_recovery,
+            ..Default::default()
+        }
+    }
+
+    pub fn snapshot(&self, snapshot: &mut Value) {
+        let state = self.state.lock().unwrap();
+        snapshot["gate"] = state.gate.clone();
+        snapshot["chat_open"] = json!(!state.closed && state.count < 32);
+        snapshot["turns"]=json!(state.turns.iter().map(|(id,t)|json!({"task_id":id,"turn_id":t.id,"paused":t.paused,"stopping":t.stop.load(Ordering::SeqCst)})).collect::<Vec<_>>());
+    }
+    pub fn publish(&self, message: &str) {
+        self.state.lock().unwrap().gate = serde_json::from_str(message).expect("Core gate");
+    }
+    pub fn abort(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.closed = true;
+        for turn in state.turns.values() {
+            turn.stop.store(true, Ordering::SeqCst);
+        }
+        self.wake.notify_all();
+    }
+
+    pub fn command(
+        &self,
+        name: &str,
+        p: &Value,
+        save: impl FnOnce(&str, &Value) -> Result<()>,
+    ) -> Result<Value> {
+        let mut state = self.state.lock().unwrap();
+        let gate = &state.gate;
+        let fields = |keys: &[&str]| -> Result<()> {
+            ensure!(
+                p.as_object().is_some_and(
+                    |o| o.len() == keys.len() + 1 && keys.iter().all(|k| o.contains_key(*k))
+                ),
+                "Unexpected or missing command fields"
+            );
+            Ok(())
+        };
+        let task = || p["task_id"].as_str().context("Expected task ID");
+        let id = &p["id"];
+        let ack = json!({"id":id,"accepted":true});
+        match name {
+            "v1.send_lead_message" => {
+                fields(&["text"])?;
+                ensure!(!state.closed && state.count < 32, "Lead inbox closed");
+                note(&p["text"], false)?;
+                let msg = json!({"message_id":state.count+1,"text":p["text"]});
+                save("lead_message", &msg)?;
+                state.count += 1;
+                state.messages.push_back(msg);
+                self.wake.notify_all();
+                return Ok(ack);
+            }
+            "v1.pause_task" | "v1.resume_task" | "v1.stop_turn" | "v1.cancel_task" => {
+                fields(&["task_id", "turn_id"])?;
+                let t = state
+                    .turns
+                    .get_mut(task()?)
+                    .context("No active worker turn")?;
+                ensure!(
+                    p["turn_id"] == t.id && !t.stop.load(Ordering::SeqCst),
+                    "Turn already ended"
+                );
+                save(&name[3..], p)?;
+                match name {
+                    "v1.pause_task" => t.paused = true,
+                    "v1.resume_task" => t.paused = false,
+                    _ => {
+                        t.cancelled = name == "v1.cancel_task";
+                        t.stop.store(true, Ordering::SeqCst);
+                    }
+                }
+                self.wake.notify_all();
+                return Ok(ack);
+            }
+            "v1.recovery_options" => {
+                fields(&["task_id"])?;
+                ensure!(
+                    gate["kind"] == "recovery" && gate["task_id"] == task()?,
+                    "No recovery pending"
+                );
+                return Ok(gate.clone());
+            }
+            _ => {}
+        }
+        ensure!(
+            gate.is_object() && gate["version"] == p["version"],
+            "No matching decision or stale version"
+        );
+        let event = match name {
+            "v1.approve_plan" | "v1.request_plan_change" => {
+                ensure!(gate["kind"] == "plan", "Plan is not pending");
+                if name == "v1.approve_plan" {
+                    fields(&["version"])?;
+                    "plan_approved"
+                } else {
+                    fields(&["version", "note"])?;
+                    note(&p["note"], false)?;
+                    ensure!(gate["version"] != 8, "Plan revision limit");
+                    "plan_change_requested"
+                }
+            }
+            "v1.send_correction" => {
+                fields(&["version", "task_id", "finding_ids", "note"])?;
+                ensure!(gate["kind"] == "correction", "No correction pending");
+                note(&p["note"], true)?;
+                let task = task()?;
+                let ids = p["finding_ids"]
+                    .as_array()
+                    .context("Expected finding IDs")?;
+                let mut seen = HashSet::new();
+                let findings = gate["findings"].as_array().context("Missing review")?;
+                ensure!(
+                    !ids.is_empty()
+                        && ids.iter().all(|id| seen.insert(id)
+                            && findings
+                                .iter()
+                                .any(|f| f["id"] == *id && f["task_id"] == task)),
+                    "Invalid findings"
+                );
+                "correction_requested"
+            }
+            "v1.retry_task" | "v1.reassign_task" => {
+                fields(&["version", "task_id", "worker"])?;
+                ensure!(
+                    gate["kind"] == "recovery"
+                        && gate["task_id"] == task()?
+                        && gate["options"]
+                            .as_array()
+                            .is_some_and(|opts| opts.contains(&p["worker"])),
+                    "Unauthorized recovery"
+                );
+                ensure!(
+                    (name == "v1.retry_task") == (gate["executor"] == p["worker"]),
+                    "Wrong recovery action"
+                );
+                "recovery_selected"
+            }
+            _ => bail!("Unsupported command"),
+        };
+        save(event, p)?;
+        state.gate = Value::Null;
+        state.decision = Some(p.clone());
+        self.wake.notify_all();
+        Ok(ack)
+    }
+
+    pub fn wait(&self, cancel: &AtomicBool, answer: &dyn Fn(Value)) -> Result<Value> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            crate::engine::active(cancel)?;
+            if let Some(msg) = state.messages.pop_front() {
+                drop(state);
+                answer(msg);
+                state = self.state.lock().unwrap();
+            } else if let Some(decision) = state.decision.take() {
+                return Ok(decision);
+            } else {
+                state = self.wake.wait(state).unwrap();
+            }
+        }
+    }
+    pub fn drain(&self, close: bool, answer: &dyn Fn(Value)) {
+        let mut state = self.state.lock().unwrap();
+        state.closed |= close;
+        let messages = std::mem::take(&mut state.messages);
+        drop(state);
+        for message in messages {
+            answer(message);
+        }
+    }
+
+    // Pause holds the result before publication. Stop kills only this CLI process.
+    pub fn worker<T>(
+        &self,
+        task: &str,
+        cancel: &AtomicBool,
+        run: impl FnOnce(&AtomicBool) -> Result<T>,
+    ) -> Result<T> {
+        let mut state = self.state.lock().unwrap();
+        crate::engine::active(cancel)?;
+        state.turn_id += 1;
+        let turn = Turn {
+            id: state.turn_id,
+            ..Default::default()
+        };
+        let stop = turn.stop.clone();
+        state.turns.insert(task.into(), turn);
+        drop(state);
+        let result = run(&stop);
+        let mut state = self.state.lock().unwrap();
+        while state.turns[task].paused && !stop.load(Ordering::SeqCst) {
+            state = self.wake.wait(state).unwrap();
+        }
+        let turn = state.turns.remove(task).unwrap();
+        ensure!(!turn.cancelled, "Task cancelled");
+        ensure!(!stop.load(Ordering::SeqCst), "Turn stopped");
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn worker_controls_are_targeted_and_stale_turns_cannot_stop_retries() {
+        let ui = Interaction::default();
+        let cancel = AtomicBool::new(false);
+        let (started, ready) = mpsc::channel();
+        let (release, hold) = mpsc::channel();
+        let (result, output) = mpsc::channel();
+        let command = |action: &str, id: u64| {
+            ui.command(
+                action,
+                &json!({"id":7,"task_id":"a","turn_id":id}),
+                |_, _| Ok(()),
+            )
+        };
+        thread::scope(|s| {
+            let ui = &ui;
+            let cancel = &cancel;
+            s.spawn(move || {
+                let value = ui.worker("a", cancel, |_| {
+                    started.send(()).unwrap();
+                    hold.recv().unwrap();
+                    Ok(42)
+                });
+                result.send(value).unwrap();
+            });
+            ready.recv().unwrap();
+            command("v1.pause_task", 1).unwrap();
+            release.send(()).unwrap();
+            assert!(output.recv_timeout(Duration::from_millis(50)).is_err());
+            assert_eq!(ui.worker("b", cancel, |_| Ok(3)).unwrap(), 3);
+            command("v1.resume_task", 1).unwrap();
+            assert_eq!(
+                output
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap()
+                    .unwrap(),
+                42
+            );
+        });
+        for (id, action, reason) in [
+            (3, "v1.stop_turn", "Turn stopped"),
+            (4, "v1.cancel_task", "Task cancelled"),
+        ] {
+            let err = ui
+                .worker("a", &cancel, |stop| {
+                    assert!(command("v1.stop_turn", 1).is_err());
+                    assert!(!stop.load(Ordering::SeqCst));
+                    command(action, id)?;
+                    assert!(stop.load(Ordering::SeqCst));
+                    Ok(10)
+                })
+                .unwrap_err();
+            assert_eq!(err.to_string(), reason);
+        }
+        assert!(!cancel.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn failed_persistence_never_releases_a_gate() {
+        let ui = Interaction::default();
+        ui.publish(r#"{"kind":"plan","version":1}"#);
+        let params = json!({"id":7,"version":1});
+        assert!(
+            ui.command("v1.approve_plan", &params, |_, _| bail!("storage failure"))
+                .is_err()
+        );
+        ui.command("v1.approve_plan", &params, |_, _| Ok(()))
+            .unwrap();
+        assert!(
+            ui.command("v1.approve_plan", &params, |_, _| Ok(()))
+                .is_err()
+        );
+        assert_eq!(ui.wait(&AtomicBool::new(false), &|_| {}).unwrap(), params);
+    }
+}

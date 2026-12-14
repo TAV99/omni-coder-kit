@@ -31,7 +31,14 @@ int main(int argc, char **argv) {
     } else if (strstr(prompt, "Replan the unfinished")) {
         if (!strstr(prompt, "quota") || strstr(prompt, "PRIVATE")) return 5;
         reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]}]}", 1);
+    } else if (strstr(prompt, "Select the tasks to correct")) {
+        if (!strstr(prompt,"Please verify")) return 7;
+        reply("{\"redo\":[\"b\"]}",1);
     } else if (strstr(prompt, "Judge this candidate")) {
+        if (strstr(prompt,"manual-check") && !strstr(prompt,"Please verify")) {
+            reply("{\"verdict\":\"NEEDS_FIX\",\"notes\":\"Check b\",\"findings\":[{\"id\":\"F1\",\"task_id\":\"b\",\"severity\":\"must_fix\",\"title\":\"Check b\",\"suggestion\":\"Verify value\",\"path\":\"b.js\",\"line\":1}]}",1);
+            return 0;
+        }
         if (!strstr(prompt, "passed count 1") || !strstr(prompt, "\"b\":\"Backend\"")) return 6;
         reply("{\"verdict\":\"APPROVE\",\"notes\":\"Sum checked\"}", 1);
     } else {

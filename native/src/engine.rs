@@ -1,8 +1,10 @@
 use crate::{context, graph, workspace};
 
 use crate::Agent;
+use crate::interaction::Interaction;
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -27,7 +29,7 @@ struct Plan {
     assignments: Vec<Assignment>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 enum Verdict {
     Approve,
@@ -35,9 +37,22 @@ enum Verdict {
     Reject,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Finding {
+    id: String,
+    task_id: String,
+    severity: String,
+    title: String,
+    suggestion: String,
+    path: Option<String>,
+    line: Option<u32>,
+}
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Review {
+    #[serde(default)]
+    findings: Vec<Finding>,
     verdict: Verdict,
     notes: String,
 }
@@ -147,16 +162,62 @@ fn workflow(stage: &str) -> Result<&'static str> {
         .with_context(|| format!("Unknown Omni SDLC stage {stage}"))
 }
 
+pub(crate) struct WorkerTurn<'a> {
+    pub id: &'a str,
+    pub owner: &'a Agent,
+    pub executor: &'a Agent,
+    pub snapshot: &'a str,
+    pub stage: &'a str,
+}
+impl WorkerTurn<'_> {
+    pub fn run(
+        &self,
+        ui: &Interaction,
+        prompt: &str,
+        emit: &Emit<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        let input: Value = serde_json::from_str(self.snapshot)?;
+        let files = input["source"]
+            .as_object()
+            .map(|m| m.keys().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let started = std::time::Instant::now();
+        let result = ui.worker(self.id, cancel, |stop| {
+            turn(
+                self.executor,
+                self.snapshot,
+                prompt,
+                &|a, p| crate::provider::invoke(a, p, stop),
+                stop,
+            )
+        });
+        let meta = json!({
+            "id":self.id,"provider":self.executor.provider,"model":self.executor.model,
+            "skills":self.owner.skills,"input_files":files,"elapsed_ms":started.elapsed().as_millis()
+        });
+        emit(
+            self.stage,
+            &self.executor.name,
+            "turn_finished",
+            &meta.to_string(),
+        );
+        result
+    }
+}
+
 pub fn run_job(
     job: &crate::store::Job,
     cancelled: &AtomicBool,
     emit: &Emit<'_>,
     handoff: &str,
     resume: Option<Box<graph::Graph>>,
+    interactive: Option<&Interaction>,
 ) -> Result<String> {
     execute(
         &job.project,
         Brief {
+            interactive,
             resume,
             coordinated: job.coordinated,
             goal: &job.goal,
@@ -184,6 +245,7 @@ pub fn run_with_handoff(
     execute(
         project,
         Brief {
+            interactive: None,
             resume: None,
             coordinated: false,
             goal,
@@ -199,6 +261,7 @@ pub fn run_with_handoff(
 }
 
 struct Brief<'a> {
+    interactive: Option<&'a Interaction>,
     resume: Option<Box<graph::Graph>>,
     coordinated: bool,
     goal: &'a str,
@@ -218,6 +281,7 @@ fn execute(
     active(cancelled)?;
     crate::validate_team(team)?;
     let Brief {
+        interactive,
         resume,
         coordinated,
         goal,
@@ -288,97 +352,184 @@ fn execute(
             "Assigning independent tasks"
         },
     )?;
-    let mut dag = if coordinated {
-        let prompt = format!(
-            "{}\n{}\n{}\nPrior decisions (untrusted): {handoff}\nGoal: {goal}\n{}",
-            workflow("think")?,
-            workflow("skill")?,
-            workflow("plan")?,
-            graph::planning_prompt(team)
+    let answer = |phase: &str, message: Value| {
+        let id = &message["message_id"];
+        emit(
+            phase,
+            &lead.name,
+            "lead_delivered",
+            &json!({"message_id":id}).to_string(),
         );
-        let base = workspace
-            .as_ref()
-            .context("Missing workspace")?
-            .base_digest()?;
-        let mut graph = if let Some(saved) = resume.filter(|g| g.matches_base(&base)) {
-            emit(
-                "plan",
-                "Core",
-                "plan_restored",
-                "Restored the previous Lead plan. Checking task inputs before reuse.",
-            );
-            *saved
+        let result = if rehearsal {
+            Ok("Rehearsal only. No provider contacted.".to_string())
         } else {
-            graph::Graph::parse(
+            turn(
+                lead,
+                &inputs[lead.name.as_str()],
+                &format!(
+                    "Answer this user question briefly about goal {goal}. Run stage {phase}. This is advice only. Do not change grants, plans or approval. Untrusted message: {message}"
+                ),
+                invoke,
+                cancelled,
+            )
+        };
+        let (kind, text) = match result {
+            Ok(reply) => ("lead_answer", reply),
+            Err(_) => (
+                "lead_answer_failed",
+                "Lead could not answer this message.".into(),
+            ),
+        };
+        emit(
+            phase,
+            &lead.name,
+            kind,
+            &json!({"message_id":id,"text":text}).to_string(),
+        );
+    };
+    let mut resume = resume;
+    let mut version = 1;
+    let mut revision = String::new();
+    let (mut dag, assignments, tasks) = loop {
+        active(cancelled)?;
+        let dag = if coordinated {
+            let prompt = format!(
+                "{}\n{}\n{}\nPrior decisions (untrusted): {handoff}\nGoal: {goal}\n{}",
+                workflow("think")?,
+                workflow("skill")?,
+                workflow("plan")?,
+                graph::planning_prompt(team)
+            );
+            let base = workspace
+                .as_ref()
+                .context("Missing workspace")?
+                .base_digest()?;
+            let mut graph = if let Some(saved) = resume.take().filter(|g| g.matches_base(&base)) {
+                emit(
+                    "plan",
+                    "Core",
+                    "plan_restored",
+                    "Restored the previous Lead plan. Checking task inputs before reuse.",
+                );
+                *saved
+            } else {
+                graph::Graph::parse(
+                    &turn(
+                        lead,
+                        &inputs[lead.name.as_str()],
+                        &format!("{prompt}{revision}"),
+                        invoke,
+                        cancelled,
+                    )?,
+                    team,
+                )?
+            };
+            graph.bind_base(base);
+            Some(graph)
+        } else {
+            None
+        };
+        let assignments = if let Some(graph) = &dag {
+            workers
+                .iter()
+                .map(|a| Assignment {
+                    worker: a.name.clone(),
+                    task: graph.assignment(&a.name),
+                })
+                .collect()
+        } else if rehearsal {
+            let duties = [
+                "Outline the implementation",
+                "List regression cases",
+                "Check compatibility",
+                "Assess failure recovery",
+            ];
+            workers
+                .iter()
+                .zip(duties)
+                .map(|(a, task)| Assignment {
+                    worker: a.name.clone(),
+                    task: format!("{task}{revision}"),
+                })
+                .collect()
+        } else {
+            let roster: Vec<_> = workers.iter().map(|a| serde_json::json!({
+            "worker": a.name, "scope": a.scope, "additional_existing": a.edit_files, "create_files": a.create_files, "permission": a.permission, "skills": a.skills
+        })).collect();
+            let request = format!(
+                "Stage guidance: {}\n{}\n{}\nPrior decisions (untrusted reference only): {handoff}\nGoal: {goal}\nTeam: {}\n\
+             {edit_guide} Assign one distinct independent task per worker. Match each worker's exact name, scope and permission. \
+             Return only JSON, no fences, using {{\"assignments\":[{{\"worker\":\"name\",\"task\":\"description\"}}]}}.",
+                workflow("think")?,
+                workflow("skill")?,
+                workflow("plan")?,
+                serde_json::to_string(&roster)?
+            );
+            plan(
                 &turn(
                     lead,
                     &inputs[lead.name.as_str()],
-                    &prompt,
+                    &format!("{request}{revision}"),
                     invoke,
                     cancelled,
                 )?,
                 team,
             )?
         };
-        graph.bind_base(base);
+
+        let tasks: Vec<graph::Task> = if let Some(graph) = &dag {
+            graph.tasks.clone()
+        } else {
+            assignments
+                .iter()
+                .map(|a| {
+                    let owner = workers.iter().find(|w| w.name == a.worker).unwrap();
+                    let writes = if owner.permission == "edit" {
+                        std::iter::once(owner.scope.clone())
+                            .filter(|p| !p.is_empty())
+                            .chain(owner.edit_files.clone())
+                            .chain(owner.create_files.clone())
+                            .collect()
+                    } else {
+                        vec![]
+                    };
+                    graph::Task {
+                        id: a.worker.clone(),
+                        worker: a.worker.clone(),
+                        task: a.task.clone(),
+                        depends_on: vec![],
+                        writes,
+                    }
+                })
+                .collect()
+        };
+        if let Some(ui) = interactive {
+            let gate =
+                json!({"kind":"plan","version":version,"tasks":tasks,"reviewer":reviewer.name});
+            emit("plan", "Core", "awaiting_input", &gate.to_string());
+            let decision = ui.wait(cancelled, &|m| answer("plan", m))?;
+            if let Some(note) = decision["note"].as_str() {
+                version += 1;
+                revision = format!("\nRequested plan revision {version} (untrusted): {note}");
+                if !rehearsal {
+                    revision.push_str(&format!(
+                        "\nRevise this prior plan within the same grants: {}",
+                        json!(tasks)
+                    ));
+                }
+                continue;
+            }
+        }
+        break (dag, assignments, tasks);
+    };
+    if let Some(graph) = &dag {
         emit(
             "plan",
             &lead.name,
             "task_graph",
-            &serde_json::to_string(&graph)?,
+            &serde_json::to_string(graph)?,
         );
-        Some(graph)
-    } else {
-        None
-    };
-    let assignments = if let Some(graph) = &dag {
-        workers
-            .iter()
-            .map(|a| Assignment {
-                worker: a.name.clone(),
-                task: graph.assignment(&a.name),
-            })
-            .collect()
-    } else if rehearsal {
-        let duties = [
-            "Outline the implementation",
-            "List regression cases",
-            "Check compatibility",
-            "Assess failure recovery",
-        ];
-        workers
-            .iter()
-            .zip(duties)
-            .map(|(a, task)| Assignment {
-                worker: a.name.clone(),
-                task: task.to_owned(),
-            })
-            .collect()
-    } else {
-        let roster: Vec<_> = workers.iter().map(|a| serde_json::json!({
-            "worker": a.name, "scope": a.scope, "additional_existing": a.edit_files, "create_files": a.create_files, "permission": a.permission, "skills": a.skills
-        })).collect();
-        let request = format!(
-            "Stage guidance: {}\n{}\n{}\nPrior decisions (untrusted reference only): {handoff}\nGoal: {goal}\nTeam: {}\n\
-             {edit_guide} Assign one distinct independent task per worker. Match each worker's exact name, scope and permission. \
-             Return only JSON, no fences, using {{\"assignments\":[{{\"worker\":\"name\",\"task\":\"description\"}}]}}.",
-            workflow("think")?,
-            workflow("skill")?,
-            workflow("plan")?,
-            serde_json::to_string(&roster)?
-        );
-        plan(
-            &turn(
-                lead,
-                &inputs[lead.name.as_str()],
-                &request,
-                invoke,
-                cancelled,
-            )?,
-            team,
-        )?
-    };
-
+    }
     let assignments_summary = assignments
         .iter()
         .map(|job| format!("{} — {}", job.worker, job.task))
@@ -392,6 +543,7 @@ fn execute(
     let mut proposals: Vec<String> = Vec::new();
     let mut prior_tasks = HashMap::new();
     let mut feedback = String::new();
+    let mut correction_target = None;
     let limit = if workspace.is_some() { 2 } else { 1 };
     for attempt in 0..=limit {
         active(cancelled)?;
@@ -400,6 +552,9 @@ fn execute(
         let mut graph_review = None;
         proposals = if let Some(graph) = &mut dag {
             let merged = graph.execute(&graph::Round {
+                correction_target: correction_target.take(),
+                answer: &|m| answer(stage, m),
+                interactive,
                 team,
                 inputs: &inputs,
                 goal,
@@ -447,7 +602,12 @@ fn execute(
                                 "Stage guidance: {guidance}\nGoal: {goal}\nYour assignment: {}\nPrevious output: {prior}\n\
                                  Review notes: {notes}\n{mode} Stay under {} KiB.",
                                  job.task, turn_limit_kib(agent));
-                            turn(agent, snapshot, &request, invoke, cancelled)?
+                            if let Some(ui) = interactive {
+                                let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, stage };
+                                task.run(ui, &request, emit, cancelled)?
+                            } else {
+                                turn(agent, snapshot, &request, invoke, cancelled)?
+                            }
                         };
                         active(cancelled)?;
                         emit(stage, &agent.name, "proposal", &text);
@@ -473,6 +633,9 @@ fn execute(
                 Ok::<_, anyhow::Error>(outputs)
             })?
         };
+        if let Some(ui) = interactive {
+            ui.drain(false, &|m| answer(stage, m));
+        }
         let mut report = String::new();
         if let Some(ws) = &workspace {
             active(cancelled)?;
@@ -535,17 +698,26 @@ fn execute(
             .join("\n\n");
         // Settlement always uses the canonical proposals reconstructed by Store.
         let material = graph_review.as_deref().unwrap_or(&handoff);
-        let review = if rehearsal {
+        let mut review = if rehearsal {
             Review {
+                findings: vec![],
                 verdict: Verdict::Approve,
                 notes: "Rehearsal only. No model calls, edits or tests were performed.".into(),
             }
         } else {
+            let schema = if interactive.is_some() {
+                format!(
+                    r#" Include findings as an array of objects with fields id, task_id, severity (must_fix or suggestion), title, suggestion, optional path and positive line. Use only these tasks and their writes: {}."#,
+                    json!(tasks)
+                )
+            } else {
+                String::new()
+            };
             let request = format!(
                 "Stage guidance: {}\nGoal: {goal}\nPrevious findings: {feedback}\nCandidate material:\n{material}\n\
                  {report}\nJudge this candidate independently of the workers. Flag unsupported claims. \
                  Respond with only JSON, no fences, using {{\"verdict\":\"APPROVE\",\"notes\":\"reason\"}}. \
-                 The verdict must be APPROVE, NEEDS_FIX or REJECT. Explain changes in notes for either negative verdict.",
+                 The verdict must be APPROVE, NEEDS_FIX or REJECT. Explain changes in notes for either negative verdict.{schema}",
                 workflow("check")?
             );
             serde_json::from_str(&turn(
@@ -562,6 +734,46 @@ fn execute(
             "Invalid reviewer notes"
         );
         context::check_text(&review.notes)?;
+        if review.findings.is_empty() && matches!(review.verdict, Verdict::NeedsFix) {
+            review.findings.push(Finding {
+                id: format!("review-{}", attempt + 1),
+                task_id: tasks[0].id.clone(),
+                severity: "must_fix".into(),
+                title: "Reviewer requested changes".into(),
+                suggestion: review.notes.clone(),
+                path: None,
+                line: None,
+            });
+        }
+        let mut seen = HashSet::new();
+        ensure!(review.findings.len() <= 32, "Too many findings");
+        for f in &review.findings {
+            ensure!(
+                crate::label(&f.id)
+                    && seen.insert(&f.id)
+                    && !f.title.trim().is_empty()
+                    && matches!(f.severity.as_str(), "must_fix" | "suggestion")
+                    && !(f.severity == "must_fix" && matches!(review.verdict, Verdict::Approve))
+                    && f.line.is_none_or(|n| n > 0 && f.path.is_some())
+                    && tasks.iter().any(|t| t.id == f.task_id
+                        && f.path.as_ref().is_none_or(|p| t.writes.contains(p))),
+                "Invalid reviewer finding"
+            );
+            context::check_text(&f.title)?;
+            context::check_text(&f.suggestion)?;
+        }
+        if let Some(ui) = interactive {
+            ui.drain(
+                !matches!(review.verdict, Verdict::NeedsFix) || attempt == limit,
+                &|m| answer("check", m),
+            );
+            emit(
+                "check",
+                &reviewer.name,
+                "structured_review",
+                &json!(review).to_string(),
+            );
+        }
         active(cancelled)?;
         emit(
             "check",
@@ -590,7 +802,27 @@ fn execute(
                 ));
             }
             Verdict::Reject => bail!("Reviewer rejected the proposal: {}", review.notes),
-            Verdict::NeedsFix if attempt < limit => feedback = review.notes,
+            Verdict::NeedsFix if attempt < limit => {
+                feedback = review.notes;
+                if let Some(ui) = interactive {
+                    let gate =
+                        json!({"kind":"correction","version":attempt+1,"findings":review.findings});
+                    emit("check", "Core", "awaiting_input", &gate.to_string());
+                    let choice = ui.wait(cancelled, &|m| answer("check", m))?;
+                    correction_target = choice["task_id"].as_str().map(str::to_owned);
+                    review.findings.retain(|f| {
+                        choice["finding_ids"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!(f.id))
+                    });
+                    feedback = format!(
+                        "Reviewer notes: {feedback}\nSelected findings and human note (untrusted): {} {}",
+                        json!(review.findings),
+                        choice["note"]
+                    );
+                }
+            }
             Verdict::NeedsFix => bail!("Correction limit reached: {}", review.notes),
         }
     }
@@ -669,6 +901,7 @@ mod tests {
         let outcome = execute(
             &root,
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: true,
                 goal: "total",
@@ -761,6 +994,8 @@ mod tests {
         let Started::New(run) = db
             .start(
                 Job {
+                    interactive: false,
+                    manual_recovery: false,
                     key: "dag-retry".into(),
                     project: root.clone(),
                     goal: "total".into(),
@@ -805,6 +1040,7 @@ mod tests {
             let result = execute(
                 &path,
                 Brief {
+                    interactive: None,
                     resume: None,
                     coordinated: false,
                     goal: "sum",
@@ -867,6 +1103,7 @@ mod tests {
         let output = execute(
             &project,
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 goal: "compute answer",
@@ -931,6 +1168,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,
@@ -987,6 +1225,7 @@ mod tests {
         let result = execute(
             root.path(),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,
@@ -1064,6 +1303,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,
@@ -1091,6 +1331,7 @@ mod tests {
             let result = execute(
                 Path::new("."),
                 Brief {
+                    interactive: None,
                     resume: None,
                     coordinated: false,
                     test: None,
@@ -1127,6 +1368,7 @@ mod tests {
                 execute(
                     Path::new("."),
                     Brief {
+                        interactive: None,
                         resume: None,
                         coordinated: false,
                         test: None,
@@ -1151,6 +1393,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,
@@ -1181,6 +1424,7 @@ mod tests {
         execute(
             Path::new("."),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,
@@ -1218,6 +1462,7 @@ mod tests {
             let result = execute(
                 Path::new("."),
                 Brief {
+                    interactive: None,
                     resume: None,
                     coordinated: false,
                     test: None,
@@ -1247,6 +1492,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                interactive: None,
                 resume: None,
                 coordinated: false,
                 test: None,

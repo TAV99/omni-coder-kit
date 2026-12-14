@@ -26,6 +26,9 @@ fn exercise(team: &[Agent], cancel: &AtomicBool, invoke: &Invoke<'_>) -> (Result
         .map(|a| (a.name.as_str(), "{}".into()))
         .collect();
     let result = graph.execute(&Round {
+        correction_target: None,
+        answer: &|_| {},
+        interactive: None,
         team,
         inputs: &inputs,
         goal: "feature",
@@ -252,6 +255,9 @@ fn a_restart_preserves_the_validated_executor_of_a_completed_fallback() {
         .collect();
     graph
         .execute(&Round {
+            correction_target: None,
+            answer: &|_| {},
+            interactive: None,
             team: &team,
             inputs: &inputs,
             goal: "feature",

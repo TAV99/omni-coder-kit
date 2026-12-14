@@ -34,6 +34,8 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         )
         .unwrap();
         let job = Job {
+            interactive: false,
+            manual_recovery: false,
             key: mode.into(),
             project: root.clone(),
             goal: "sum".into(),
@@ -53,6 +55,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         let result = execute(
             &root,
             Brief {
+                interactive: None,
                 coordinated: true,
                 goal: "sum",
                 test: Some("test.js"),

@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde_json::{Value, json};
 struct Candidate {
     project: PathBuf,
     changes: Files,
@@ -105,6 +106,58 @@ fn visible(text: &str) -> String {
     out
 }
 
+fn unified(name: &str, old: Option<&String>, text: &str) -> String {
+    let left = old.map_or_else(|| "/dev/null".to_string(), |_| format!("a/{name}"));
+    similar::TextDiff::configure()
+        .timeout(std::time::Duration::from_millis(500))
+        .diff_lines(old.map(String::as_str).unwrap_or(""), text)
+        .unified_diff()
+        .header(&left, &format!("b/{name}"))
+        .to_string()
+}
+
+pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) -> Result<Value> {
+    if method == "v1.integration_status" {
+        let status: String =
+            db.query_row("SELECT status FROM runs WHERE id=?1", [id], |r| r.get(0))?;
+        let valid = status == "awaiting_human" && load(db, id).is_ok();
+        return Ok(json!({"id":id,"status":status,"can_preview":valid,"requires_terminal":true}));
+    }
+    let c = load(db, id)?;
+    if method == "v1.changes" {
+        return Ok(
+            json!({"id":id,"digest":c.digest,"files":c.changes.keys().map(|path|json!({"path":path,"created":!c.before.contains_key(path)})).collect::<Vec<_>>()}),
+        );
+    }
+    ensure!(
+        params["digest"] == c.digest,
+        "Missing or stale candidate digest"
+    );
+    if method == "v1.evidence" {
+        let (_, proof, _) = store::reviewed_output(db, id)?;
+        return Ok(json!({"id":id,"digest":c.digest,"evidence":proof}));
+    }
+    let mut patch = String::new();
+    for (path, text) in &c.changes {
+        let old = c.before.get(path);
+        if method == "v1.diff" {
+            if params["path"] == *path {
+                return Ok(
+                    json!({"id":id,"digest":c.digest,"path":path,"diff":unified(path,old,text)}),
+                );
+            }
+            continue;
+        }
+        patch.push_str(&format!("diff --git a/{path} b/{path}\n"));
+        if old.is_none() {
+            patch.push_str("new file mode 100644\n");
+        }
+        patch.push_str(&unified(path, old, text));
+    }
+    ensure!(method == "v1.patch", "Path is not a reviewed change");
+    Ok(json!({"id":id,"digest":c.digest,"patch":patch}))
+}
+
 fn preview(home: &Path, id: i64) -> Result<String> {
     let mut db = connect(home, false)?;
     let tx = db.transaction()?;
@@ -116,18 +169,7 @@ fn preview(home: &Path, id: i64) -> Result<String> {
     );
     for (name, text) in &candidate.changes {
         let old = candidate.before.get(name);
-        let left = if old.is_some() {
-            format!("a/{name}")
-        } else {
-            "/dev/null".to_string()
-        };
-        let diff = similar::TextDiff::configure()
-            .timeout(std::time::Duration::from_millis(500))
-            .diff_lines(old.map(String::as_str).unwrap_or(""), text.as_str());
-        let unified = diff
-            .unified_diff()
-            .header(&left, &format!("b/{name}"))
-            .to_string();
+        let unified = unified(name, old, text);
         println!("{}", visible(&unified));
     }
     println!("Reviewed SHA-256 {}", candidate.digest);
@@ -481,6 +523,8 @@ mod tests {
         team[1].scope = "value.py".into();
         team[1].create_files = vec!["pkg/internal/add.py".into()];
         let job = Job {
+            interactive: false,
+            manual_recovery: false,
             project: project.clone(),
             team,
             goal: "test".into(),

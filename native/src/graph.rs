@@ -219,6 +219,9 @@ impl TaskOutput {
 }
 
 pub struct Round<'a> {
+    pub correction_target: Option<String>,
+    pub answer: &'a (dyn Fn(Value) + Sync),
+    pub interactive: Option<&'a crate::interaction::Interaction>,
     pub team: &'a [Agent],
     pub inputs: &'a HashMap<&'a str, String>,
     pub goal: &'a str,
@@ -269,7 +272,18 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
             self.prior.get(&t.id).map_or("", String::as_str),
             self.feedback
         );
-        let text = turn(executor, snapshot, &prompt, self.invoke, self.cancel)?;
+        let text = if let Some(ui) = self.interactive {
+            let dispatch = crate::engine::WorkerTurn {
+                id: &t.id,
+                owner: self.agent(&t.worker),
+                executor,
+                snapshot,
+                stage: self.stage,
+            };
+            dispatch.run(ui, &prompt, self.emit, self.cancel)?
+        } else {
+            turn(executor, snapshot, &prompt, self.invoke, self.cancel)?
+        };
         TaskOutput::parse(&text, t).context("Invalid worker output")
     }
 }
@@ -340,7 +354,11 @@ impl Graph {
                 active(r.cancel)?;
                 if let Err(e) = outcome {
                     let message = e.to_string();
-                    let reason = if crate::provider::quota_error(&message) {
+                    let reason = if message == "Task cancelled" {
+                        "cancelled"
+                    } else if message == "Turn stopped" {
+                        "stopped"
+                    } else if crate::provider::quota_error(&message) {
                         exhausted.push(executor.provider.clone());
                         "quota"
                     } else if message == "Invalid worker output" {
@@ -463,6 +481,9 @@ mod tests {
         let events = Mutex::new(Vec::new());
         let result = graph
             .execute(&Round {
+                correction_target: None,
+                answer: &|_| {},
+                interactive: None,
                 team: &team,
                 inputs: &inputs,
                 stage: "cook",
@@ -561,6 +582,9 @@ mod tests {
             let events = Mutex::new(Vec::new());
             let base = json!({"source":{"shared.py":"original"}}).to_string();
             let result = graph.execute(&Round {
+                correction_target: None,
+                answer: &|_| {},
+                interactive: None,
                 team: &team,
                 inputs: &HashMap::from([("Backend", base.clone()), ("Frontend", base)]),
                 stage: "cook",

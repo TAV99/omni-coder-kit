@@ -4,9 +4,11 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Replay {
     plan: Option<Graph>,
+    selections: Files,
     attempt: u64,
     state: BTreeMap<String, String>,
     waves: BTreeMap<String, usize>,
+    task_attempts: BTreeMap<String, u64>,
     handoffs: Files,
     reasons: Files,
     digests: Files,
@@ -28,6 +30,15 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        if kind == "recovery_selected" {
+            let choice: Value = serde_json::from_str(text)?;
+            ensure!(worker == "Human", "Invalid selection author");
+            self.selections.insert(
+                choice["task_id"].as_str().context("Missing task")?.into(),
+                choice["worker"].as_str().context("Missing worker")?.into(),
+            );
+            return Ok(());
+        }
         if kind == "task_graph" {
             ensure!(
                 self.plan.is_none()
@@ -194,8 +205,24 @@ impl Replay {
             return Ok(());
         }
         if kind == "graph_revised" {
-            ensure!(
+            let authorized = if self.selections.is_empty() {
                 team.iter().any(|a| a.role == "lead" && worker == a.name)
+            } else {
+                worker == "Human"
+                    && value["changes"].as_array().is_some_and(|changes| {
+                        changes.len() == self.selections.len()
+                            && changes.iter().all(|d| {
+                                d.get("depends_on").is_none()
+                                    && d["id"]
+                                        .as_str()
+                                        .and_then(|id| self.selections.get(id))
+                                        .is_some_and(|name| d["worker"] == *name)
+                            })
+                    })
+            };
+            self.selections.clear();
+            ensure!(
+                authorized
                     && self
                         .state
                         .values()
@@ -321,6 +348,7 @@ impl Replay {
                             .all(|(key, w)| *w >= wave || self.state[key] == "completed"),
                     "Task ran before dependencies"
                 );
+                *self.task_attempts.entry(id.into()).or_default() += 1;
                 "running"
             }
             "task_failed" => {
@@ -450,6 +478,8 @@ impl Replay {
             .map(|(graph, t)| {
                 let mut v = json!(t);
                 if self.recovery_enabled {
+                    v["task_attempt"] =
+                        json!(self.task_attempts.get(&t.id).copied().unwrap_or_default());
                     v["executor"] = json!(graph.executor(t));
                     v["reused"] = json!(self.reused.contains_key(&t.id));
                 }

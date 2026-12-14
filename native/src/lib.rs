@@ -187,3 +187,4 @@ fn private_scratch() -> std::io::Result<tempfile::TempDir> {
 mod build;
 
 mod graph;
+mod interaction;

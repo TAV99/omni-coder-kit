@@ -483,8 +483,86 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     assert_eq!(view["revision"], 1);
     assert_eq!(view["tasks"][1]["worker"], "Frontend");
     assert_eq!(view["tasks"][1]["executor"], "Backend");
+    let snapshot = request(&state, "snapshot", json!({"id":1})).unwrap();
+    assert_eq!(snapshot["graph"], view);
+    assert_eq!(snapshot["run"]["status"], view["status"]);
+    assert_eq!(snapshot["through_seq"], events.last().unwrap()["seq"]);
+    assert_eq!(view["tasks"][1]["task_attempt"], 2);
     let diff = cli(&["changes", "1"]);
     assert!(diff.contains("module.exports=1") && diff.contains("module.exports=2"));
+    let manifest = request(&state, "changes", json!({"id":1})).unwrap();
+    assert_eq!(manifest["files"].as_array().unwrap().len(), 2);
+    let digest = &manifest["digest"];
+    let candidate = json!({"id":1,"digest":digest});
+    assert!(request(&state, "patch", json!({"id":1,"digest":"stale"})).is_err());
+    let patch = request(&state, "patch", candidate.clone()).unwrap();
+    fs::write(home.join("check.patch"), patch["patch"].as_str().unwrap()).unwrap();
+    assert!(
+        Command::new("git")
+            .current_dir(&project)
+            .args(["apply", "--check", "../check.patch"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        request(&state, "evidence", candidate.clone()).unwrap()["evidence"]["test"],
+        "test.js"
+    );
+    assert!(
+        request(
+            &state,
+            "diff",
+            json!({"id":1,"digest":digest,"path":"test.js"})
+        )
+        .is_err()
+    );
+    let launch = json!({"key":"manual","project":project,"goal":"manual-check","test":"test.js","coordinated":true,"team":team,"rehearsal":false,"interactive":true,"manual_recovery":true});
+    assert_eq!(request(&state, "start", launch).unwrap()["id"], 2);
+    wait_gate(&state, 2, "plan");
+    request(&state, "approve_plan", json!({"id":2,"version":1})).unwrap();
+    let gate = wait_gate(&state, 2, "recovery");
+    assert_eq!(gate["options"], json!(["Backend"]));
+    assert_eq!(
+        gate,
+        request(&state, "recovery_options", json!({"id":2,"task_id":"b"})).unwrap()
+    );
+    assert!(
+        request(
+            &state,
+            "retry_task",
+            json!({"id":2,"version":1,"task_id":"b","worker":"Frontend"})
+        )
+        .is_err()
+    );
+    request(
+        &state,
+        "reassign_task",
+        json!({"id":2,"version":1,"task_id":"b","worker":"Backend"}),
+    )
+    .unwrap();
+    let gate = wait_gate(&state, 2, "correction");
+    assert_eq!(gate["findings"][0]["id"], "F1");
+    for task in ["a", "b"] {
+        let decision =
+            json!({"id":2,"version":1,"task_id":task,"finding_ids":["F1"],"note":"Please verify"});
+        assert_eq!(
+            request(&state, "send_correction", decision).is_ok(),
+            task == "b"
+        );
+    }
+    let log = cli(&["watch", "2"]);
+    assert!(log.contains("task_reused"));
+    let view = request(&state, "snapshot", json!({"id":2})).unwrap();
+    assert_eq!(view["run"]["status"], "awaiting_human", "{view}");
+    let d = request(&state, "changes", json!({"id":2})).unwrap();
+    request(
+        &state,
+        "decide_candidate",
+        json!({"id":2,"digest":d["digest"],"accept":false}),
+    )
+    .unwrap();
+    assert!(request(&state, "changes", json!({"id":2})).is_err());
     drop(daemon);
     let _next = start();
     assert_eq!(cli(&["graph", "1"]), graph);
@@ -501,4 +579,122 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
         fs::read_to_string(project.join("b.js")).unwrap(),
         "// BASE_B"
     );
+    fs::write(project.join("b.js"), "different").unwrap();
+    assert!(request(&state, "patch", candidate).is_err());
+    assert_eq!(
+        request(&state, "integration_status", json!({"id":1})).unwrap()["can_preview"],
+        false
+    );
+}
+
+#[test]
+fn desktop_contract_snapshots_are_consistent_across_reconnects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("svc");
+    let daemon = spawn(&home);
+    let health = request(&home, "health", json!({})).unwrap();
+    assert_eq!(health["protocol"], 1);
+    let methods = health["methods"]
+        .as_array()
+        .expect("Missing RPC capabilities");
+    for name in [
+        "v1.start",
+        "v1.snapshot",
+        "v1.events",
+        "v1.retry_task",
+        "v1.save_team",
+        "v1.graph",
+    ] {
+        assert!(methods.contains(&json!(name)));
+    }
+    for name in ["v1.approve", "v1.integrate", "v1.apply"] {
+        assert!(!methods.contains(&json!(name)));
+    }
+    let job = start(&home, "snapshot");
+    request(&home, "start", job.clone()).unwrap();
+    let first = request(&home, "snapshot", json!({"id":1})).unwrap();
+    assert_eq!(first["run"]["key"], "snapshot");
+    assert_eq!(first["graph"], Value::Null);
+    let end = first["through_seq"].as_i64().unwrap();
+    assert!(end > 0);
+    drop(daemon);
+    let _again = spawn(&home);
+    let last = request(&home, "snapshot", json!({"id":1})).unwrap();
+    assert_eq!(last["run"]["status"], "interrupted");
+    assert!(last["through_seq"].as_i64().unwrap() > end);
+    let page = request(&home, "events", json!({"id":1,"after":0,"through":end})).unwrap();
+    assert_eq!(page.as_array().unwrap().last().unwrap()["seq"], end);
+    let delta = request(&home, "events", json!({"id":1,"after":end})).unwrap();
+    assert_eq!(
+        delta.as_array().unwrap().last().unwrap()["kind"],
+        "interrupted"
+    );
+    assert_eq!(request(&home, "start", job).unwrap()["replayed"], true);
+    assert!(request(&home, "snapshot", json!({"id":"1"})).is_err());
+    assert!(request(&home, "events", json!({"id":1,"after":2,"through":1})).is_err());
+    assert!(request(&home, "events", json!({"id":1,"through":"5"})).is_err());
+}
+
+fn wait_gate(home: &Path, id: i64, kind: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(12);
+    loop {
+        let view = request(home, "snapshot", json!({"id":id})).unwrap();
+        if view["gate"]["kind"] == kind {
+            return view["gate"].clone();
+        }
+        assert!(
+            Instant::now() < until && view["run"]["status"] == "running",
+            "{view}"
+        );
+        thread::sleep(Duration::from_millis(35));
+    }
+}
+
+#[test]
+fn desktop_gates_are_versioned_and_cancellable() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let h = home.as_path();
+    let _daemon = spawn(h);
+    let mut job = start(h, "interactive");
+    job["interactive"] = json!(true);
+    request(h, "start", job).unwrap();
+    let first = wait_gate(h, 1, "plan");
+    assert_eq!(first["version"], 1);
+    assert_eq!(first["tasks"].as_array().unwrap().len(), 2);
+    request(
+        h,
+        "send_lead_message",
+        json!({"id":1,"text":"What is next?"}),
+    )
+    .unwrap();
+    request(
+        h,
+        "request_plan_change",
+        json!({"id":1,"version":1,"note":"Include logging"}),
+    )
+    .unwrap();
+    assert_eq!(wait_gate(h, 1, "plan")["version"], 2);
+    assert!(request(h, "approve_plan", json!({"id":1,"version":1})).is_err());
+    assert!(request(h, "approve_plan", json!({"id":1,"version":2,"team":[]})).is_err());
+    request(h, "cancel", json!({"id":1})).unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while request(h, "run", json!({"id":1})).unwrap()["status"] != "cancelled" {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(25));
+    }
+    let mut seq = 0;
+    let mut kinds = Vec::new();
+    loop {
+        let page = request(h, "events", json!({"id":1,"after":seq})).unwrap();
+        if page.as_array().unwrap().is_empty() {
+            break;
+        }
+        for e in page.as_array().unwrap() {
+            seq = e["seq"].as_i64().unwrap();
+            kinds.push(e["kind"].clone());
+        }
+    }
+    assert!(kinds.contains(&json!("lead_answer")));
+    assert!(!kinds.contains(&json!("assignment")));
 }
