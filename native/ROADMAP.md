@@ -4,7 +4,7 @@ The main interaction is a conversation with the AI Lead. Users describe a goal, 
 
 This roadmap covers the native Core and desktop client. The Node CLI and Squad project use separate phase numbers. A completed Core milestone does not imply that the separate SwiftUI worktree has shipped its views.
 
-## Delivered Rust Core milestones
+## Completed Core and integration milestones
 
 | Phase | Scope |
 | --- | --- |
@@ -24,15 +24,15 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | [P13](P13.md) | Advanced Dynamic Replanning with human-approved graph changes, checkpoint retention and agent lineage. [Implementation plan](plans/P13-advanced-replanning.md). |
 | [P14](P14.md) | Explicit project notes, Lead-only context selection, advisory summary drafts, byte budgets and transactional SQLite v3 migration. [Implementation plan](plans/P14-memory-context.md). |
 | [P15A](P15.md) | Offline release E2E with ten shared scenario traces and two isolation checks. [Implementation plan](plans/P15A-core-e2e.md). |
+| [P15B](P15.md#p15b-adapter-results) | Rust and Swift contract integration complete. Each of two runs passed 39 tests and matched all ten scenarios, including delivery. Two-window recovery passed in both runs. [Implementation plan](plans/P15B-contract-integration.md). |
 
-## Remaining sequence after P15A
+## Remaining sequence after P15B
 
-Start with [system architecture and design decisions](ARCHITECTURE.md). Follow the [P15 overview](plans/P15-e2e-testing.md). Use the [Core observations](P15.md#scenario-observations-for-p15b) as the comparison baseline. Adapter comparisons progress with SwiftUI. The complete app journey follows feature parity. The current [IPC contract](IPC.md) remains authoritative.
+The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria](plans/P15C-full-application.md). The desktop agent can start offline application testing. See the [P15 overview](plans/P15-e2e-testing.md), [architecture](ARCHITECTURE.md) and [IPC contract](IPC.md).
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P15B](plans/P15B-contract-integration.md) | Contract integration | [9/10 matched](P15.md#p15b-adapter-results). Enable delivery and refresh recovery state across windows before P15C. |
-| [P15C](plans/P15C-full-application.md) | Full application E2E | After SwiftUI P14 and adapter parity, verify the macOS journey and separately authorized live CLI runs. |
+| [P15C](plans/P15C-full-application.md) | Full application E2E | Ready for the offline macOS journey and accessibility checks. Live CLI testing needs separate authorization. |
 | [P16](plans/P16-production-readiness.md) | Production Readiness | Verify packaging, migration, reliability, diagnostics and release procedures. |
 
 ### How to advance a phase

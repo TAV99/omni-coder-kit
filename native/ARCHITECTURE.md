@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Working handoff](HANDOFF.md) · [Current wire contract](IPC.md) · [Desktop runbook](DESKTOP.md)
 
-**Scope · 2026-12-14.** This describes the macOS Rust service through P14. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P14 design, P15A verification and plans through P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
+**Scope · 2026-12-14.** This describes the macOS Rust service through P14. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P14 design, P15A and P15B verification and plans through P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
 
 ## Follow a request through the system
 
@@ -80,7 +80,7 @@ A CLI-only interactive team has one Lead, one to four workers and an independent
 
 ## Proposed decisions for P8–P16
 
-**Status · P8–P14 delivered, [P15A verified](P15.md), P15B–P16 pending.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+**Status · P8–P14 delivered, [P15A and P15B verified](P15.md#p15b-adapter-results), P15C and P16 pending.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
 
 | Phase and decision | Reason and trade-off | Proof required |
 | --- | --- | --- |

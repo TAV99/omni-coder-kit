@@ -8,7 +8,7 @@ The milestone has three separate evidence gates. A passing Core suite qualifies 
 | [P15B · Contract integration](P15B-contract-integration.md) | Each matching Swift feature becomes available | Desktop and Core owners compare the same scenarios incrementally. This can run alongside P15A. |
 | [P15C · Full application](P15C-full-application.md) | SwiftUI through P14 and matching P15A/B results | Desktop owner verifies the full macOS journey, then records separately authorized live CLI evidence. |
 
-[P15A evidence and scenario IDs](../P15.md) are available for adapter comparison. Record P15B and P15C results separately.
+**P15A and P15B complete.** [Verified builds and outcomes](../P15.md#p15b-adapter-results) qualify for [offline application testing](P15C-full-application.md#swiftui-agent-prompt). Record GUI, accessibility and live results separately.
 
 ## Shared rules
 

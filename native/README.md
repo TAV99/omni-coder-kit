@@ -1,10 +1,10 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p15a) for the P8–P16 implementation plans.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p15b) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
-[P15A Core E2E](P15.md) exercises the Rust release binary over a private socket. The Swift adapter and full macOS application have separate verification plans.
+[P15A and P15B](P15.md) passed on the release Core and Swift adapter. The [P15C offline application test](plans/P15C-full-application.md) is next.
 
 [P14 Project memory](P14.md) adds reviewed project notes, explicit Lead selections, summary drafts and prompt budgets. **Before starting this release on an existing store**, follow the [SQLite v3 backup and restore instructions](P14.md#upgrade-and-restore). The upgrade runs at daemon startup.
 

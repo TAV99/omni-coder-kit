@@ -24,7 +24,7 @@ The runner creates a private directory, restores the original source after P15A 
 | `OMNI_CONTRACT_DELIVERY` | Private fixture root. Connect to `state/` with RustCoreClient. Run 1 has a reviewed three-file candidate and one synthetic draft receipt. The file for the stale-base test is `project/src/index.ts`. |
 | `OMNI_CONTRACT_DELIVERY_PID` | Compare with the connected service PID. The runner owns the service lifetime. |
 
-Use the runner from the current Rust checkout. A standalone `swift test` with only the old environment variable cannot provide the delivery service. Never open the SQLite file, create a second daemon for that fixture or run a remote Git command. See the [agent prompt](plans/P15B-contract-integration.md#swiftui-agent-prompt).
+Use the runner from the current Rust checkout. A standalone `swift test` with only the old environment variable cannot provide the delivery service. Never open the SQLite file, create a second daemon for that fixture or run a remote Git command. See [how to repeat the comparison](plans/P15B-contract-integration.md#repeat-the-comparison).
 
 ## Launch a window
 
