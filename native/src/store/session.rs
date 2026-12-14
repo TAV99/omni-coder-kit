@@ -117,6 +117,14 @@ impl Store {
             result.status.state = State::CancellationRequested;
             return Ok(result);
         }
+        if self
+            .0
+            .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='steer_requested'")?
+            .exists([id])?
+        {
+            result.status.state = State::RetryRequired;
+            return Ok(result);
+        }
         if result.job.allow_paid
             || result.job.share_handoff
             || result.job.team.iter().any(|a| a.connection != "cli")

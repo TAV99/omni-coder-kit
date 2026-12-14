@@ -409,7 +409,38 @@ fn execute(
                 lead,
                 &inputs[lead.name.as_str()],
                 &prompt,
-                &|a, p| route(phase, a, p),
+                &|a, p| {
+                    ui.routes
+                        .invoke(a, p, phase, emit, cancelled, &|target, p| {
+                            let message_id = id.as_u64().unwrap() as u32;
+                            let generation = ui
+                                .previews
+                                .lock()
+                                .unwrap()
+                                .entry(message_id)
+                                .or_default()
+                                .begin(&target.provider);
+                            let result = crate::provider::invoke_observed(
+                                target,
+                                p,
+                                cancelled,
+                                Some(&|bytes| {
+                                    if let Some(preview) =
+                                        ui.previews.lock().unwrap().get_mut(&message_id)
+                                    {
+                                        preview.push(generation, bytes);
+                                    }
+                                }),
+                            );
+                            if result.is_err()
+                                && let Some(preview) =
+                                    ui.previews.lock().unwrap().get_mut(&message_id)
+                            {
+                                preview.finish(false, None);
+                            }
+                            result
+                        })
+                },
                 cancelled,
             )
         };
@@ -419,11 +450,27 @@ fn execute(
             // a provider returned a valid-sized turn. Keep chat failure local.
             if payload.len() <= crate::store::MAX_EVENT_BYTES {
                 emit(phase, &lead.name, "lead_answer", &payload);
+                if let Some(preview) = ui
+                    .previews
+                    .lock()
+                    .unwrap()
+                    .get_mut(&(id.as_u64().unwrap() as u32))
+                {
+                    preview.finish(active(cancelled).is_ok(), Some(&reply));
+                }
                 if !rehearsal && active(cancelled).is_ok() {
                     ui.remember(&message, &reply);
                 }
                 return;
             }
+        }
+        if let Some(preview) = ui
+            .previews
+            .lock()
+            .unwrap()
+            .get_mut(&(id.as_u64().unwrap() as u32))
+        {
+            preview.finish(false, None);
         }
         emit(
             phase,

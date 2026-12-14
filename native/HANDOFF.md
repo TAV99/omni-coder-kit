@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P10.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Live Conversation & Steering plan](plans/P10-live-conversation-steering.md).
+**Next native milestone · P11.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Quota Detection & Auto Resume plan](plans/P11-quota-auto-resume.md).
+
+**P10 update.** Read [live replies and steering](P10.md) and [IPC](IPC.md#p10-live-replies-and-steering). Claude text-delta fixtures drive bounded transient previews. Other providers retain final-only replies. A human can reserve an unstarted task and review a Lead-proposed instruction at a wave boundary. Replay requires human acceptance. Interrupted steered runs require explicit retry with fresh planning. Live provider compatibility and SwiftUI rendering remain unverified.
 
 **P9 update.** Read [subagent cards](P9.md) and [IPC](IPC.md#p9-subagent-cards). Rust exposes source-free cards and attempts using graph and route replay. New task declarations provide unique paging cursors. Worker start and finish events share a turn ID. Reviewer failover stays inside a review attempt. CLI doubles verify reuse, reassignment and restart. Live providers and SwiftUI rendering remain unverified.
 
@@ -78,7 +80,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 124 passing tests across 87 library, 30 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 130 passing tests across 90 library, 33 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

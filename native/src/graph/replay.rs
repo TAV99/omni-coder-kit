@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Replay {
+    steer_request: Option<Value>,
+    steer_proposal: Option<Value>,
+    steer_accepted: bool,
     plan: Option<Graph>,
     selections: Files,
     attempt: u64,
@@ -31,6 +34,100 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        if kind.starts_with("steer_") {
+            let value: Value = serde_json::from_str(text)?;
+            let graph = self.plan.as_mut().context("Missing graph for steering")?;
+            match kind {
+                "steer_requested" => {
+                    let id = value["task_id"].as_str().context("Missing target")?;
+                    ensure!(
+                        worker == "Human"
+                            && self.steer_request.is_none()
+                            && self.state.get(id).is_some_and(|s| s == "queued")
+                            && self.merged.is_none()
+                            && self.task_attempts.get(id).copied().unwrap_or(0) == 0
+                            && value["base_revision"] == graph.routing.revision
+                            && graph
+                                .tasks
+                                .iter()
+                                .any(|t| t.id == id && value["before"] == t.task)
+                            && value["base_digest"] == graph.steer_base(),
+                        "Invalid steering request"
+                    );
+                    self.steer_request = Some(value);
+                }
+                "steer_proposed" => {
+                    let request = self.steer_request.as_ref().context("Missing request")?;
+                    let mut hashed = value.clone();
+                    hashed
+                        .as_object_mut()
+                        .context("Invalid proposal")?
+                        .remove("proposal_digest");
+                    ensure!(
+                        team.iter().any(|a| a.role == "lead" && a.name == worker)
+                            && value["request_id"] == request["request_id"]
+                            && value["task_id"] == request["task_id"]
+                            && value["before"] == request["before"]
+                            && value["base_digest"] == graph.steer_base()
+                            && value["proposal_digest"] == hash(hashed.to_string()),
+                        "Invalid steering proposal"
+                    );
+                    self.steer_proposal = Some(value);
+                }
+                "steer_decided" => {
+                    let proposal = self.steer_proposal.as_ref().context("Missing proposal")?;
+                    ensure!(
+                        worker == "Human"
+                            && value["request_id"] == proposal["request_id"]
+                            && value["version"] == proposal["version"]
+                            && value["proposal_digest"] == proposal["proposal_digest"],
+                        "Invalid steering decision"
+                    );
+                    match value["decision"].as_str() {
+                        Some("accept") => self.steer_accepted = true,
+                        Some("reject") => {
+                            self.steer_request = None;
+                            self.steer_proposal = None;
+                        }
+                        _ => bail!("Unknown steering decision"),
+                    }
+                }
+                "steer_applied" => {
+                    ensure!(
+                        worker == "Core"
+                            && self.steer_accepted
+                            && self.steer_proposal.as_ref() == Some(&value),
+                        "Unapproved steering apply"
+                    );
+                    let id = value["task_id"].as_str().context("Missing target")?;
+                    ensure!(
+                        self.state.get(id).is_some_and(|s| s == "queued"),
+                        "Steering target already started"
+                    );
+                    let invalid = graph.invalidated(&[id.into()])?;
+                    graph.steer_apply(&value)?;
+                    self.previous.retain(|id, _| !invalid.contains(id));
+                    self.steer_request = None;
+                    self.steer_proposal = None;
+                    self.steer_accepted = false;
+                }
+                "steer_expired" => {
+                    ensure!(
+                        worker == "Core"
+                            && self
+                                .steer_request
+                                .as_ref()
+                                .is_some_and(|r| r["request_id"] == value["request_id"]),
+                        "Invalid expiration"
+                    );
+                    self.steer_request = None;
+                    self.steer_proposal = None;
+                    self.steer_accepted = false;
+                }
+                _ => bail!("Unknown steering event"),
+            }
+            return Ok(());
+        }
         if kind == "cli_observation" {
             let observation: Value = serde_json::from_str(text)?;
             if observation["outcome"] == "quota" {

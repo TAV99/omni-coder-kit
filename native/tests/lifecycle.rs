@@ -2141,3 +2141,196 @@ fn p09_reviewer_routes_remain_distinct_from_verdicts() {
     assert!(attempt["elapsed_ms"].is_null());
     assert!(!view.to_string().contains("PRIVATE"));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p10_steering_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    team[2].provider = "claude".into();
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    request(&h,"start",json!({"key":"steer","goal":"p10-steer","project":home.join("project"),"team":team,"rehearsal":false,"interactive":true,"coordinated":true,"test":"test.js"})).unwrap();
+    wait_gate(&h, 1, "plan");
+    recovery_cli(&home, &["approve-plan", "1", "1"]);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let s = request(&h, "snapshot", json!({"id":1})).unwrap();
+        if s["turns"].as_array().is_some_and(|t| !t.is_empty()) {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let p = json!({"id":1,"key":"change","task_id":"b","text":"Include keyboard navigation"});
+    let r = request(&h, "steer", p.clone()).unwrap();
+    assert_eq!(r["request_id"], "s1");
+    assert_eq!(request(&h, "steer", p).unwrap()["replayed"], true);
+    let gate = wait_gate(&h, 1, "steering");
+    assert_eq!(gate["task_id"], "b");
+    let decision = json!({"id":1,"key":"accept","request_id":"s1","version":1,"decision":"accept"});
+    assert_eq!(
+        request(&h, "decide_steering", decision.clone()).unwrap()["replayed"],
+        false
+    );
+    assert_eq!(
+        request(&h, "decide_steering", decision).unwrap()["replayed"],
+        true
+    );
+    recovery_cli(&home, &["watch", "1"]);
+    let graph = request(&h, "graph", json!({"id":1})).unwrap();
+    assert!(
+        graph["tasks"][1]["task"]
+            .as_str()
+            .unwrap()
+            .contains("keyboard")
+    );
+    assert_eq!(
+        request(&h, "run", json!({"id":1})).unwrap()["status"],
+        "awaiting_human"
+    );
+    assert!(!recovery_cli(&home, &["timeline", "1"]).contains("Include keyboard"));
+    assert!(!recovery_cli(&home, &["handoff", "1"]).contains("keyboard"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p10_streaming_is_transient_and_final_answer_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    team[0].provider = "claude".into();
+    team[0].fallback_clis.push(omni_native::FallbackCli {
+        provider: "codex".into(),
+        model: String::new(),
+    });
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    request(&h,"start",json!({"key":"stream","goal":"p10-stream","project":home.join("project"),"team":team,"rehearsal":false,"interactive":true,"coordinated":true,"test":"test.js"})).unwrap();
+    wait_gate(&h, 1, "plan");
+    request(
+        &h,
+        "chat",
+        json!({"id":1,"key":"stream","text":"Explain the plan"}),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let p = request(&h, "reply_preview", json!({"id":1,"message_id":1})).unwrap();
+        assert!(!p.to_string().contains("PRIVATE_REASONING"));
+        if p["state"] == "live" {
+            assert!(!p["text"].as_str().unwrap().is_empty());
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(request(&h, "conversation", json!({"id":1})).unwrap()["items"][0]["answer"].is_null());
+    let history = wait_conversation(&h, 1, 1);
+    let preview = request(&h, "reply_preview", json!({"id":1,"message_id":1})).unwrap();
+    assert_eq!(preview["state"], "final");
+    assert_eq!(preview["text"], history["items"][0]["answer"]);
+    request(
+        &h,
+        "chat",
+        json!({"id":1,"key":"fallback","text":"fallback-now"}),
+    )
+    .unwrap();
+    let history = wait_conversation(&h, 1, 2);
+    let preview = request(&h, "reply_preview", json!({"id":1,"message_id":2})).unwrap();
+    assert_eq!(preview["generation"], 2);
+    assert_eq!(preview["text"], "Fallback answer");
+    assert_eq!(history["items"][1]["answer"], "Fallback answer");
+    assert!(request(&h, "reply_preview", json!({"id":1,"message_id":99})).is_err());
+    request(&h, "cancel", json!({"id":1})).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p10_steering_rejection_and_restart_never_reuse_changed_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    team[2].provider = "claude".into();
+    let daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    for id in 1..=2 {
+        request(&h,"start",json!({"key":format!("steer-{id}"),"goal":"p10-steer","project":home.join("project"),"team":team,"rehearsal":false,"interactive":true,"coordinated":true,"test":"test.js"})).unwrap();
+        wait_gate(&h, id, "plan");
+        request(&h, "approve_plan", json!({"id":id,"version":1})).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let s = request(&h, "snapshot", json!({"id":id})).unwrap();
+            if s["turns"].as_array().is_some_and(|t| !t.is_empty()) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            request(
+                &h,
+                "steer",
+                json!({"id":id,"key":"active","task_id":"a","text":"Change"})
+            )
+            .is_err()
+        );
+        request(
+            &h,
+            "steer",
+            json!({"id":id,"key":"pending","task_id":"b","text":"Include keyboard navigation"}),
+        )
+        .unwrap();
+        assert!(
+            request(
+                &h,
+                "steer",
+                json!({"id":id,"key":"other","task_id":"b","text":"Another"})
+            )
+            .is_err()
+        );
+        wait_gate(&h, id, "steering");
+        if id == 2 {
+            break;
+        }
+        let p = json!({"id":id,"request_id":"s1","version":1,"decision":"reject","key":"decision"});
+        assert!(
+            request(
+                &h,
+                "decide_steering",
+                json!({"id":id,"request_id":"s1","version":2,"decision":"accept","key":"stale"})
+            )
+            .is_err()
+        );
+        assert_eq!(
+            request(&h, "decide_steering", p.clone()).unwrap()["replayed"],
+            false
+        );
+        assert_eq!(request(&h, "decide_steering", p).unwrap()["replayed"], true);
+        assert!(
+            request(
+                &h,
+                "decide_steering",
+                json!({"id":id,"request_id":"s1","version":1,"decision":"accept","key":"decision"})
+            )
+            .is_err()
+        );
+        recovery_cli(&home, &["watch", &id.to_string()]);
+        assert_eq!(
+            request(&h, "graph", json!({"id":id})).unwrap()["tasks"][1]["task"],
+            "second"
+        );
+    }
+    drop(daemon);
+    let _daemon = start_recovery_daemon(&home);
+    assert_eq!(
+        request(&h, "recovery_status", json!({"id":2})).unwrap()["state"],
+        "retry_required"
+    );
+    assert!(request(&h, "recover", json!({"id":2,"key":"no"})).is_err());
+    assert_eq!(
+        request(&h, "graph", json!({"id":2})).unwrap()["tasks"][1]["task"],
+        "second"
+    );
+}

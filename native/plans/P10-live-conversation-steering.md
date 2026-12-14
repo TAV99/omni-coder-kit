@@ -1,6 +1,6 @@
 # P10 · Live Conversation & Steering Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Implemented in Rust Core. See [P10](../P10.md) and the [published contract](../IPC.md#p10-live-replies-and-steering). Desktop verification remains separate.
 
 **Goal** — Let users follow a Lead reply as it arrives and explicitly propose a change while work is running.
 
@@ -24,7 +24,7 @@ I read a reply while it is being generated. I then ask to add accessibility chec
 
 Create `src/stream.rs` for a bounded per-message preview and `src/steering.rs` for typed instruction replacement. Declare both in `src/lib.rs`. A preview belongs to `(run_id,message_id,generation)`. A provider switch starts a new generation and drops the previous prefix. A monotonically increasing revision replaces the displayed prefix. One committed P7 answer remains authoritative.
 
-Keep schema v2. Stream bytes are transient. Store `steer_requested`, `steer_proposed`, `steer_decided` and `steer_applied` events with request ID, base revision, target, proposal digest and decision. Keep private instructions out of the filtered timeline and handoff. Record the effective instruction digest in the checkpoint input. Recovery must either reconstruct the exact accepted instruction or refuse reuse.
+Keep schema v2. Stream bytes are transient. Store `steer_requested`, `steer_proposed`, `steer_decided` and `steer_applied` events with request ID, base revision, target, proposal digest and decision. Keep private instructions out of the filtered timeline and handoff. Record the effective instruction digest in the checkpoint input. Recovery refuses reuse for interrupted runs with steering requests. Use an explicit retry with fresh planning. Claude fixtures cover incremental text. Codex and AGY remain final-only.
 
 ## Proposed IPC and CLI
 
@@ -53,17 +53,17 @@ Submitting a steer request explicitly opts into that decision gate. A run never 
 
 ### 1. Render only valid preview text
 
-- [ ] In `src/stream.rs` write `p10_stream_frames` with fragmented UTF-8, two JSON frames in one read, a split credential marker, duplicate frames, route switch, cancellation and final-only output. Run `cargo test --locked --lib p10_stream_frames` to reproduce the missing decoder.
-- [ ] In `src/provider.rs` add a Lead-chat-only frame callback alongside bounded capture. Preserve the existing timeout, process-group shutdown, stdout limit and stderr handling. Parse only documented assistant text frames verified by offline fixtures. Keep untrusted metadata, tool calls and internal reasoning out of the callback.
-- [ ] Hold incomplete lines and check the accumulated candidate under the existing text policy before publication. Buffer unfinished sensitive prefixes. If frame semantics cannot support safe previews, publish unavailable and use the final validator. Cap displayed text at 16 KiB, coalesce updates and clear on error.
-- [ ] Connect `src/interaction.rs`, `src/engine.rs`, `src/service.rs` and `src/bin/core.rs`. Append one final answer through P7. Rerun the decoder tests and `cargo test --locked conversation`.
+- [x] In `src/stream.rs` write `p10_stream_frames` with fragmented UTF-8, two JSON frames in one read, a split credential marker, duplicate frames, route switch, cancellation and final-only output. Run `cargo test --locked --lib p10_stream_frames` to reproduce the missing decoder.
+- [x] In `src/provider.rs` add a Lead-chat-only frame callback alongside bounded capture. Preserve the existing timeout, process-group shutdown, stdout limit and stderr handling. Parse only documented assistant text frames verified by offline fixtures. Keep untrusted metadata, tool calls and internal reasoning out of the callback.
+- [x] Hold incomplete lines and check the accumulated candidate under the existing text policy before publication. Buffer unfinished sensitive prefixes. If frame semantics cannot support safe previews, publish unavailable and use the final validator. Cap displayed text at 16 KiB, coalesce updates and clear on error.
+- [x] Connect `src/interaction.rs`, `src/engine.rs`, `src/service.rs` and `src/bin/core.rs`. Append one final answer through P7. Rerun the decoder tests and `cargo test --locked conversation`.
 
 ### 2. Apply a reviewed change at a wave boundary
 
-- [ ] Add `p10_steering_boundary` in `tests/lifecycle.rs` with a dependent B and a blocked fixture A. Queue the change before A completes. Confirm the test fails before registration with `cargo test --locked --test lifecycle p10_steering_boundary`.
-- [ ] In `src/graph.rs` and `src/steering.rs` reserve the target under the scheduling lock. Finish the current wave, recheck eligibility and open a distinct steering gate. Serialize conflicts with worker recovery. If B is no longer eligible, expire the request and surface the reason.
-- [ ] Validate the accepted instruction in `src/graph/replay.rs` and `src/store.rs`. Keep the approved base plan for audit, then apply only a matching decision before the next task start. Bind `src/graph/checkpoint.rs` and `src/store/session.rs` to the effective plan. Rejection leaves B unchanged.
-- [ ] Register both commands and keyed receipts. Rerun the focused lifecycle test. Compare live and replayed instructions after a simulated crash.
+- [x] Add `p10_steering_boundary` in `tests/lifecycle.rs` with a dependent B and a blocked fixture A. Queue the change before A completes. Confirm the test fails before registration with `cargo test --locked --test lifecycle p10_steering_boundary`.
+- [x] In `src/graph.rs` and `src/steering.rs` reserve the target under the scheduling lock. Finish the current wave, recheck eligibility and open a distinct steering gate. Serialize conflicts with worker recovery. If B is no longer eligible, expire the request and surface the reason.
+- [x] Validate the accepted instruction in `src/graph/replay.rs` and `src/store.rs`. Keep the approved base plan for audit, then apply only a matching decision before the next task start. Bind `src/graph/checkpoint.rs` and `src/store/session.rs` to the effective plan. Rejection leaves B unchanged.
+- [x] Register both commands and keyed receipts. Rerun the focused lifecycle test. Compare live and replayed instructions after a simulated crash.
 
 Example race assertion inside the fixture, after proposal s1 has opened
 
@@ -91,9 +91,9 @@ assert!(request(h,"decide_steering",json!({"id":1,"key":"d2","request_id":"s1",
 
 ## Definition of Done
 
-- [ ] Demonstrate a real incremental fixture, final-only fallback, cancellation and a steering decision with one dispatch. No partial evidence reaches review.
-- [ ] Record supported frame formats, command examples, durability rules and unverified live providers in `IPC.md` and `P10.md`.
+- [x] Demonstrate a real incremental fixture, final-only fallback, cancellation and a steering decision with one dispatch. No partial evidence reaches review.
+- [x] Record supported frame formats, command examples, durability rules and unverified live providers in `IPC.md` and `P10.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P9](P09-subagent-experience.md) ← [Roadmap](../ROADMAP.md) → [P11](P11-quota-auto-resume.md)

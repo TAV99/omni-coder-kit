@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void reply(const char *json, int codex) {
     fputs(codex ? "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\""
@@ -21,6 +22,38 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+    if (strstr(prompt,"p10-stream")) {
+        if (strstr(prompt,"advice only")) {
+            if (strstr(argv[0],"claude")) {
+                puts("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"PRIVATE_REASONING\"}}}");
+                printf("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"");
+                for(int i=0;i<30;i++) printf("Hello world. ");
+                puts("\"}}}");
+                fflush(stdout);sleep(2);
+                if (strstr(prompt,"fallback-now")) {fputs("usage limit reached PRIVATE",stderr);return 1;}
+                printf("{\"type\":\"result\",\"is_error\":false,\"result\":\"");
+                for(int i=0;i<30;i++) printf("Hello world. ");
+                puts("\"}");
+            } else {reply("Fallback answer",1);}
+            return 0;
+        }
+        if (strstr(prompt,"Design the dependency graph")) {
+            reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[],\"writes\":[\"b.js\"]}]}",strstr(argv[0],"codex")!=NULL);return 0;
+        }
+    }
+    if (strstr(prompt,"p10-steer")) {
+        if (strstr(prompt,"Propose one replacement instruction")) {
+            reply("{\"task\":\"second with keyboard navigation\"}",1);return 0;
+        }
+        if (strstr(prompt,"Judge this candidate")) {
+            if (!strstr(prompt,"passed count 1")) return 12;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"Verified changed instruction\"}",1);return 0;
+        }
+        if (strstr(argv[0],"claude") && strstr(prompt,"\"id\":\"a\"")) sleep(2);
+        if (strstr(prompt,"Design the dependency graph")) {
+            reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[\"a\"],\"writes\":[\"b.js\"]}]}",1);return 0;
+        }
+    }
     if (!strstr(prompt, "Omni SDLC") || getenv("OPENAI_API_KEY")) return 2;
     if ((strstr(prompt, "p08-live") || strstr(prompt,"p08-repeat")) && strstr(prompt,"Prior validated answers")) {
         if (!strstr(prompt, "\"answers\"") || strstr(prompt,"p08-repeat")) {

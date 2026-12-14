@@ -54,6 +54,9 @@ const HELP: &str = r#"Omni Core · native workspace service
   events ID [AFTER] | watch ID               read durable activity
   interactive [--manual-recovery] [--questions] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
+  reply-preview ID MESSAGE                   inspect transient Lead text
+  steer ID KEY TASK TEXT                      request an instruction change
+  decide-steering ID REQUEST VERSION accept|reject KEY
   agents ID [THROUGH]                        read delegated work and attempts
   questions ID [THROUGH]                     read private clarification history
   answer-questions ID QUESTION VERSION KEY FILE
@@ -310,6 +313,18 @@ fn main() -> Result<()> {
         "request-plan-change" if args.len() == 4 => call(
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "reply-preview" if args.len() == 3 => call(
+            "reply_preview",
+            json!({"id":number(1)?,"message_id":number(2)?}),
+        )?,
+        "steer" if args.len() == 5 => call(
+            "steer",
+            json!({"id":number(1)?,"key":arg(2)?,"task_id":arg(3)?,"text":arg(4)?}),
+        )?,
+        "decide-steering" if args.len() == 6 => call(
+            "decide_steering",
+            json!({"id":number(1)?,"request_id":arg(2)?,"version":number(3)?,"decision":arg(4)?,"key":arg(5)?}),
         )?,
         "agents" if (2..=3).contains(&args.len()) => {
             let mut p = json!({"id":number(1)?});

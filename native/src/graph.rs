@@ -13,6 +13,7 @@ use std::{
     thread,
 };
 mod checkpoint;
+mod steering;
 use checkpoint::{Checkpoint, Submission};
 mod manager;
 mod recovery;
@@ -315,6 +316,13 @@ impl Graph {
         }
         while done.len() < self.tasks.len() {
             active(r.cancel)?;
+            let ready = self.remaining(&done)?[0]
+                .iter()
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>();
+            if self.steer_wave(r, &done, &ready)? {
+                continue;
+            }
             index += 1;
             let waves = self.remaining(&done)?;
             let wave = &waves[0];

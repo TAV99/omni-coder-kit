@@ -38,6 +38,9 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| reply_preview | id, message_id | Transient Lead text or committed final reply |
+| steer | id, key, task_id, text | Keyed queued instruction-change request |
+| decide_steering | id, key, request_id, version, decision | Keyed accept or reject receipt |
 | agents | id, through?, after?, limit? | Source-free delegated cards and attempts |
 | questions | id, through? | Private clarification history |
 | answer_questions | id, question_id, version, key, answers | Keyed answer receipt |
@@ -506,3 +509,45 @@ turn_started includes id (the task ID), turn_id, provider and model. It is commi
 Null turn ID or timing means unavailable. An empty model string means no explicit model was configured. Configured fields describe the frozen executor, while provider/model and observations describe attributed execution. Ambiguous legacy parallel observations are omitted. A skipped route reports no new process. Reused checkpoint attempts have reused true and null observed provider, model, turn ID and duration. They can finish without any CLI observation.
 
 Reasons and observation outcomes use safe classifications. No card includes code, checkpoint payloads, instructions, summaries, raw errors, chat or review text. Both graph transitions and role-route observations are verified during replay. Unknown historical timing is never synthesized. For controls fetch the live snapshot and match the selected run, task, turn or gate. A card, pinned page or elapsed duration cannot authorize an action. See [P9](P9.md) for the SwiftUI prompt.
+
+## P10 live replies and steering
+
+Discover v1.reply_preview, v1.steer and v1.decide_steering. These are additive methods on schema v2. No new Job flag is required. Requesting steering explicitly opts into that decision gate.
+
+### Reply preview
+
+v1.reply_preview accepts only id and positive message_id for an existing chat message. Return id, message_id, generation, revision, state and text. States are waiting, live, final, unavailable and discarded. A live preview is bounded to 16 KiB. Waiting and unavailable are normal when no supported text frame has arrived or the provider is final-only.
+
+Generation changes on actual provider attempts. Revision increases on preview state changes. Replace prior text rather than appending blindly. A saved final P7 answer always wins. The transient values are lost on restart, so a persisted answer can return generation and revision zero. Never merge a preview into history or another run. A terminal or cancelling run with no saved answer returns discarded and empty text.
+
+Only Claude stream_event/content_block_delta/text_delta envelopes currently drive previews. The final result is parsed and validated independently. Codex and AGY use final-only output. Rehearsal produces a fixed final answer with no provider calls. See P10.md for filtering, fallback and verification limits.
+
+### Request and decision
+
+v1.steer accepts exactly the following fields for an active, unpaused, interactive coordinated job.
+
+```json
+{"id":17,"key":"change-1","task_id":"b","text":"Include keyboard navigation checks"}
+```
+
+Text must be nonblank, at most 2048 UTF-8 bytes, contain no NUL and pass the credential policy. The key uses the existing label format. Return id, request_id, accepted true and replayed. The same key and exact task/text returns its original receipt even after closure. Conflicting input under that key fails. Ordinary chat cannot submit a steering change.
+
+The snapshot's steering_tasks array lists eligible unstarted IDs and steering_busy indicates a pending request. Both are live advisory fields. Commands still recheck eligibility. Refuse an active or completed target, another pending request or an open gate. Finish the current wave, prioritize required worker recovery and recheck the target and graph digest. An expired or invalid proposal records steer_expired with stale_target or proposal_failed.
+
+Example snapshot.gate after the Lead proposes a change
+
+```json
+{"kind":"steering","request_id":"s1","version":1,"base_revision":0,"base_digest":"opaque-current-graph-digest","task_id":"b","before":"Test checkout","after":"Test checkout and keyboard navigation","proposal_digest":"opaque-proposal-digest"}
+```
+
+v1.decide_steering accepts exactly id, key, request_id, version and decision. Decision is accept or reject.
+
+```json
+{"id":17,"key":"decision-1","request_id":"s1","version":1,"decision":"accept"}
+```
+
+Return id, request_id, accepted true and replayed. Keys are scoped by run and operation. Repeating identical input retrieves the original receipt. Another key cannot decide a closed gate. Pause and cancellation refuse a new decision. The proposal version is distinct from the plan version, graph recovery revision and workspace attempt.
+
+Core journals steer_requested, steer_proposed, steer_decided, steer_applied and steer_expired. Only a matching human acceptance permits apply. A replacement changes only one task instruction, bound to the exact graph and proposal digests. Existing grants, executors, dependencies and completed work remain enforced. Checkpoints for the affected task and descendants are invalidated before fresh validation. The graph query reports the effective instruction. P13 owns structural edits.
+
+Routine timeline and handoff omit request text and proposed instructions. A run with any recorded steering request returns retry_required for P6 recovery after interruption. Ordinary explicit retry replans with no inherited checkpoint reuse. See [P10](P10.md) for the terminal flow, verification and SwiftUI prompt.

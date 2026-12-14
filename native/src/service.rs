@@ -42,6 +42,7 @@ macro_rules! rpc_methods {
 }
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
     Conversation => "v1.conversation", Chat => "v1.chat",
@@ -143,8 +144,10 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
                 ui.abort();
             }
         }
-        if matches!(kind, "awaiting_input" | "question_opened")
-            && !cancel.load(Ordering::SeqCst)
+        if matches!(
+            kind,
+            "awaiting_input" | "question_opened" | "steer_proposed"
+        ) && !cancel.load(Ordering::SeqCst)
             && let Some(ui) = &interactive
         {
             ui.publish(message);
@@ -200,6 +203,42 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::ReplyPreview => {
+            let q: crate::store::steering::PreviewQuery = from_value(params)?;
+            let preview = state
+                .active
+                .get(&q.id)
+                .and_then(|c| c.interactive.as_ref())
+                .and_then(|ui| {
+                    ui.previews
+                        .lock()
+                        .unwrap()
+                        .get(&q.message_id)
+                        .map(|p| p.view())
+                });
+            state.db.reply_preview(q, preview)
+        }
+        Method::Steer => {
+            crate::steering::fields(&params, &["id", "key", "task_id", "text"])?;
+            crate::steering::instruction(params["text"].as_str().context("Missing text")?, 2048)?;
+            let id = id()?;
+            if let Some(r) = state.db.steering_replay(id, &params, "steer_requested")? {
+                return Ok(r);
+            }
+            let c = state.active.get(&id).context("Inactive run")?;
+            ensure!(
+                !c.paused && !c.cancelled.load(Ordering::SeqCst),
+                "Run paused or cancelling"
+            );
+            let ui = c.interactive.clone().context("Not interactive")?;
+            ensure!(!ui.gate_open(), "Another gate is open");
+            let run = state.db.run(id)?;
+            ensure!(run["coordinated"] == true, "Steering requires coordination");
+            let phase = run["phase"].as_str().context("Missing phase")?;
+            ui.steering.lock().unwrap().queue(&params, |kind, v| {
+                state.db.update(id, phase, "Human", kind, &v.to_string())
+            })
+        }
         Method::Agents => state.db.agents(from_value(params)?),
         Method::Questions => state.db.questions(from_value(params)?),
         Method::Conversation => {
@@ -265,6 +304,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::IntegrationStatus => state.db.inspect(id()?, wire, &params),
         Method::ApprovePlan
         | Method::RequestPlanChange
+        | Method::DecideSteering
         | Method::AnswerQuestions
         | Method::Chat
         | Method::SendLeadMessage
@@ -277,6 +317,15 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::ReassignTask
         | Method::RecoveryOptions => {
             let id = id()?;
+            if matches!(method, Method::DecideSteering) {
+                crate::steering::fields(
+                    &params,
+                    &["id", "key", "request_id", "version", "decision"],
+                )?;
+                if let Some(r) = state.db.steering_replay(id, &params, "steer_decided")? {
+                    return Ok(r);
+                }
+            }
             if matches!(method, Method::Chat)
                 && let Some(receipt) = state.db.chat_replay(id, &params)?
             {

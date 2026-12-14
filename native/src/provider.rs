@@ -99,6 +99,15 @@ pub fn probe() -> Vec<ProviderInfo> {
 }
 
 pub fn invoke(agent: &Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String> {
+    invoke_observed(agent, prompt, cancelled, None)
+}
+type Bytes<'a> = dyn Fn(&[u8]) + Sync + 'a;
+pub(crate) fn invoke_observed(
+    agent: &Agent,
+    prompt: &str,
+    cancelled: &AtomicBool,
+    preview: Option<&Bytes<'_>>,
+) -> Result<String> {
     ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
     ensure!(
         !prompt.trim().is_empty() && prompt.len() <= 256 * 1024,
@@ -118,8 +127,26 @@ pub fn invoke(agent: &Agent, prompt: &str, cancelled: &AtomicBool) -> Result<Str
     let text = match agent.connection.as_str() {
         "cli" => {
             let mut cmd = sandbox(&binary(provider)?, provider, scratch.path())?;
-            let input = cli_request(&mut cmd, provider, model, prompt, scratch.path())?;
-            cli_reply(provider, &execute(cmd, &input, cancelled, TIMEOUT)?)?
+            let input = cli_request_mode(
+                &mut cmd,
+                provider,
+                model,
+                prompt,
+                scratch.path(),
+                preview.is_some(),
+            )?;
+            let output = execute_observed(cmd, &input, cancelled, TIMEOUT, preview)?;
+            let output = if preview.is_some() && provider == "claude" {
+                output
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .rfind(|v| v["type"] == "result")
+                    .map(|v| v.to_string())
+                    .unwrap_or(output)
+            } else {
+                output
+            };
+            cli_reply(provider, &output)?
         }
         "api" => {
             let name = match provider {
@@ -228,12 +255,23 @@ fn sandbox(_: &Path, _: &str, _: &Path) -> Result<Command> {
     bail!("Provider sandbox unavailable on this platform")
 }
 
+#[cfg(test)]
 fn cli_request(
     cmd: &mut Command,
     provider: &str,
     model: &str,
     prompt: &str,
     cwd: &Path,
+) -> Result<String> {
+    cli_request_mode(cmd, provider, model, prompt, cwd, false)
+}
+fn cli_request_mode(
+    cmd: &mut Command,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    cwd: &Path,
+    preview: bool,
 ) -> Result<String> {
     match provider {
         "codex" => {
@@ -263,7 +301,7 @@ fn cli_request(
             cmd.args([
                 "--print",
                 "--output-format",
-                "json",
+                if preview { "stream-json" } else { "json" },
                 "--restricted",
                 "--safe-mode",
                 "--tools",
@@ -282,6 +320,9 @@ fn cli_request(
         }
         _ => bail!("Unknown CLI provider"),
     };
+    if preview && provider == "claude" {
+        cmd.args(["--verbose", "--include-partial-messages"]);
+    }
     if !model.is_empty() {
         cmd.args(["--model", model]);
     }
@@ -485,75 +526,118 @@ fn capture(stream: impl Read, overflow: Arc<AtomicBool>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn capture_process(
-    mut cmd: Command,
+    cmd: Command,
     input: &str,
     cancelled: &AtomicBool,
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
-    ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .context("Failed to start provider")?;
-    let mut stdin = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    let input = input.to_owned();
-    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let overflow = Arc::new(AtomicBool::new(false));
-    let stdout_cap = overflow.clone();
-    let stderr_cap = overflow.clone();
-    let out = thread::spawn(move || capture(stdout, stdout_cap));
-    let err = thread::spawn(move || capture(stderr, stderr_cap));
-    let start = Instant::now();
-    let result = loop {
-        if cancelled.load(Ordering::Acquire) {
-            break Err("Turn cancelled");
-        }
-        if start.elapsed() >= timeout {
-            break Err("Provider timed out");
-        }
-        if overflow.load(Ordering::Acquire) {
-            break Err("Provider exceeded output limit");
-        }
-        if writer.is_finished() && out.is_finished() && err.is_finished() {
-            match child.try_wait() {
-                Ok(Some(status)) => break Ok(status),
-                Ok(None) => {}
-                Err(_) => break Err("Could not wait for provider"),
+    capture_observed(cmd, input, cancelled, timeout, None)
+}
+fn capture_observed(
+    mut cmd: Command,
+    input: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    preview: Option<&Bytes<'_>>,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
+    thread::scope(|scope| {
+        ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .context("Failed to start provider")?;
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let input = input.to_owned();
+        let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
+        let overflow = Arc::new(AtomicBool::new(false));
+        let stdout_cap = overflow.clone();
+        let stderr_cap = overflow.clone();
+        let out = scope.spawn(move || capture_live(stdout, stdout_cap, preview));
+        let err = scope.spawn(move || capture(stderr, stderr_cap));
+        let start = Instant::now();
+        let result = loop {
+            if cancelled.load(Ordering::Acquire) {
+                break Err("Turn cancelled");
             }
+            if start.elapsed() >= timeout {
+                break Err("Provider timed out");
+            }
+            if overflow.load(Ordering::Acquire) {
+                break Err("Provider exceeded output limit");
+            }
+            if writer.is_finished() && out.is_finished() && err.is_finished() {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Ok(status),
+                    Ok(None) => {}
+                    Err(_) => break Err("Could not wait for provider"),
+                }
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let status = result.map_err(|message| {
+            // SAFETY: process_group(0) established a fresh group with this ID.
+            // The child has not been reaped and cannot have its PID reused here.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.wait();
+            anyhow::anyhow!(message)
+        })?;
+        let stdout = out
+            .join()
+            .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
+        let stderr = err
+            .join()
+            .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
+        let written = writer
+            .join()
+            .map_err(|_| anyhow::anyhow!("Process write failed"))?;
+        if status.success() {
+            written?;
         }
-        thread::sleep(Duration::from_millis(20));
-    };
-    let status = result.map_err(|message| {
-        // SAFETY: process_group(0) established a fresh group with this ID.
-        // The child has not been reaped and cannot have its PID reused here.
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        Ok((status, stdout, stderr))
+    })
+}
+
+fn capture_live(
+    mut stream: impl Read,
+    overflow: Arc<AtomicBool>,
+    preview: Option<&Bytes<'_>>,
+) -> Result<Vec<u8>> {
+    let mut all = vec![];
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut buffer)?;
+        if n == 0 {
+            return Ok(all);
         }
-        let _ = child.wait();
-        anyhow::anyhow!(message)
-    })?;
-    let stdout = out
-        .join()
-        .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
-    let stderr = err
-        .join()
-        .map_err(|_| anyhow::anyhow!("Provider read failed"))??;
-    let written = writer
-        .join()
-        .map_err(|_| anyhow::anyhow!("Process write failed"))?;
-    if status.success() {
-        written?;
+        all.extend_from_slice(&buffer[..n]);
+        if all.len() as u64 > MAX_OUTPUT {
+            overflow.store(true, Ordering::Release);
+            bail!("Provider exceeded output limit");
+        }
+        if let Some(callback) = preview {
+            callback(&buffer[..n]);
+        }
     }
-    Ok((status, stdout, stderr))
 }
 
 fn execute(cmd: Command, input: &str, cancelled: &AtomicBool, timeout: Duration) -> Result<String> {
-    let (status, stdout, stderr) = capture_process(cmd, input, cancelled, timeout)?;
+    execute_observed(cmd, input, cancelled, timeout, None)
+}
+fn execute_observed(
+    cmd: Command,
+    input: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    preview: Option<&Bytes<'_>>,
+) -> Result<String> {
+    let (status, stdout, stderr) = capture_observed(cmd, input, cancelled, timeout, preview)?;
     if !status.success() {
         // Provider diagnostics may contain credentials or project text.
         // Claude reports sign-in errors as JSON on stdout with exit code 1.

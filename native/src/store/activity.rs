@@ -188,6 +188,18 @@ impl Timeline {
     fn fold(&mut self, kind: &str, agent: &str, message: &str) -> Result<Option<Value>> {
         let parse = || serde_json::from_str::<Value>(message);
         let data = match kind {
+            "steer_requested" | "steer_proposed" | "steer_decided" | "steer_applied"
+            | "steer_expired" => fields(
+                &parse()?,
+                &[
+                    "request_id",
+                    "version",
+                    "task_id",
+                    "base_revision",
+                    "decision",
+                    "reason",
+                ],
+            ),
             "task_declared" => fields(&parse()?, &["id"]),
             "turn_started" => fields(&parse()?, &["id", "turn_id", "provider", "model"]),
             "question_opened" | "question_answered" => {

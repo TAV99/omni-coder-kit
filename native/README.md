@@ -1,8 +1,10 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p9) for the P8–P16 implementation plans.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p10) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
+
+[P10 Live replies and steering](P10.md) adds reply-preview, steer and decide-steering. Read partial Lead text when supported and explicitly review changes to unstarted task instructions.
 
 [P9 Subagent cards](P9.md) adds agents ID for delegated work, attempts and route observations without raw source.
 

@@ -17,6 +17,8 @@ pub struct Interaction {
     wake: Condvar,
     pub manual_recovery: bool,
     pub questions: bool,
+    pub steering: Mutex<crate::steering::Steering>,
+    pub previews: Mutex<BTreeMap<u32, crate::stream::Preview>>,
 }
 #[derive(Default)]
 struct State {
@@ -63,6 +65,15 @@ impl Interaction {
     pub fn snapshot(&self, snapshot: &mut Value) {
         let state = self.state.lock().unwrap();
         snapshot["gate"] = state.gate.clone();
+        let steering = self.steering.lock().unwrap();
+        snapshot["steering_busy"] = json!(steering.busy);
+        snapshot["steering_tasks"] = json!(
+            steering
+                .tasks
+                .keys()
+                .filter(|id| !steering.started.contains(*id))
+                .collect::<Vec<_>>()
+        );
         snapshot["chat_open"] = json!(!state.closed && state.count < 32);
         snapshot["turns"]=json!(state.turns.iter().map(|(id,t)|json!({"task_id":id,"turn_id":t.id,"paused":t.paused,"stopping":t.stop.load(Ordering::SeqCst)})).collect::<Vec<_>>());
     }
@@ -84,6 +95,9 @@ impl Interaction {
     }
     pub fn remember(&self, message: &Value, reply: &str) {
         self.state.lock().unwrap().memory.remember(message, reply);
+    }
+    pub fn gate_open(&self) -> bool {
+        self.state.lock().unwrap().gate.is_object()
     }
     pub fn abort(&self) {
         let mut state = self.state.lock().unwrap();
@@ -190,6 +204,30 @@ impl Interaction {
             state.decision = Some(msg);
             self.wake.notify_all();
             return Ok(crate::questions::receipt(id, p, false));
+        }
+        if name == "v1.decide_steering" {
+            fields(&["request_id", "version", "decision", "key"])?;
+            ensure!(
+                gate["kind"] == "steering" && gate["request_id"] == p["request_id"],
+                "No matching steering proposal"
+            );
+            ensure!(
+                matches!(p["decision"].as_str(), Some("accept" | "reject")),
+                "Invalid steering decision"
+            );
+            let mut choice = p.clone();
+            choice.as_object_mut().unwrap().remove("key");
+            choice["key_digest"] = json!(crate::workspace::hash(
+                p["key"].as_str().context("Missing key")?
+            ));
+            choice["proposal_digest"] = gate["proposal_digest"].clone();
+            save("steer_decided", &choice)?;
+            state.gate = Value::Null;
+            state.decision = Some(choice);
+            self.wake.notify_all();
+            return Ok(
+                json!({"id":id,"accepted":true,"request_id":p["request_id"],"replayed":false}),
+            );
         }
         let event = match name {
             "v1.approve_plan" | "v1.request_plan_change" => {

@@ -5,6 +5,7 @@ mod agents;
 mod conversation;
 mod questions;
 mod session;
+pub(crate) mod steering;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -437,6 +438,10 @@ impl Store {
                 && job.coordinated
                 && prev.team == job.team
                 && !prev.share_handoff
+                && !self
+                    .0
+                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='steer_requested'")?
+                    .exists([parent])?
             {
                 resume = self.replay(parent, &job.team)?.resume().map(|graph| {
                     Box::new(crate::engine::Resume {
@@ -479,7 +484,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
