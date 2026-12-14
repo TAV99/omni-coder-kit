@@ -26,6 +26,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   extensions PROJECT [PRESET]                local inventory and skill diagnostics
   pin-skills PROJECT PRESET                  print a pinned team, no preset changes
   ship ID                                    inspect candidate selection and evidence
+  github-tracking ID                         read local PR and release observations
+  github-refresh ID pr|release               query the verified target with GitHub CLI
   github-status ID                           read local GitHub draft receipts
   github-check ID DIGEST OWNER/REPO pr BASE | release TAG
   github-draft ID DIGEST OWNER/REPO pr BASE | release TAG
@@ -64,7 +66,7 @@ Live calls send the goal, scoped inputs, selected skills and team handoffs to pr
 Use a new run for changed goals. Coordinate supports per-worker fallback_workers.
 A same-team retry can reuse valid tasks from a partially completed graph.
 Use changes ID to inspect and integrate ID for interactive local approval.
-Only git-commit can create a local commit. GitHub check and draft commands use the network.
+Only git-commit can create a local commit. GitHub check, refresh and draft use the network.
 Only github-draft can send a draft after terminal confirmation. No push or release publication."#;
 
 fn up(home: &Path) -> Result<Value> {
@@ -178,6 +180,10 @@ fn main() -> Result<()> {
             } else {
                 report
             }
+        }
+        "github-tracking" if args.len() == 2 => call("github_tracking", json!({"id":number(1)?}))?,
+        "github-refresh" if args.len() == 3 => {
+            omni_native::integration::github_refresh(&h, number(1)?, arg(2)?)?
         }
         "github-status" if args.len() == 2 => call("github_status", json!({"id":number(1)?}))?,
         "github-check" | "github-draft" if args.len() == 6 => omni_native::integration::github(

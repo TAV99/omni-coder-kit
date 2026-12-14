@@ -47,7 +47,7 @@ rpc_methods! {
     CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
     RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
     DecideCandidate => "v1.decide_candidate",
-    GithubStatus => "v1.github_status",
+    GithubStatus => "v1.github_status", GithubTracking => "v1.github_tracking",
     GitStatus => "v1.git_status", ShipDraft => "v1.ship_draft",
     Ship => "v1.ship", ExportPatch => "v1.export_patch",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
@@ -227,7 +227,8 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             drop(state);
             Ok(inspection.status())
         }
-        Method::GithubStatus
+        Method::GithubTracking
+        | Method::GithubStatus
         | Method::ShipDraft
         | Method::Ship
         | Method::ExportPatch

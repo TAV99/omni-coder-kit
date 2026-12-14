@@ -194,6 +194,18 @@ impl Timeline {
             | "integrated" | "candidate_accepted" | "candidate_rejected" | "worker_failed" => {
                 json!({})
             }
+            "github_observed" | "github_refresh_failed" => fields(
+                &parse()?,
+                &[
+                    "kind",
+                    "state",
+                    "review",
+                    "ci",
+                    "base_changed",
+                    "prerelease",
+                    "reason",
+                ],
+            ),
             "github_pending" | "github_verified" => fields(
                 &parse()?,
                 &["kind", "repo", "reference", "commit", "state", "url"],

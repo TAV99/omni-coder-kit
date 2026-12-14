@@ -1286,3 +1286,145 @@ fn github_receipts_are_local_only_and_never_authorize_network_actions() {
     assert!(!uncommitted.status.success());
     assert!(String::from_utf8_lossy(&uncommitted.stderr).contains("commit"));
 }
+
+#[test]
+fn github_tracking_is_local_only_and_requires_a_verified_target_for_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let _daemon = spawn(&home);
+    let job = start(&home, "no-target");
+    request(&home, "start", job).unwrap();
+    let methods = request(&home, "health", json!({})).unwrap()["methods"].clone();
+    let methods = methods.as_array().unwrap();
+    assert!(methods.contains(&json!("v1.github_tracking")));
+    assert!(!methods.contains(&json!("v1.github_refresh")));
+    for method in [
+        "github_refresh",
+        "github_merge",
+        "github_release",
+        "github_ready",
+    ] {
+        assert!(request(&home, method, json!({"id":1})).is_err());
+    }
+    for bad in [
+        json!({"id":0}),
+        json!({"id":1,"refresh":true}),
+        json!({"id":1,"repo":"org/repo"}),
+    ] {
+        assert!(request(&home, "github_tracking", bad).is_err());
+    }
+    let expected = json!({"id":1,"pr":null,"release":null});
+    assert_eq!(
+        request(&home, "github_tracking", json!({"id":1})).unwrap(),
+        expected
+    );
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .env_clear()
+            .env("OMNI_NATIVE_HOME", &home)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let cached = cli(&["github-tracking", "1"]);
+    assert!(cached.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&cached.stdout).unwrap(),
+        expected
+    );
+    let refresh = cli(&["github-refresh", "1", "pr"]);
+    assert!(!refresh.status.success());
+    assert!(String::from_utf8_lossy(&refresh.stderr).contains("verified"));
+    assert!(!cli(&["github-refresh", "1", "publish"]).status.success());
+    assert_eq!(
+        request(&home, "github_tracking", json!({"id":1})).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn github_cli_refresh_survives_offline_restart_without_replaying_network_calls() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let home = root.join("svc");
+    let daemon = spawn(&home);
+    request(&home, "start", start(&home, "tracking-fixture")).unwrap();
+    drop(daemon);
+    // Simulate a migrated P4 journal. The test only exercises post-draft reads.
+    let receipt = json!({"id":1,"digest":"a".repeat(64),"repo":"org/demo","kind":"pr","reference":"main",
+        "repo_id":"R_test","visibility":"PRIVATE","branch":"codex/topic","base_head":"1".repeat(40),
+        "commit":"2".repeat(40),"title_sha256":"3".repeat(64),"body_sha256":"4".repeat(64),
+        "state":"verified","url":"https://github.com/org/demo/pull/7"});
+    let db = rusqlite::Connection::open(home.join("core.sqlite3")).unwrap();
+    db.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(1,'ship','Core','github_verified',?1)",[receipt.to_string()]).unwrap();
+    drop(db);
+    let gh = root.join(".local/bin/gh");
+    fs::create_dir_all(gh.parent().unwrap()).unwrap();
+    fs::write(&gh,r#"#!/bin/sh
+set -eu
+test "$GH_HOST" = github.com
+test -z "${GH_TOKEN:-}"
+echo "$1 $2" >> "$HOME/calls"
+case "$1 $2" in
+    "repo view") echo '{"id":"R_test","nameWithOwner":"org/demo","isArchived":false,"visibility":"PRIVATE"}' ;;
+    "pr view")
+        test "$3" = 7
+        test "$4" = --repo
+        test "$5" = org/demo
+        test "$6" = --json
+        test ! -e "$HOME/offline" || { echo "PRIVATE sign-in error" >&2; exit 1; }
+        cat "$HOME/view.json" ;;
+    *) exit 2 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
+    let pr = json!({"number":7,"state":"OPEN","isDraft":false,"isCrossRepository":false,
+        "url":receipt["url"],"headRefName":receipt["branch"],"headRefOid":receipt["commit"],
+        "baseRefName":"main","baseRefOid":receipt["base_head"],"reviewDecision":"APPROVED",
+        "statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"PRIVATE"}]});
+    fs::write(root.join("view.json"), pr.to_string()).unwrap();
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("OMNI_NATIVE_HOME", &home)
+            .env("GH_TOKEN", "not-forwarded")
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let daemon = spawn(&home);
+    let ok = cli(&["github-refresh", "1", "pr"]);
+    assert!(ok.status.success(), "{ok:?}");
+    let view: Value = serde_json::from_slice(&ok.stdout).unwrap();
+    assert_eq!(view["last_success"]["review"], "approved");
+    assert_eq!(view["last_success"]["ci"]["state"], "passed");
+    fs::write(root.join("offline"), "").unwrap();
+    let failure = cli(&["github-refresh", "1", "pr"]);
+    assert!(!failure.status.success());
+    assert!(!String::from_utf8_lossy(&failure.stderr).contains("PRIVATE"));
+    drop(daemon);
+    let _next = spawn(&home);
+    let cached = cli(&["github-tracking", "1"]);
+    assert!(cached.status.success());
+    let data: Value = serde_json::from_slice(&cached.stdout).unwrap();
+    assert_eq!(data["pr"]["outcome"], "failed");
+    assert_eq!(data["pr"]["last_success"], view["last_success"]);
+    assert_eq!(
+        request(&home, "github_tracking", json!({"id":1})).unwrap(),
+        data
+    );
+    let events = request(&home, "timeline", json!({"id":1})).unwrap();
+    assert!(!events.to_string().contains("PRIVATE"));
+    assert_eq!(
+        events["items"].as_array().unwrap().last().unwrap()["kind"],
+        "github_refresh_failed"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "repo view\npr view\nrepo view\npr view\n"
+    );
+}

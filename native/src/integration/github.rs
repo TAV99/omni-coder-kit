@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod cli;
 #[cfg(all(test, target_os = "macos"))]
 mod tests;
+pub(super) mod tracking;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -82,6 +83,8 @@ struct Receipt {
     title_sha256: String,
     state: String,
     url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_id: Option<u64>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -129,7 +132,7 @@ fn record(db: &Connection, receipt: &Receipt) -> Result<Value> {
 
 // Require both ends of a PR to identify the one-commit P3 delta. Annotated
 // tags resolve through the peeled ref. GitHub is never asked to create a tag.
-fn verify_remote(r: &Receipt, cli: &dyn Cli) -> Result<()> {
+fn remote_matches(r: &Receipt, cli: &dyn Cli) -> Result<bool> {
     let q = &r.request;
     let url = format!("https://github.com/{}.git", q.repo);
     let (a, b) = if q.kind == "pr" {
@@ -153,17 +156,18 @@ fn verify_remote(r: &Receipt, cli: &dyn Cli) -> Result<()> {
         .get(a.as_str())
         .context("Remote branch or tag is missing")?;
     let second = map.get(b.as_str());
-    if q.kind == "pr" {
-        ensure!(
-            *first == r.commit && second.copied() == Some(r.base_head.as_str()),
-            "Remote branch or base differs from the reviewed commit"
-        );
+    Ok(if q.kind == "pr" {
+        *first == r.commit && second.copied() == Some(r.base_head.as_str())
     } else {
-        ensure!(
-            *second.unwrap_or(first) == r.commit,
-            "Remote tag differs from the reviewed commit"
-        );
-    }
+        *second.unwrap_or(first) == r.commit
+    })
+}
+
+fn verify_remote(r: &Receipt, cli: &dyn Cli) -> Result<()> {
+    ensure!(
+        remote_matches(r, cli)?,
+        "Remote branch, base or tag differs from the reviewed commit"
+    );
     Ok(())
 }
 
@@ -223,8 +227,26 @@ fn body_hash(text: &str) -> String {
     hash(text.replace("\r\n", "\n").trim_end_matches('\n'))
 }
 
+fn release_url<'a>(q: &Request, item: &'a Value) -> Result<&'a str> {
+    let prefix = format!("https://github.com/{}/releases/", q.repo);
+    let url = item["url"].as_str().context("Missing release URL")?;
+    let suffix = url.get(prefix.len()..).context("Invalid release URL")?;
+    ensure!(
+        url[..prefix.len()].eq_ignore_ascii_case(&prefix)
+            && (suffix == format!("tag/{}", q.reference)
+                || suffix.starts_with("untagged-") && component(suffix)),
+        "Unexpected release URL"
+    );
+    Ok(url)
+}
+
+struct Found {
+    url: String,
+    release_id: Option<u64>,
+}
+
 // A matching name alone cannot prove a draft was created by this operation.
-fn lookup(r: &Receipt, cli: &dyn Cli) -> Result<Option<String>> {
+fn lookup(r: &Receipt, cli: &dyn Cli) -> Result<Option<Found>> {
     let q = &r.request;
     let (item, url) = if q.kind == "pr" {
         let fields = concat!(
@@ -286,18 +308,10 @@ fn lookup(r: &Receipt, cli: &dyn Cli) -> Result<Option<String>> {
             "--repo",
             &q.repo,
             "--json",
-            "tagName,isDraft,name,body,url",
+            "tagName,isDraft,name,body,url,databaseId",
         ])?;
         ensure!(item["tagName"] == q.reference, "Release tag mismatch");
-        let prefix = format!("https://github.com/{}/releases/", q.repo);
-        let url = item["url"].as_str().context("Missing release URL")?;
-        let suffix = url.get(prefix.len()..).context("Invalid release URL")?;
-        ensure!(
-            url[..prefix.len()].eq_ignore_ascii_case(&prefix)
-                && (suffix == format!("tag/{}", q.reference)
-                    || suffix.starts_with("untagged-") && component(suffix)),
-            "Unexpected release URL"
-        );
+        let url = release_url(q, &item)?;
         (item.clone(), url.into())
     };
     let title_key = if q.kind == "pr" { "title" } else { "name" };
@@ -314,7 +328,17 @@ fn lookup(r: &Receipt, cli: &dyn Cli) -> Result<Option<String>> {
                 .is_some_and(|s| s.eq_ignore_ascii_case(&url)),
         "Conflicting draft or unexpected URL"
     );
-    Ok(Some(url))
+    let release_id = if q.kind == "release" {
+        Some(
+            item["databaseId"]
+                .as_u64()
+                .filter(|id| *id > 0)
+                .context("Missing release identifier")?,
+        )
+    } else {
+        None
+    };
+    Ok(Some(Found { url, release_id }))
 }
 
 fn prepare(db: &Connection, q: &Request, cli: &dyn Cli) -> Result<Plan> {
@@ -357,6 +381,7 @@ fn prepare(db: &Connection, q: &Request, cli: &dyn Cli) -> Result<Plan> {
         commit: serde_json::from_value(v["commit"].clone())?,
         state: "pending".into(),
         url: None,
+        release_id: None,
         body_sha256: body_hash(&body),
         title_sha256: hash(&title),
     };
@@ -394,16 +419,22 @@ fn check(db: &mut Connection, q: &Request, cli: &dyn Cli) -> Result<Value> {
         "Repository identity or visibility changed"
     );
     verify_remote(&r, cli)?;
-    let url = lookup(&r, cli)?
+    let found = lookup(&r, cli)?
         .context("No matching draft found. Inspect GitHub before taking further action")?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current = status(&tx, q.id)?[&q.kind].take();
     if current["state"] == "verified" {
-        ensure!(current["url"] == url, "Draft URL changed");
+        ensure!(
+            current["url"] == found.url
+                && (current["release_id"].is_null()
+                    || current["release_id"] == json!(found.release_id)),
+            "Draft identity changed"
+        );
         return Ok(current);
     }
     r.state = "verified".into();
-    r.url = Some(url);
+    r.url = Some(found.url);
+    r.release_id = found.release_id;
     let result = record(&tx, &r)?;
     tx.commit()?;
     Ok(result)

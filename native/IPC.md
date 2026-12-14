@@ -311,3 +311,42 @@ Each non-null slot contains id, kind (pr or release), digest, repo, repo_id, vis
 The two slots are independent. A verified receipt is historical evidence. It gives no current merge or publication status. Reconnect and re-read the selected run after github_pending or github_verified events. Their timeline data contains kind, repo, reference, commit, state and url. The outer event kind identifies the transition. The inner kind distinguishes pr from release. No draft text, CLI diagnostics, tokens or account login are stored in these receipts. Repository names and hashes may be sensitive.
 
 [Terminal commands and recovery](P4.md) describe the separate GitHub workflow. The local v1.ship_draft response retains its original semantics, including published false. Use v1.ship and v1.git_status independently for patch selection and local Git evidence.
+
+## P5 GitHub tracking
+
+Discover `v1.github_tracking` in health. Send only the numeric run id, for example `{"id":3}`. Unknown runs and extra parameters are rejected. This is a local read. There is no refresh RPC. A person can run [the CLI refresh command](P5.md#cli-workflow) for one verified receipt at a time.
+
+The result contains id and two independent nullable slots, pr and release. A null slot means no recorded attempt. Example after losing connectivity follows. The older observation is retained.
+
+```json
+{
+  "id": 3,
+  "pr": null,
+  "release": {
+    "seq": 89, "at": 1797200000, "outcome": "failed", "reason": "repository_unavailable",
+    "last_success": {
+      "seq": 83, "at": 1797199000, "kind": "release", "state": "draft",
+      "commit": "2222222222222222222222222222222222222222",
+      "release_id": 133, "prerelease": false,
+      "url": "https://github.com/org/demo/releases/tag/v1.0"
+    }
+  }
+}
+```
+
+Each slot has seq and at for its most recent recorded attempt, outcome (ok or failed), nullable reason and nullable last_success. Times are Unix seconds. Sequence numbers refer to the event journal. Compare them within the same run and target. A concurrent refresh whose snapshot was superseded cannot replace newer data. A failed first attempt leaves last_success null. An old success is historical when outcome is failed.
+
+The last_success object always includes seq, at, kind, state, commit and url. Commit is the original reviewed commit. The additional fields depend on kind.
+
+| Kind | State | Other fields |
+| --- | --- | --- |
+| pr | draft, open, closed, merged | number, review, merge_state, base_head, base_changed, nullable merge_commit and ci |
+| release | draft, published | release_id and prerelease |
+
+Review is approved, changes_requested, review_required or unknown. Merge state is behind, blocked, clean, dirty, draft, has_hooks, unstable or unknown. The PR base_head is the observed target tip. Compare it to the original receipt's base_head using base_changed. A different target branch is a refresh failure. The merge_commit is populated only for a verified merged PR.
+
+The ci object contains state and integer counts for total, passed, failed, pending, skipped and unknown. The summary covers returned checks only. State precedence is failed, pending, unknown, none (empty list), skipped (only skipped or neutral), partial (skips and passes) and passed (all returned checks succeeded). Missing check data is unknown. Names, links and logs from checks are omitted.
+
+Failures carry a bounded reason. The possible codes are repository_unavailable, repository_changed, pr_unverified, head_changed, base_retargeted, release_unverified, tag_changed and release_replaced. A failed read provides no evidence of deletion or publication. New verified P4 release receipts may include release_id. Existing receipt data remains unchanged.
+
+Timeline entries github_observed and github_refresh_failed project kind plus applicable state, review, ci, base_changed, prerelease or reason. Re-read the cached slots on these events. No raw diagnostics or draft text enter the tracking events. Observations leave v1.github_status, v1.ship, local approval and integration decisions unchanged.

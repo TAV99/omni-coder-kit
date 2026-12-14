@@ -37,6 +37,8 @@ For an already selected candidate, see [P3 local Git and drafts](P3.md). Inspect
 
 [P4 GitHub drafts](P4.md) adds local receipt inspection with `github-status ID`. The separate `github-check` and `github-draft` terminal commands contact GitHub. The latter requires human confirmation for each draft and existing matching remote refs. No push, merge or release publication is performed.
 
+[P5 GitHub tracking](P5.md) follows verified drafts. Use `github-refresh ID pr` or `github-refresh ID release` for an explicit remote read. Use `github-tracking ID` to inspect saved results offline, including the last successful observation after a failed refresh.
+
 ## Configure a team
 
 Edit the array printed by `template` and save it with `save NAME FILE`. Saving an existing name replaces the preset. `teams` lists names and `team NAME` exports the current array. Each run locks a snapshot. Choose one Lead, one to four workers and one reviewer. Names and instructions define specializations within those roles. By default the Lead proposes a task per worker. The coordinate command supports multiple tasks per worker. Core checks the assignment set and retains control over permissions and execution.

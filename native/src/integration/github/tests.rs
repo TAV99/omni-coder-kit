@@ -57,7 +57,7 @@ impl Cli for Fake {
                 }
             }
             ("release", "view") => {
-                json!({"tagName":"v1.0","isDraft":true,"name":"Release v1.0","body":*self.published.borrow(),"url":"https://github.com/org/demo/releases/tag/v1.0"})
+                json!({"databaseId":133,"tagName":"v1.0","isDraft":true,"name":"Release v1.0","body":*self.published.borrow(),"url":"https://github.com/org/demo/releases/tag/v1.0"})
             }
             (kind, "create") => {
                 assert!(args.contains(&"--draft"));
@@ -162,6 +162,8 @@ fn ambiguous_creation_is_reconciled_without_reposting_or_trusting_arbitrary_link
     assert!(!err.to_string().contains("PRIVATE"));
     assert_eq!(status(&db, 1).unwrap()["pr"]["state"], "pending");
     assert!(submit(&mut db, &q, &plan, &cli).is_err());
+    assert!(tracking::refresh(&mut db, 1, "pr", &cli).is_err());
+    assert!(tracking::cached(&db, 1).unwrap()["pr"].is_null());
     cli.other_url.set(true);
     assert!(check(&mut db, &q, &cli).is_err());
     assert_eq!(status(&db, 1).unwrap()["pr"]["state"], "pending");
@@ -220,3 +222,5 @@ fn receipts_are_visible_in_timeline_but_excluded_from_model_handoffs() {
     assert!(!store.handoff(1).unwrap().contains("org/demo"));
     assert_eq!(store.run(1).unwrap()["status"], "awaiting_human");
 }
+
+mod tracking_tests;
