@@ -3277,3 +3277,334 @@ fn p13_replan_second_approval_rejects_older_evidence() {
         assert!(request(&h, method, json!({"id":1})).is_err(), "{method}");
     }
 }
+
+#[test]
+fn p14_memory_isolation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let a = root.join("a/demo");
+    let b = root.join("b/demo");
+    for dir in [&a, &b] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let h = root.join("svc");
+    let daemon = spawn(&h);
+    let mut job = start(&h, "origin");
+    job["project"] = json!(a);
+    request(&h, "start", job).unwrap();
+    let save = json!({"project":a,"key":"first","body":"Ghi chú riêng 🧭","origin_run":1});
+    for body in [
+        " ".into(),
+        "x".repeat(2049),
+        "🌱".repeat(513),
+        "password=test".into(),
+    ] {
+        let mut bad = save.clone();
+        bad["body"] = json!(body);
+        assert!(request(&h, "save_note", bad).is_err());
+    }
+    let mut foreign = save.clone();
+    foreign["project"] = json!(b);
+    assert!(request(&h, "save_note", foreign).is_err());
+    let first = request(&h, "save_note", save.clone()).unwrap();
+    assert_eq!(first["version"], 1);
+    assert_eq!(
+        request(&h, "save_note", save.clone()).unwrap()["replayed"],
+        true
+    );
+    assert!(
+        request(
+            &h,
+            "save_note",
+            json!({"project":a,"key":"first","body":"other"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        request(&h, "memory", json!({"project":b})).unwrap()["items"],
+        json!([])
+    );
+    for method in ["save_note", "forget_note"] {
+        let mut p = json!({"project":b,"key":"change","id":first["id"],"version":1});
+        if method == "save_note" {
+            p["body"] = json!("other");
+        }
+        assert!(request(&h, method, p).is_err());
+    }
+    let update = |key: &str| {
+        request(
+            &h,
+            "save_note",
+            json!({"project":a,"id":first["id"],"version":1,"key":key,"body":key}),
+        )
+    };
+    thread::scope(|s| {
+        let left = s.spawn(|| update("left"));
+        assert_ne!(update("right").is_ok(), left.join().unwrap().is_ok());
+    });
+    let second = request(
+        &h,
+        "save_note",
+        json!({"project":a,"key":"second","body":"another"}),
+    )
+    .unwrap();
+    let page = request(&h, "memory", json!({"project":a,"limit":1})).unwrap();
+    assert_eq!(page["next_before"], second["id"]);
+    assert_eq!(
+        request(
+            &h,
+            "memory",
+            json!({"project":a,"before":page["next_before"]})
+        )
+        .unwrap()["items"][0]["version"],
+        2
+    );
+    for limit in [0, 33] {
+        assert!(request(&h, "memory", json!({"project":a,"limit":limit})).is_err());
+    }
+    let mut forget = json!({"project":a,"key":"delete","id":first["id"],"version":1});
+    assert!(request(&h, "forget_note", forget.clone()).is_err());
+    forget["version"] = json!(2);
+    assert_eq!(
+        request(&h, "forget_note", forget.clone()).unwrap()["digest"],
+        Value::Null
+    );
+    drop(daemon);
+    let _restart = spawn(&h);
+    assert_eq!(
+        request(&h, "forget_note", forget).unwrap()["replayed"],
+        true
+    );
+    assert_eq!(request(&h, "save_note", save).unwrap()["replayed"], true);
+    assert_eq!(
+        request(&h, "memory", json!({"project":a})).unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    std::fs::rename(&a, root.join("moved")).unwrap();
+    std::fs::create_dir(&a).unwrap();
+    assert!(request(&h, "memory", json!({"project":a})).is_err());
+}
+
+#[cfg(target_os = "macos")]
+fn p14_job(home: &Path) -> Daemon {
+    let team = install_recovery_fixture(home);
+    let daemon = start_recovery_daemon(home);
+    let h = home.join("state");
+    let cli = |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(home, args)).unwrap() };
+    for name in [
+        "v1.memory",
+        "v1.save_note",
+        "v1.forget_note",
+        "v1.context_budget",
+    ] {
+        assert!(
+            cli(&["health"])["methods"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(name))
+        );
+    }
+    cli(&["save", "Notes", "team.json"]);
+    std::fs::write(
+        home.join("note.json"),
+        r#"{"body":"ReviewSecret-14 🌱 \"giỏ hàng\""}"#,
+    )
+    .unwrap();
+    let note = cli(&["save-note", "project", "save", "note.json"]);
+    let selection = json!({"id":note["id"],"version":note["version"],"digest":note["digest"]});
+    let project = home.join("project");
+    request(
+        &h,
+        "save_note",
+        json!({"project":project,"key":"other","body":"unselected-14"}),
+    )
+    .unwrap();
+    let mut job = json!({"project":project,"key":"memory","team":team,"goal":"p14-memory","rehearsal":false,"coordinated":true,"interactive":true,"test":"test.js"});
+    for refs in [
+        json!([selection, selection]),
+        json!([{"id":1,"version":2,"digest":note["digest"]}]),
+        json!([{"id":1,"version":1,"digest":"incorrect"}]),
+        json!(vec![selection.clone(); 9]),
+    ] {
+        job["lead_notes"] = refs;
+        assert!(request(&h, "start", job.clone()).is_err());
+    }
+    let other = home.join("other");
+    std::fs::create_dir(&other).unwrap();
+    job["project"] = json!(other);
+    job["lead_notes"] = json!([selection]);
+    assert!(request(&h, "start", job).is_err());
+    std::fs::write(home.join("selection.json"), json!([selection]).to_string()).unwrap();
+    let command = [
+        "interactive",
+        "--lead-notes",
+        "selection.json",
+        "coordinate",
+        "project",
+        "memory",
+        "p14-memory",
+        "Notes",
+        "test.js",
+    ];
+    assert_eq!(cli(&command)["id"], 1);
+    assert_eq!(cli(&command)["replayed"], true);
+    wait_gate(&h, 1, "plan");
+    let budget = cli(&["context-budget", "1"]);
+    assert_eq!(budget["status"], "ready");
+    assert_eq!(budget["included_note_ids"], json!([1]));
+    assert_eq!(budget["lead_notes"], json!([selection]));
+    daemon
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p14_memory_lead_only_and_reviewed_draft() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let _daemon = p14_job(&home);
+    let cli =
+        |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(&home, args)).unwrap() };
+    cli(&["chat", "1", "first", "Tiếp tục 🧭"]);
+    let history = wait_conversation(&h, 1, 1);
+    let budget = cli(&["context-budget", "1"]);
+    assert_eq!(
+        history["items"][0]["answer"],
+        format!("remembered-14 {}", budget["serialized_bytes"])
+    );
+    assert_eq!(
+        budget["sections"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|v| v.as_u64().unwrap())
+            .sum::<u64>(),
+        budget["serialized_bytes"]
+    );
+    cli(&["draft-summary", "1", "draft"]);
+    let history = wait_conversation(&h, 1, 2);
+    assert_eq!(history["items"][1]["answer"], "Reviewed draft");
+    let budget = cli(&["context-budget", "1"]);
+    assert_eq!(budget["included_message_ids"], json!([1]));
+    assert_eq!(budget["message_id"], 2);
+    assert_eq!(
+        cli(&["memory", "project"])["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    cli(&["approve-plan", "1", "1"]);
+    p12_wait(&h, 1, "awaiting_human");
+    assert_eq!(cli(&["graph", "1"])["revision"], 1);
+    for method in [
+        "run",
+        "graph",
+        "agents",
+        "handoff",
+        "timeline",
+        "changes",
+        "context_budget",
+    ] {
+        let value = request(&h, method, json!({"id":1})).unwrap();
+        assert!(!value.to_string().contains("ReviewSecret-14"), "{method}");
+    }
+    let db = rusqlite::Connection::open(h.join("core.sqlite3")).unwrap();
+    for sql in [
+        "SELECT count(*) FROM events WHERE message LIKE '%ReviewSecret-14%'",
+        "SELECT count(*) FROM runs WHERE job LIKE '%ReviewSecret-14%'",
+        "SELECT count(*) FROM note_receipts WHERE request_digest LIKE '%ReviewSecret-14%'",
+    ] {
+        assert_eq!(db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p14_memory_revocation_blocks_chat_and_recovery() {
+    for delete in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let h = home.join("state");
+        let daemon = p14_job(&home);
+        let cli =
+            |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(&home, args)).unwrap() };
+        if delete {
+            cli(&["forget-note", "project", "1", "1", "forget"]);
+        } else {
+            request(&h,"save_note",json!({"project":home.join("project"),"id":1,"version":1,"body":"revised","key":"edit"})).unwrap();
+        }
+        cli(&["chat", "1", "question", "revoked"]);
+        assert_eq!(wait_conversation(&h, 1, 1)["items"][0]["state"], "failed");
+        assert_eq!(cli(&["context-budget", "1"])["status"], "selection_changed");
+        drop(daemon);
+        let _restart = start_recovery_daemon(&home);
+        assert_eq!(cli(&["recovery-status", "1"])["state"], "inputs_changed");
+        assert!(request(&h, "recover", json!({"id":1,"key":"child"})).is_err());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p14_memory_restart_unchanged_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    drop(p14_job(&home));
+    let _restart = start_recovery_daemon(&home);
+    assert_eq!(
+        request(&h, "recovery_status", json!({"id":1})).unwrap()["state"],
+        "available"
+    );
+    request(&h, "recover", json!({"id":1,"key":"child"})).unwrap();
+    wait_gate(&h, 2, "plan");
+    request(&h, "approve_plan", json!({"id":2,"version":1})).unwrap();
+    p12_wait(&h, 2, "awaiting_human");
+    assert_eq!(
+        request(&h, "context_budget", json!({"id":2})).unwrap()["included_note_ids"],
+        json!([1])
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p14_memory_blocks_note_echo_into_tool_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let _daemon = p12_fixture(&home, "plugin_json");
+    let note = request(
+        &h,
+        "save_note",
+        json!({"project":home.join("project"),"key":"private","body":"private-tool-value"}),
+    )
+    .unwrap();
+    let team: Value =
+        serde_json::from_slice(&std::fs::read(home.join("team.json")).unwrap()).unwrap();
+    let job = json!({"project":home.join("project"),"team":team,"key":"test","goal":"p14-tool",
+        "interactive":true,"coordinated":true,"local_tools":true,"rehearsal":false,"test":"test.js",
+        "lead_notes":[{"id":note["id"],"version":1,"digest":note["digest"]}]});
+    request(&h, "start", job).unwrap();
+    p12_wait(&h, 1, "failed");
+    assert!(
+        request(&h, "run", json!({"id":1})).unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("copied a private note")
+    );
+    assert!(
+        request(&h, "tools", json!({"id":1})).unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !request(&h, "handoff", json!({"id":1}))
+            .unwrap()
+            .to_string()
+            .contains("private-tool-value")
+    );
+}

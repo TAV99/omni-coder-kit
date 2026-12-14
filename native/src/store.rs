@@ -3,6 +3,7 @@ use crate::{Agent, label, validate_team, workspace};
 mod activity;
 mod agents;
 mod conversation;
+pub(crate) mod memory;
 mod questions;
 pub(crate) mod quota;
 mod replan;
@@ -33,6 +34,8 @@ pub(crate) struct Job {
     pub local_tools: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structural_replans: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lead_notes: Vec<crate::memory::Selection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,7 +55,7 @@ pub(crate) struct Launch {
 }
 pub(crate) enum Started {
     Existing(i64),
-    New(Launch),
+    New(Box<Launch>),
 }
 
 pub(crate) struct Store(Connection);
@@ -308,7 +311,7 @@ impl Store {
     pub fn open(home: &Path) -> Result<Self> {
         let mut db = Connection::open(home.join("core.sqlite3"))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version <= 2, "Unsupported database version {version}");
+        ensure!(version <= 3, "Unsupported database version {version}");
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;",
         )?;
@@ -323,15 +326,20 @@ impl Store {
        seq INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), phase TEXT NOT NULL, agent TEXT NOT NULL,
        message TEXT NOT NULL, at INTEGER NOT NULL DEFAULT(unixepoch()));
     CREATE INDEX IF NOT EXISTS project_history ON runs(project,id);
-    CREATE INDEX IF NOT EXISTS run_events ON events(run_id,seq);
-    PRAGMA user_version=2;")?;
+    CREATE INDEX IF NOT EXISTS run_events ON events(run_id,seq);")?;
         if version < 2 {
             tx.execute_batch("ALTER TABLE events ADD COLUMN kind TEXT NOT NULL DEFAULT 'activity';
             DROP INDEX IF EXISTS active_project;
             CREATE UNIQUE INDEX active_project ON runs(project) WHERE status IN ('running','paused','cancelling');")?;
         }
+        if version < 3 {
+            memory::migrate(&tx)?;
+        }
         tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','interrupted',?1 FROM runs WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
         tx.execute("UPDATE runs SET status='interrupted', error=?1,finished=unixepoch() WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
+        if version < 3 {
+            tx.pragma_update(None, "user_version", 3)?;
+        }
         tx.commit()?;
         Ok(Self(db))
     }
@@ -400,6 +408,13 @@ impl Store {
         ensure!(
             label(&job.key),
             "Provide a unique request key using letters, numbers, spaces, _ or -"
+        );
+        ensure!(
+            job.lead_notes.is_empty()
+                || (!job.rehearsal
+                    && !job.allow_paid
+                    && job.team.iter().all(|a| a.connection == "cli")),
+            "Lead notes require live CLI-only execution"
         );
         let raw = serde_json::to_string(&job)?;
         let existing: Option<(i64, String)> = self
@@ -470,6 +485,7 @@ impl Store {
             } else if resume.is_none()
                 && job.coordinated
                 && prev.team == job.team
+                && prev.lead_notes == job.lead_notes
                 && !prev.share_handoff
                 && !self
                     .0
@@ -487,6 +503,7 @@ impl Store {
             ensure!(!job.share_handoff, "Handoff requires a parent run");
         }
         let tx = self.0.transaction()?;
+        memory::resolve(&tx, &job.project, &job.lead_notes)?;
         tx.execute("INSERT INTO runs(key,project,job,parent,status,phase) VALUES(?1,?2,?3,?4,'running','think')",
         params![job.key,job.project.to_str(),raw,job.parent]).context("Cannot start another run on this project while one is active")?;
         let id = tx.last_insert_rowid();
@@ -499,6 +516,10 @@ impl Store {
             "INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','started',?2)",
             (id, mode),
         )?;
+        if !job.lead_notes.is_empty() {
+            tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','lead_notes_selected',?2)",
+                (id,json!({"lead_notes":job.lead_notes}).to_string()))?;
+        }
         if job.share_handoff {
             tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','handoff','Previous activity shared with the new Lead by request.')",[id])?;
         }
@@ -507,17 +528,17 @@ impl Store {
                 (id,json!({"parent":job.parent,"source":source}).to_string()))?;
         }
         tx.commit()?;
-        Ok(Started::New(Launch {
+        Ok(Started::New(Box::new(Launch {
             id,
             job,
             handoff,
             resume,
-        }))
+        })))
     }
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -801,6 +822,7 @@ mod tests {
                     interactive: false,
                     interactive_questions: false,
                     structural_replans: false,
+                    lead_notes: Vec::new(),
                     local_tools: false,
                     manual_recovery: false,
                     key: key.into(),

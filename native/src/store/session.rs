@@ -133,6 +133,10 @@ impl Store {
             return Ok(result);
         }
 
+        if super::memory::resolve(&self.0, &result.job.project, &result.job.lead_notes).is_err() {
+            result.status.state = State::InputsChanged;
+            return Ok(result);
+        }
         let mut stmt = self.0.prepare(
             "SELECT kind,message FROM events WHERE run_id=?1 AND kind IN (
             'question_opened','session_recovered','session_plan','awaiting_input','plan_change_requested','plan_approved',

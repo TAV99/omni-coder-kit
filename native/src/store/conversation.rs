@@ -97,13 +97,29 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT seq,phase,agent,kind,message,at FROM events
                  WHERE run_id=?1 AND seq<=?2 AND kind IN (
-                   'lead_message','lead_delivered','lead_answer','lead_answer_failed',
+                   'context_budget','lead_message','lead_delivered','lead_answer','lead_answer_failed',
                    'failed','cancelled','interrupted','awaiting_human')
                  ORDER BY seq",
             )?;
             let mut rows = stmt.query((q.id, through))?;
             while let Some(row) = rows.next()? {
                 let kind: String = row.get(3)?;
+                if kind == "context_budget" {
+                    let budget: Value = serde_json::from_str(&row.get::<_, String>(4)?)?;
+                    if let Some(id) = budget["message_id"].as_u64()
+                        && let Some(item) = items.get_mut(&(id as u32))
+                    {
+                        ensure!(
+                            row.get::<_, String>(2)? == "Core" && item.state == "delivered",
+                            "Invalid advisory budget"
+                        );
+                        item.context_message_ids = Some(serde_json::from_value(
+                            budget["included_message_ids"].clone(),
+                        )?);
+                        item.updated_seq = row.get(0)?;
+                    }
+                    continue;
+                }
                 if !kind.starts_with("lead_") {
                     closed_at = Some(row.get(0)?);
                     continue;

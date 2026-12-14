@@ -45,6 +45,7 @@ rpc_methods! {
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
+    ContextBudget => "v1.context_budget", Memory => "v1.memory", SaveNote => "v1.save_note", ForgetNote => "v1.forget_note",
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
@@ -120,14 +121,12 @@ struct Preset {
 }
 
 fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
-    let Launch {
-        id,
-        job,
-        handoff,
-        resume,
-    } = launch;
-    let interactive = shared.lock().unwrap().active[&id].interactive.clone();
-    let quota = shared.lock().unwrap().active[&id].quota.clone();
+    let id = launch.id;
+    let (home, interactive, quota) = {
+        let state = shared.lock().unwrap();
+        let c = &state.active[&id];
+        (state.home.clone(), c.interactive.clone(), c.quota.clone())
+    };
     let event_failed = AtomicBool::new(false);
     let emit = |phase: &str, name: &str, kind: &str, message: &str| {
         let mut state = shared.lock().unwrap();
@@ -165,11 +164,10 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         engine::run_job(
-            &job,
+            launch,
+            &home,
             &cancel,
             &emit,
-            &handoff,
-            resume,
             interactive.as_deref(),
             &quota,
         )
@@ -214,6 +212,14 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::ContextBudget => state.db.context_budget(from_value::<RunQuery>(params)?.id),
+        Method::Memory => state.db.memory(from_value(params)?),
+        Method::SaveNote => state
+            .db
+            .mutate_note(crate::store::memory::Mutation::Save(from_value(params)?)),
+        Method::ForgetNote => state
+            .db
+            .mutate_note(crate::store::memory::Mutation::Forget(from_value(params)?)),
         Method::Tools => {
             let query: RunQuery = from_value(params)?;
             let id = query.id;
@@ -564,7 +570,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             };
             let launch = match started {
                 Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
-                Started::New(launch) => launch,
+                Started::New(launch) => *launch,
             };
             let id = launch.id;
             let flag = Arc::new(AtomicBool::new(false));

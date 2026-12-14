@@ -37,6 +37,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
             interactive: false,
             interactive_questions: false,
             structural_replans: false,
+            lead_notes: Vec::new(),
             local_tools: false,
             manual_recovery: false,
             key: mode.into(),
@@ -59,6 +60,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
             &root,
             Brief {
                 quota: None,
+                source: None,
                 interactive: None,
                 coordinated: true,
                 goal: "sum",
@@ -145,6 +147,7 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
         interactive: false,
         interactive_questions: false,
         structural_replans: false,
+        lead_notes: Vec::new(),
         local_tools: false,
         manual_recovery: false,
         key: "parent".into(),
@@ -195,8 +198,10 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
         panic!()
     };
     let events = Mutex::new(Vec::new());
+    let last_id = last.id;
     let result = run_job(
-        &last.job,
+        *last,
+        home.path(),
         &AtomicBool::new(false),
         &|p, a, k, m| {
             events
@@ -204,8 +209,6 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
                 .unwrap()
                 .push((p.to_owned(), a.to_owned(), k.to_owned(), m.to_owned()))
         },
-        "",
-        last.resume,
         None,
         &std::sync::Arc::default(),
     );
@@ -215,8 +218,8 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
         2
     );
     for (p, a, k, m) in events {
-        db.update(last.id, &p, &a, &k, &m).unwrap();
+        db.update(last_id, &p, &a, &k, &m).unwrap();
     }
-    db.finish(last.id, result).unwrap();
-    assert_eq!(db.run(last.id).unwrap()["status"], "awaiting_human");
+    db.finish(last_id, result).unwrap();
+    assert_eq!(db.run(last_id).unwrap()["status"], "awaiting_human");
 }

@@ -1,6 +1,6 @@
 # P14 · Memory & Context Optimization Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Rust Core and CLI implemented on 2026-12-14. See [the delivered contract](../IPC.md#p14-project-memory-and-context-budgets). Desktop verification remains separate.
 
 **Goal** — Let users select durable project notes, inspect their origin and understand how much context reaches the Lead.
 
@@ -50,7 +50,7 @@ PRAGMA user_version=3;
 
 Receipts survive deletion without copying note bodies. For saves, retain the resulting digest and version in the receipt. For deletion, record the removed version and a null result digest. Use the same canonical typed request when recognizing a retry. Insert or change a note and its receipt atomically. Match the canonical project, note ID and expected version on update and delete. Refuse stale writers. Verify any supplied origin run belongs to that project. Never derive a note from an unapproved assistant response. Screen input with `context::check_text` and reject blank text or more than 2048 UTF-8 bytes per note.
 
-## Proposed IPC and CLI
+## IPC and CLI
 
 ```sh
 omni-core memory /private/tmp/demo
@@ -78,16 +78,16 @@ Resolve selections by project and exact digest. Store references and digests in 
 
 ### 1. Migrate and isolate projects
 
-- [ ] Add `p14_memory_migration` in `src/store/memory.rs` using v2 fixtures for a completed run, a pending run and a preset. Run `cargo test --locked --lib p14_memory` before migration. Confirm missing schema, then test fresh creation, repeat open, failed migration rollback and future-version refusal.
-- [ ] Implement transactional SQL and bound CRUD parameters. Canonicalize the project, reject moved paths, validate the origin, compare versions and deduplicate by key. Never reuse deleted IDs. Verify the old job JSON, events and candidate digests remain identical apart from normal interruption handling.
-- [ ] Add `p14_memory_isolation` to `tests/lifecycle.rs`. Register methods in `src/service.rs` and commands in `src/bin/core.rs`. Reject cross-project references even for two identically named folders. Run `cargo test --locked p14_memory`.
+- [x] Add `p14_memory_migration` in `src/store/memory.rs` using v2 fixtures for a completed run, a pending run and a preset. Run `cargo test --locked --lib p14_memory` before migration. Confirm missing schema, then test fresh creation, repeat open, failed migration rollback and future-version refusal.
+- [x] Implement transactional SQL and bound CRUD parameters. Canonicalize the project, reject moved paths, validate the origin, compare versions and deduplicate by key. Never reuse deleted IDs. Verify the old job JSON, events and candidate digests remain identical apart from normal interruption handling.
+- [x] Add `p14_memory_isolation` to `tests/lifecycle.rs`. Register methods in `src/service.rs` and commands in `src/bin/core.rs`. Reject cross-project references even for two identically named folders. Run `cargo test --locked p14_memory`.
 
 ### 2. Budget actual prompt inputs
 
-- [ ] Add `p14_memory_budget` in `src/memory.rs`. Cover Vietnamese text, multi-byte emoji, JSON escaping, excessive goals, a revoked note, and a fallback with a smaller supported context. Verify failure before integrating prompt construction.
-- [ ] In `src/engine_session.rs` bind selected note IDs, versions and digests to the snapshot. In `src/engine.rs` and `src/conversation.rs` reserve mandatory policy, goal and scoped inputs first. Add the requested notes and newest complete exchanges in deterministic order. Refuse a mandatory section that cannot fit. Never silently truncate grants or code.
-- [ ] Measure the actual serialized prompt against the current 256 KiB provider ceiling. Retain P7's 12-pair and 32 KiB history bounds unless a stricter budget applies. Report a labeled estimate when a model-specific count is unavailable. Produce a user-reviewable summary draft only on explicit request using a P7 advisory turn. Save only the reviewed text.
-- [ ] Recheck note versions before a new Lead turn and P6 recovery. Stop using changed or deleted selections. Require a new selection before another dependent turn. Keep a run that already started a provider call from claiming that transmitted data was erased. Repeat the focused suite and `cargo test --locked conversation`.
+- [x] Add `p14_memory_budget` in `src/memory.rs`. Cover Vietnamese text, multi-byte emoji, JSON escaping, excessive goals, a revoked note, and a fallback with a smaller supported context. Verify failure before integrating prompt construction.
+- [x] In `src/engine_session.rs` bind selected note IDs, versions and digests to the snapshot. In `src/engine.rs` and `src/conversation.rs` reserve mandatory policy, goal and scoped inputs first. Add the requested notes and newest complete exchanges in deterministic order. Refuse a mandatory section that cannot fit. Never silently truncate grants or code.
+- [x] Measure the actual serialized prompt against the current 256 KiB provider ceiling. Retain P7's 12-pair and 32 KiB history bounds unless a stricter budget applies. Report a labeled estimate when a model-specific count is unavailable. Produce a user-reviewable summary draft only on explicit request using a P7 advisory turn. Save only the reviewed text.
+- [x] Recheck note versions before a new Lead turn and P6 recovery. Stop using changed or deleted selections. Require a new selection before another dependent turn. Keep a run that already started a provider call from claiming that transmitted data was erased. Repeat the focused suite and `cargo test --locked conversation`.
 
 Example migration assertions against the upgraded test connection `db`
 
@@ -109,15 +109,21 @@ assert_eq!(failures, 0);
 | Oversized context or unknown tokenizer | Deterministic exclusions and labeled estimates. Mandatory overflow blocks before a CLI call. |
 | Worker, reviewer, tool and support export snapshots | No curated body is injected into those inputs or logs. |
 
+## Implementation evidence
+
+The initial migration test exposed the missing v3 schema and rollback handling. The old release created a disposable v2 store. A consistent backup restored and reopened under that release. The new release upgraded a copy twice without duplicating historical data. The previous daemon refused the upgraded store. The delivered migration also uses memory_projects to bind a canonical path to its directory identity. See [storage](../src/store/memory.rs) for the final SQL.
+
+The focused `p14_memory` suite passed 3 library and 5 lifecycle tests. The `conversation` filter passed 5 tests. The full rerun passed 175 tests including ignored probes. Formatting, Clippy, release build and the offline CLI smoke exercise passed. One P12 runner probe timed out on the first full run and passed unchanged on its own and in the rerun. The release exercised a real Node test with scripted CLI actors. Live token usage and SwiftUI behavior remain unverified. See [P14](../P14.md) for retention, prompt budgets and desktop handoff.
+
 ## SwiftUI requirements and prompt
 
 > Work only in OmniKit. Add project-scoped memory management with explicit Save, Edit, Forget and origin links. Show the selected note versions in New Run. Show estimated versus exact usage, omitted items and a plain explanation of history retention. Require review before saving a generated summary. Never auto-select a different project's notes. Handle deletion, stale versions and changed recovery inputs. Hide unavailable capabilities. Leave Rust unchanged.
 
 ## Definition of Done
 
-- [ ] Migration and rollback evidence, deterministic prompt budgets and role isolation pass with disposable stores. Old clients can still submit unchanged jobs.
-- [ ] Publish schema compatibility, consent, retention and budgeting examples in `IPC.md` and `P14.md`.
+- [x] Migration and rollback evidence, deterministic prompt budgets and role isolation pass with disposable stores. Old clients can still submit unchanged jobs.
+- [x] Publish schema compatibility, consent, retention and budgeting examples in `IPC.md` and `P14.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P13](P13-advanced-replanning.md) ← [Roadmap](../ROADMAP.md) → [P15](P15-e2e-testing.md)

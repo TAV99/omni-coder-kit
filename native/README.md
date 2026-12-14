@@ -1,8 +1,10 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p13) for the P8–P16 implementation plans.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p14) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
+
+[P14 Project memory](P14.md) adds reviewed project notes, explicit Lead selections, summary drafts and prompt budgets. **Before starting this release on an existing store**, follow the [SQLite v3 backup and restore instructions](P14.md#upgrade-and-restore). The upgrade runs at daemon startup.
 
 [P13 Advanced Dynamic Replanning](P13.md) lets an interactive Lead propose splits, merges and replacements of unfinished tasks. Inspect each graph diff and approve or reject it from the CLI.
 

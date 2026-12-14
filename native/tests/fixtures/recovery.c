@@ -72,6 +72,27 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+    if (strstr(prompt,"p14-tool")) {
+        if (!strstr(prompt,"private-tool-value")) return 33;
+        reply("{\"tool_request\":{\"adapter\":\"docs-local\",\"operation\":\"search\",\"arguments\":{\"query\":\"search private-tool-value\"}}}",1);
+        return 0;
+    }
+    if (strstr(prompt,"p14-memory")) {
+        int advice=strstr(prompt,"advice only")!=NULL;
+        int lead=advice || strstr(prompt,"Design the dependency graph") || strstr(prompt,"Replan the unfinished");
+        if ((strstr(prompt,"ReviewSecret-14")!=NULL) != lead || strstr(prompt,"unselected-14")) return 31;
+        if (advice) {
+            if (strstr(prompt,"Draft a concise project note")) {
+                if (!strstr(prompt,"remembered-14")) return 32;
+                reply("Reviewed draft",1);
+            } else {
+                char count[80];
+                snprintf(count,sizeof(count),"remembered-14 %zu",n);
+                reply(count,1);
+            }
+            return 0;
+        }
+    }
     if (strstr(prompt,"p13-")) return structural(prompt,argv[0]);
     if (strstr(prompt,"p12-") && (strstr(prompt,"Assign one distinct") || strstr(prompt,"Design the dependency graph"))) {
         if (strstr(prompt,"p12-clarify") && !strstr(prompt,"\"answers\"")) {

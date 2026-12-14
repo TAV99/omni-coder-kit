@@ -606,6 +606,7 @@ mod tests {
             interactive: false,
             interactive_questions: false,
             structural_replans: false,
+            lead_notes: Vec::new(),
             local_tools: false,
             manual_recovery: false,
             project: project.clone(),

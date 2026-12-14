@@ -10,7 +10,7 @@
 
 ## Global constraints and dependencies
 
-Requires [P15 evidence](P15-e2e-testing.md), [P14 migration fixtures](P14-memory-context.md) and the corresponding macOS client artifact. A Rust-only build can pass its own gate while the combined release stays blocked. Scope covers macOS only. No automatic publication, paid prompts or real customer data.
+Requires combined [P15A, P15B and P15C evidence](P15-e2e-testing.md), [P14 migration fixtures](P14-memory-context.md) and the corresponding macOS client artifact. A Rust-only build can pass its own gate while the combined release stays blocked. Scope covers macOS only. No automatic publication, paid prompts or real customer data.
 
 Use the [architecture rules](../ARCHITECTURE.md#shared-implementation-rules-for-the-plans) and [current IPC contract](../IPC.md). Paths and commands start in `native/`. Keep provider access CLI-only. The Rust task owner leaves the SwiftUI worktree untouched.
 

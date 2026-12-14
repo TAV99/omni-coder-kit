@@ -3,6 +3,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 mod extensions;
+mod memory;
 mod routes;
 pub use routes::FallbackCli;
 

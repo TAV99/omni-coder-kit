@@ -38,6 +38,10 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| memory | project, before?, limit? | [P14](#p14-project-memory-and-context-budgets) private project notes |
+| save_note | project, key, body, origin_run?, id?, version? | Create or replace one reviewed note |
+| forget_note | project, id, version, key | Versioned deletion receipt |
+| context_budget | id | Latest Lead prompt budget and omissions |
 | propose_replan | id, key, text | [P13](#p13-structural-replans) keyed change request |
 | replan | id, request_id | Private proposal and current state |
 | decide_replan | id, request_id, version, decision, key | Keyed accept or reject receipt and effective graph version |
@@ -446,7 +450,7 @@ The cursor freezes message state only. The run status and can_send reflect the c
 | failed | Safe error text saved, excluded from later context |
 | undelivered | Run ended or was interrupted without a reply. A non-null delivered_at records an earlier delivery attempt. |
 
-The lead_delivered event includes context_message_ids, the prior exchange IDs used for that prompt. Legacy or pending rows can have null. Rehearsal uses no model and reports an empty list. The Lead receives up to 12 recent successful exchanges within 32 KiB of encoded history, the goal, stage, latest proposed plan and current question. Only advisory Lead calls use this context. A new run starts empty. See the [P7 guide and SwiftUI prompt](P7.md).
+The lead_delivered event includes context_message_ids for the first attempt. Use the conversation projection for the last [P14 budget](#latest-lead-budget) after provider fallback. Legacy or pending rows can have null. Rehearsal uses no model and reports an empty list. The Lead receives up to 12 recent successful exchanges within 32 KiB of encoded history, the goal, stage, latest proposed plan and current question. Only advisory Lead calls use this context. A new run starts empty. See the [P7 guide and SwiftUI prompt](P7.md).
 
 ## P8 interactive questions
 
@@ -520,7 +524,7 @@ Reasons and observation outcomes use safe classifications. No card includes code
 
 ## P10 live replies and steering
 
-Discover v1.reply_preview, v1.steer and v1.decide_steering. These are additive methods on schema v2. No new Job flag is required. Requesting steering explicitly opts into that decision gate.
+Discover v1.reply_preview, v1.steer and v1.decide_steering. These methods were introduced on schema v2. No new Job flag is required. Requesting steering explicitly opts into that decision gate.
 
 ### Reply preview
 
@@ -599,7 +603,7 @@ Waits retain the project lock and active capacity. Check reset wall time and mon
 
 ## P12 local tool grants
 
-Negotiate `v1.tools`, `v1.tool_request` and `v1.decide_tool` before including `local_tools: true` in a Job. This optional boolean defaults to false and is omitted when false. It requires interactive true, rehearsal false, allow_paid false and CLI connections only. Only the Lead can request a lookup during planning. Both independent and coordinated plans support the gate. The SQLite schema remains v2.
+Negotiate `v1.tools`, `v1.tool_request` and `v1.decide_tool` before including `local_tools: true` in a Job. This optional boolean defaults to false and is omitted when false. It requires interactive true, rehearsal false, allow_paid false and CLI connections only. Only the Lead can request a lookup during planning. Both independent and coordinated plans support the gate. P12 was introduced on schema v2.
 
 ### Discover and inspect
 
@@ -651,7 +655,7 @@ Only validated, bounded untrusted excerpts enter the next Lead planning turns. W
 
 ## P13 structural replans
 
-Negotiate all three methods before sending `structural_replans: true` on `v1.start`. This optional Job boolean defaults to false and is omitted when false. It requires a live interactive, coordinated, CLI-only development job with a test. The database stays at schema v2. A regular retry must opt in again.
+Negotiate all three methods before sending `structural_replans: true` on `v1.start`. This optional Job boolean defaults to false and is omitted when false. It requires a live interactive, coordinated, CLI-only development job with a test. P13 was introduced on schema v2. A regular retry must opt in again.
 
 On an opted-in run, `graph.graph_version` starts at 1 once the graph exists. Up to two accepted structural changes advance it to 2 and 3. Keep this separate from plan version, provider recovery revision, task attempt, workspace attempt and correction budget. The version in a structural gate equals the base graph version. Multiple requests can share a version after rejection. Match run ID, request ID and version together.
 
@@ -686,3 +690,54 @@ Core journals `replan_requested`, `replan_proposed`, `replan_applied`, `replan_r
 On approval, Core atomically writes the human decision, proposal and base digests, lineage, new version and new task declarations before dispatch. P9 keeps the original card IDs and records each worker card's first `graph_version`. A replaced card has `status:"replaced"` and `replaced_by`. Successor cards use IDs like `worker:b1:v2` with `replaces`. Refresh graph, snapshot and agents together. Start a new pinned page sequence to see the new version.
 
 P6 recovery rebuilds the effective graph, rechecks inputs and requires new plan approval in the child. An ordinary retry after an applied replan starts fresh. See [P13](P13.md) for the CLI flow, recovery constraints and SwiftUI prompt.
+
+## P14 project memory and context budgets
+
+Negotiate `v1.memory`, `v1.save_note`, `v1.forget_note` and `v1.context_budget` through health. Protocol v1 continues. The daemon upgrades SQLite to schema v3 in one transaction. See the [upgrade and recovery guide](P14.md#upgrade-and-restore). Use a canonical absolute project directory. Core binds the path to its filesystem device and inode on the first successful save. A missing, moved or replaced directory requires attention before accessing its old notes.
+
+### Reviewed notes
+
+| Method | Required fields | Optional fields | Result |
+| --- | --- | --- | --- |
+| `v1.memory` | project | before, limit | project, items, has_more, next_before |
+| `v1.save_note` | project, key, body | origin_run, id, version | id, version, digest, operation, replayed |
+| `v1.forget_note` | project, id, version, key | | Same receipt with operation forget and null digest |
+| `v1.context_budget` | id | | Latest Lead attempt metadata for this run |
+
+List items include `id,version,body,digest,origin_run,updated_at`. Origin is nullable. Timestamps are UTC Unix seconds. Sort by descending creation ID. Limit defaults to 16 and accepts 1–32. Pass `next_before` as an exclusive positive ID when `has_more` is true. Updates keep the original ID. Refresh after a mutation.
+
+Send a nonblank, credential-screened body of at most 2048 UTF-8 bytes without NUL. Create by omitting both ID and version. Update by including both and supplying the full reviewed body. Supply the same-project origin run to retain a link on update. Omission clears the link. Versions begin at 1 and increment on every successful update. The digest is lowercase SHA-256 of the exact UTF-8 body. Delete requires the current version and returns the removed version. IDs are never recycled.
+
+```json
+{"jsonrpc":"2.0","id":80,"method":"v1.save_note","params":{"project":"/private/tmp/demo","key":"save-17","body":"Use cart for a checkout in progress.","origin_run":17}}
+```
+
+Each project has one mutation key namespace. Persist the original request and a fresh label key before sending. An exact typed replay returns the original receipt with `replayed:true` even after deletion. It never reapplies the edit. Reusing a key for another command, a stale version, an invalid origin or an unknown note fails. Refresh before resolving conflicts.
+
+### Explicit selection and retention
+
+On `v1.start` pass optional `lead_notes` in priority order. The array contains up to eight distinct references with exactly `id,version,digest`. Omit the field when empty. Existing job serialization is unchanged. Only live CLI-only jobs may select notes. Interactive mode is required for chat. Selection does not grant tools, file access or extra worker roles.
+
+```json
+{"lead_notes":[{"id":12,"version":2,"digest":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
+```
+
+Copy the precise values from the reviewed list. Core validates the project, stored text hash and version at submission and before each Lead attempt, including fallback and quota retry. A stale selection blocks the dependent call. P6 reports `inputs_changed` if the selection no longer matches. A new job must explicitly choose notes again. P6 recovery retains the original selection when valid. Both session and graph fingerprints include the ordered references.
+
+The frozen Job and `lead_notes_selected` journal entry carry references. Only the private list returns curated text. Mutation receipts store digests and outcomes. Deletion removes the curated copy. Earlier provider transmissions, existing exchanges, backups and independent copies are outside that operation. Use a normal keyed P7 chat request for an explicit summary draft. Only a separate human-reviewed save writes a note.
+
+### Latest Lead budget
+
+`v1.context_budget` returns `id,lead_notes,status`. Status `unavailable` means no budget has been recorded. Other states include `seq,phase,message_id`, included IDs and omissions. The message ID is null outside chat. The latest `context_budget` event describes an attempted prompt. Delivery, provider success and settlement are recorded separately. The response never contains the prompt.
+
+- `ready` reports the selected provider, limit, prompt and serialized byte counts, a section breakdown and a labeled token estimate. An AGY turn includes its JSON envelope and trailing newline in transport bytes. A fallback recomputes the budget for its actual encoding.
+- `mandatory_overflow` reports the oversized mandatory input. No CLI is invoked for that attempt. The policy, scoped inputs and current task including the goal cannot be truncated.
+- `selection_changed` blocks dispatch when exact references cannot be resolved. Budget size fields may be absent. Refresh the notes and start a new job with a reviewed selection.
+
+An example response for a CLI with plain text input follows.
+
+```json
+{"id":17,"seq":42,"phase":"plan","message_id":4,"status":"ready","provider":"codex","lead_notes":[],"limit_bytes":262144,"prompt_bytes":3200,"serialized_bytes":3200,"sections":{"policy":400,"scoped_inputs":1000,"task_and_goal":1200,"notes":0,"history":600,"transport":0},"included_note_ids":[],"included_message_ids":[2,3],"omitted":[{"message_id":1,"reason":"history_bytes"}],"estimated_tokens":800,"estimator":"utf8_bytes_div_4_ceiling"}
+```
+
+Section counts are UTF-8 bytes. The first five sum to prompt_bytes. Adding transport gives serialized_bytes. The estimate rounds prompt bytes divided by four up to an integer. It is approximate and carries no provider billing or remaining quota guarantee. After mandatory input, Core tries complete notes in selection order, then the newest contiguous suffix of up to 12 completed advisory exchanges within 32 KiB of encoded P7 history. Omissions carry a note_id or message_id with reason `byte_limit`, `history_bytes`, `pair_limit` or `selection_unavailable`. The first chat attempt supplies `lead_delivered.context_message_ids`. The conversation projection updates it to reflect any later fallback attempt.

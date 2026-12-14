@@ -31,6 +31,7 @@ pub(super) fn prepare<'a>(
     team: &'a [Agent],
     test: Option<&str>,
     cancelled: &AtomicBool,
+    notes: &[crate::memory::Selection],
 ) -> Result<Prepared<'a>> {
     let mut inputs = HashMap::new();
     for agent in team {
@@ -60,12 +61,24 @@ pub(super) fn prepare<'a>(
         hashes,
         base,
     ))?);
+    let digest = bind_notes(digest, notes)?;
     Ok(Prepared {
         inputs,
         manifest,
         workspace,
         digest,
     })
+}
+
+pub(super) fn bind_notes(base: String, notes: &[crate::memory::Selection]) -> Result<String> {
+    if notes.is_empty() {
+        return Ok(base);
+    }
+    Ok(workspace::hash(serde_json::to_vec(&(
+        "lead-notes-v1",
+        base,
+        notes,
+    ))?))
 }
 
 pub(crate) fn current_digest(job: &Job) -> Result<String> {
@@ -76,6 +89,7 @@ pub(crate) fn current_digest(job: &Job) -> Result<String> {
         &job.team,
         job.test.as_deref(),
         &AtomicBool::new(false),
+        &job.lead_notes,
     )?
     .digest)
 }

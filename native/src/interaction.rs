@@ -106,7 +106,12 @@ impl Interaction {
     pub fn can_chat(&self) -> bool {
         self.state.lock().unwrap().can_chat()
     }
-    pub fn prompt(&self, goal: &str, phase: &str, message: &Value) -> (String, Vec<Value>) {
+    pub fn prompt(
+        &self,
+        goal: &str,
+        phase: &str,
+        message: &Value,
+    ) -> (String, crate::memory::History) {
         self.state
             .lock()
             .unwrap()

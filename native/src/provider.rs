@@ -110,7 +110,7 @@ pub(crate) fn invoke_observed(
 ) -> Result<String> {
     ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
     ensure!(
-        !prompt.trim().is_empty() && prompt.len() <= 256 * 1024,
+        !prompt.trim().is_empty() && prompt.len() <= crate::memory::CEILING,
         "Prompt is empty or exceeds 256 KiB"
     );
     let provider = agent.provider.as_str();
@@ -329,13 +329,14 @@ fn cli_request_mode(
     if provider == "codex" {
         cmd.arg("-");
     }
+    Ok(cli_input(provider, prompt))
+}
+
+pub(crate) fn cli_input(provider: &str, prompt: &str) -> String {
     if provider == "agy" {
-        Ok(format!(
-            "{}\n",
-            json!({"event":"user","message":{"content":prompt}})
-        ))
+        format!("{}\n", json!({"event":"user","message":{"content":prompt}}))
     } else {
-        Ok(prompt.into())
+        prompt.into()
     }
 }
 

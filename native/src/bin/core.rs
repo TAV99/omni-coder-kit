@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use omni_native::{
     Agent,
-    client::{home, request},
+    client::{home, json_input, request},
     default_team,
     service::serve,
     validate_team,
@@ -40,6 +40,12 @@ const HELP: &str = r#"Omni Core · native workspace service
   history [--project PATH] [--before ID]     runs by project and exclusive cursor
   snapshot ID                                run, graph, role routes and active gate
   timeline ID [AFTER [THROUGH]]              recovery and progress without raw source
+  [interactive] --lead-notes FILE START...     opt into exact reviewed selections
+  context-budget ID                           latest Lead prompt size and omissions
+  draft-summary ID KEY                        ask for an advisory draft in chat
+  memory PROJECT [BEFORE [LIMIT]]             list reviewed notes, newest first
+  save-note PROJECT KEY FILE                  save reviewed note JSON
+  forget-note PROJECT ID VERSION KEY          delete an exact version
   template                                   print an editable default team
   save NAME FILE | teams | team NAME         store and inspect team presets
   rehearse PROJECT KEY GOAL [PRESET]         local simulation, no providers
@@ -133,18 +139,35 @@ fn watch(home: &Path, id: i64) -> Result<()> {
 fn main() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let interactive = args.first().is_some_and(|s| s == "interactive");
+    let mut notes = None;
     let mut manual = false;
     let mut questions = false;
     let mut tools = false;
     let mut structural = false;
     if interactive {
         args.remove(0);
+    }
+    if interactive || args.first().is_some_and(|s| s == "--lead-notes") {
         while args.first().is_some_and(|s| {
             matches!(
                 s.as_str(),
-                "--manual-recovery" | "--questions" | "--local-tools" | "--structural-replans"
+                "--manual-recovery"
+                    | "--questions"
+                    | "--local-tools"
+                    | "--structural-replans"
+                    | "--lead-notes"
             )
         }) {
+            if args[0] == "--lead-notes" {
+                ensure!(
+                    notes.is_none() && args.len() > 1,
+                    "Expected one selection file"
+                );
+                notes = Some(json_input(Path::new(&args[1]))?);
+                args.drain(..2);
+                continue;
+            }
+            ensure!(interactive, "Expected an interactive start");
             if args[0] == "--structural-replans" {
                 args.remove(0);
                 structural = true;
@@ -168,12 +191,17 @@ fn main() -> Result<()> {
                 s.as_str(),
                 "rehearse" | "live" | "develop" | "coordinate" | "retry"
             )),
-            "Expected an interactive start command"
+            "Expected a start command"
         );
     }
     let command = args.first().map(String::as_str).unwrap_or("help");
     let h = home()?;
     let call = |method: &str, mut params: Value| {
+        if method == "start"
+            && let Some(selections) = &notes
+        {
+            params["lead_notes"] = selections.clone();
+        }
         if method == "start" && interactive {
             params["interactive_questions"] = json!(questions);
             if structural {
@@ -200,6 +228,36 @@ fn main() -> Result<()> {
         }
         "serve" if args.len() == 1 => return serve(&h),
         "up" if args.len() == 1 => up(&h)?,
+        "context-budget" if args.len() == 2 => call("context_budget", json!({"id":number(1)?}))?,
+        "draft-summary" if args.len() == 3 => call(
+            "chat",
+            json!({"id":number(1)?,"key":arg(2)?,
+            "text":"Draft a concise project note for my review from this conversation. Include only confirmed decisions. Omit secrets and private note text. Do not save it."}),
+        )?,
+        "memory" if (2..=4).contains(&args.len()) => call(
+            "memory",
+            json!({
+                "project":fs::canonicalize(arg(1)?)?,
+                "before":args.get(2).map(|_|number(2)).transpose()?,
+                "limit":args.get(3).map(|_|number(3)).transpose()?
+            }),
+        )?,
+        "save-note" if args.len() == 4 => {
+            let mut p = json_input(Path::new(arg(3)?))?;
+            ensure!(
+                p.is_object() && p.get("project").is_none() && p.get("key").is_none(),
+                "Expected a note object without project or key"
+            );
+            p["project"] = json!(fs::canonicalize(arg(1)?)?);
+            p["key"] = json!(arg(2)?);
+            call("save_note", p)?
+        }
+        "forget-note" if args.len() == 5 => call(
+            "forget_note",
+            json!({
+                "project":fs::canonicalize(arg(1)?)?,"id":number(2)?,"version":number(3)?,"key":arg(4)?
+            }),
+        )?,
         "template" => json!(default_team()),
         "health" | "probe" | "teams" | "stop" if args.len() == 1 => call(command, json!({}))?,
         "extensions" | "pin-skills"

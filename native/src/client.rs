@@ -11,6 +11,19 @@ use std::{
 pub(crate) const MAX_REQUEST: usize = 256 * 1024;
 pub(crate) const MAX_RESPONSE: usize = 4 * 1024 * 1024;
 
+/// Decode a small CLI input with the same duplicate-key checks as the socket.
+pub fn json_input(path: &Path) -> Result<Value> {
+    let file = fs::File::open(path)?;
+    ensure!(file.metadata()?.is_file(), "Expected a regular JSON file");
+    let mut data = Vec::new();
+    file.take(MAX_REQUEST as u64 + 1).read_to_end(&mut data)?;
+    ensure!(
+        data.len() <= MAX_REQUEST,
+        "JSON file exceeds the request limit"
+    );
+    crate::strict_json::parse(&data)
+}
+
 pub fn home() -> Result<PathBuf> {
     let root = match env::var_os("OMNI_NATIVE_HOME") {
         Some(path) => PathBuf::from(path),
