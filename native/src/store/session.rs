@@ -127,7 +127,7 @@ impl Store {
 
         let mut stmt = self.0.prepare(
             "SELECT kind,message FROM events WHERE run_id=?1 AND kind IN (
-            'session_recovered','session_plan','awaiting_input','plan_change_requested','plan_approved',
+            'question_opened','session_recovered','session_plan','awaiting_input','plan_change_requested','plan_approved',
             'recovery_selected','correction_requested','workspace_opened','proposal','review_rejected')
             ORDER BY seq")?;
         let mut rows = stmt.query([id])?;
@@ -154,10 +154,14 @@ impl Store {
                         .as_str()
                         .map(str::to_owned)
                 }
-                "plan_change_requested" => {
+                "plan_change_requested" | "question_opened" => {
                     result.source = id;
                     result.resume.plan = None;
-                    result.status.pending_gate = None;
+                    result.status.pending_gate = if kind == "question_opened" {
+                        Some("clarification".into())
+                    } else {
+                        None
+                    };
                 }
                 "review_rejected" => {
                     result.status.state = State::RetryRequired;

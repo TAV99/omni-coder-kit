@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P8.** Read [architecture and decisions](ARCHITECTURE.md), the [roadmap and phase index](ROADMAP.md#remaining-sequence-after-p7) and the [Interactive Questions implementation plan](plans/P08-interactive-questions.md). P7 supplies multi-turn advisory chat. Begin P8 with the question validator and the existing plan gate. Each plan contains a separate SwiftUI prompt. The proposed contracts and CLI examples in `plans/` are design work only. Verify shipped behavior against [IPC.md](IPC.md) and the running service before connecting a client.
+**Next native milestone · P9.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Subagent Experience plan](plans/P09-subagent-experience.md). P8 is implemented in the working tree. Its live-provider behavior is unverified and SwiftUI is maintained separately.
+
+**P8 update.** Read [Interactive Questions](P8.md) and [IPC](IPC.md#p8-interactive-questions). Opt-in independent and DAG planners can request typed questions. Answers are validated and journaled before planning resumes. Restart preserves history and answer receipts. Pending clarification invalidates an older recovery plan. CLI doubles verify both planner paths without model prompts.
 
 **P7 update.** Read the [conversation guide and SwiftUI prompt](P7.md) and [IPC contract](IPC.md#p7-ai-lead-conversations). Interactive runs support multi-turn Lead advice, keyed sends and paged history. The CLI fixture checks context, delivery and isolation without live model prompts. P8 adds Lead-initiated questions. Chat cannot approve work or steer active tasks.
 
@@ -74,7 +76,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 114 passing tests across 83 library, 24 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 121 passing tests across 86 library, 28 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

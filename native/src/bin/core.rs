@@ -52,8 +52,10 @@ const HELP: &str = r#"Omni Core · native workspace service
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
-  interactive [--manual-recovery] START...   require approval for a new run or retry
+  interactive [--manual-recovery] [--questions] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
+  questions ID [THROUGH]                     read private clarification history
+  answer-questions ID QUESTION VERSION KEY FILE
   chat ID KEY TEXT                           queue one Lead message, safe to replay
   conversation ID [BEFORE [THROUGH]]         read the latest Lead exchanges
   send-lead-message ID TEXT                  legacy inbox, no replay protection
@@ -122,9 +124,18 @@ fn main() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     let interactive = args.first().is_some_and(|s| s == "interactive");
     let mut manual = false;
+    let mut questions = false;
     if interactive {
         args.remove(0);
-        if args.first().is_some_and(|s| s == "--manual-recovery") {
+        while args
+            .first()
+            .is_some_and(|s| matches!(s.as_str(), "--manual-recovery" | "--questions"))
+        {
+            if args[0] == "--questions" {
+                args.remove(0);
+                questions = true;
+                continue;
+            }
             args.remove(0);
             manual = true;
         }
@@ -140,6 +151,7 @@ fn main() -> Result<()> {
     let h = home()?;
     let call = |method: &str, mut params: Value| {
         if method == "start" && interactive {
+            params["interactive_questions"] = json!(questions);
             params["interactive"] = json!(true);
             params["manual_recovery"] = json!(manual);
         }
@@ -298,6 +310,31 @@ fn main() -> Result<()> {
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
         )?,
+        "questions" if (2..=3).contains(&args.len()) => {
+            let mut p = json!({"id":number(1)?});
+            if args.len() == 3 {
+                p["through"] = json!(number(2)?);
+            }
+            call("questions", p)?
+        }
+        "answer-questions" if args.len() == 6 => {
+            let path = Path::new(arg(5)?);
+            ensure!(
+                path.is_file() && path.metadata()?.len() <= 16384,
+                "Select an answers JSON file up to 16 KiB"
+            );
+            let value: Value = serde_json::from_slice(&fs::read(path)?)?;
+            ensure!(
+                value
+                    .as_object()
+                    .is_some_and(|o| o.len() == 1 && o.contains_key("answers")),
+                "Expected only answers"
+            );
+            call(
+                "answer_questions",
+                json!({"id":number(1)?,"question_id":arg(2)?,"version":number(3)?,"key":arg(4)?,"answers":value["answers"]}),
+            )?
+        }
         "chat" if args.len() == 4 => call(
             "chat",
             json!({"id":number(1)?,"key":arg(2)?,"text":arg(3)?}),

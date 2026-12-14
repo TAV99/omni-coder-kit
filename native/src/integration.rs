@@ -604,6 +604,7 @@ mod tests {
         team[1].create_files = vec!["pkg/internal/add.py".into()];
         let job = Job {
             interactive: false,
+            interactive_questions: false,
             manual_recovery: false,
             project: project.clone(),
             team,

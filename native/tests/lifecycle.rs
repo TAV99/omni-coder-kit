@@ -867,6 +867,8 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.recovery_status",
         "v1.chat",
         "v1.conversation",
+        "v1.questions",
+        "v1.answer_questions",
         "v1.save_team",
         "v1.extensions",
         "v1.ship",
@@ -1787,5 +1789,198 @@ fn conversation_cli_retains_only_answered_turns_and_never_controls_the_plan() {
     assert_eq!(
         request(&h, "run", json!({"id":1})).unwrap()["status"],
         "awaiting_human"
+    );
+}
+
+#[test]
+fn p08_question_gate() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("state");
+    let daemon = spawn(&h);
+    let mut job = start(&h, "questions");
+    job["interactive"] = json!(true);
+    job["interactive_questions"] = json!(true);
+    request(&h, "start", job).unwrap();
+    let gate = wait_gate(&h, 1, "clarification");
+    assert_eq!(gate["question_id"], "q1");
+    assert!(request(&h, "approve_plan", json!({"id":1,"version":1})).is_err());
+    request(
+        &h,
+        "chat",
+        json!({"id":1,"key":"advice","text":"Choose email"}),
+    )
+    .unwrap();
+    assert_eq!(wait_gate(&h, 1, "clarification"), gate);
+    let p = json!({"id":1,"question_id":"q1","version":1,"key":"answer","answers":[{"id":"methods","selected":["email"]}]});
+    assert!(
+        request(
+            &h,
+            "answer_questions",
+            json!({"id":1,"question_id":"q1","version":2,"key":"bad","answers":p["answers"]})
+        )
+        .is_err()
+    );
+    request(&h, "pause", json!({"id":1})).unwrap();
+    assert!(request(&h, "answer_questions", p.clone()).is_err());
+    request(&h, "resume", json!({"id":1})).unwrap();
+    let receipts = thread::scope(|scope| {
+        let tasks: Vec<_> = (0..3)
+            .map(|_| scope.spawn(|| request(&h, "answer_questions", p.clone()).unwrap()))
+            .collect();
+        tasks
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        receipts.iter().filter(|r| r["replayed"] == false).count(),
+        1
+    );
+    assert_eq!(wait_gate(&h, 1, "plan")["version"], 1);
+    let history = request(&h, "questions", json!({"id":1})).unwrap();
+    assert_eq!(history["groups"][0]["state"], "answered");
+    drop(daemon);
+    let _daemon = spawn(&h);
+    assert_eq!(
+        request(&h, "answer_questions", p).unwrap()["replayed"],
+        true
+    );
+    assert_eq!(
+        request(
+            &h,
+            "questions",
+            json!({"id":1,"through":history["through_seq"]})
+        )
+        .unwrap(),
+        history
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p08_live_planners_use_answers_before_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    install_recovery_fixture(&home);
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    let team: Value =
+        serde_json::from_slice(&std::fs::read(home.join("team.json")).unwrap()).unwrap();
+    for coordinated in [false, true] {
+        let id = if coordinated { 2 } else { 1 };
+        let job = json!({"key":format!("question-{id}"),"project":home.join("project"),"goal":"p08-live","team":team,"rehearsal":false,"interactive":true,"interactive_questions":true,"coordinated":coordinated,"test":"test.js"});
+        request(&h, "start", job).unwrap();
+        let gate = wait_gate(&h, id, "clarification");
+        let answers = home.join("answers.json");
+        std::fs::write(
+            &answers,
+            r#"{"answers":[{"id":"methods","selected":["email"]}]}"#,
+        )
+        .unwrap();
+        let result: Value = serde_json::from_str(&recovery_cli(
+            &home,
+            &[
+                "answer-questions",
+                &id.to_string(),
+                "q1",
+                "1",
+                "choice",
+                answers.to_str().unwrap(),
+            ],
+        ))
+        .unwrap();
+        assert_eq!(result["accepted"], true);
+        let plan = wait_gate(&h, id, "plan");
+        assert_eq!(plan["version"], 1);
+        let activity = request(&h, "timeline", json!({"id":id})).unwrap();
+        assert!(
+            !activity["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "task_started")
+        );
+        assert!(!recovery_cli(&home, &["timeline", &id.to_string()]).contains("Method?"));
+        assert!(!recovery_cli(&home, &["handoff", &id.to_string()]).contains("selected"));
+        assert!(request(&h,"answer_questions",json!({"id":id,"question_id":gate["question_id"],"version":1,"key":"loser","answers":[{"id":"methods","selected":["apple"]}]})).is_err());
+        request(&h, "cancel", json!({"id":id})).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while request(&h, "run", json!({"id":id})).unwrap()["status"] != "cancelled" {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+#[test]
+fn p08_interrupted_question_requires_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let daemon = spawn(&h);
+    let mut job = start(&h, "unanswered");
+    job["interactive"] = json!(true);
+    job["interactive_questions"] = json!(true);
+    request(&h, "start", job).unwrap();
+    wait_gate(&h, 1, "clarification");
+    drop(daemon);
+    let _daemon = spawn(&h);
+    assert_eq!(
+        request(&h, "questions", json!({"id":1})).unwrap()["groups"][0]["state"],
+        "interrupted"
+    );
+    assert_eq!(
+        request(&h, "recovery_status", json!({"id":1})).unwrap()["state"],
+        "no_checkpoint"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p08_question_budget_blocks_fourth_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    install_recovery_fixture(&home);
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    let team: Value =
+        serde_json::from_slice(&std::fs::read(home.join("team.json")).unwrap()).unwrap();
+    request(&h,"start",json!({"key":"repeat","project":home.join("project"),"goal":"p08-repeat","team":team,"rehearsal":false,"interactive":true,"interactive_questions":true,"coordinated":true,"test":"test.js"})).unwrap();
+    for n in 1..=3 {
+        let until = Instant::now() + Duration::from_secs(6);
+        loop {
+            let gate = wait_gate(&h, 1, "clarification");
+            if gate["version"] == n {
+                break;
+            }
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(25));
+        }
+        request(&h,"answer_questions",json!({"id":1,"question_id":format!("q{n}"),"version":n,"key":format!("k{n}"),"answers":[{"id":"methods","selected":["email"]}]})).unwrap();
+    }
+    let until = Instant::now() + Duration::from_secs(6);
+    loop {
+        let run = request(&h, "run", json!({"id":1})).unwrap();
+        if run["status"] == "failed" {
+            assert!(
+                run["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Clarification limit")
+            );
+            break;
+        }
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(
+        request(&h, "questions", json!({"id":1})).unwrap()["groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        request(&h, "graph", json!({"id":1})).unwrap()["tasks"],
+        json!([])
     );
 }

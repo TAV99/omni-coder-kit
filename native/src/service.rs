@@ -42,6 +42,7 @@ macro_rules! rpc_methods {
 }
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
     Conversation => "v1.conversation", Chat => "v1.chat",
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
     PauseTask => "v1.pause_task", ResumeTask => "v1.resume_task", StopTurn => "v1.stop_turn",
@@ -141,7 +142,7 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
                 ui.abort();
             }
         }
-        if kind == "awaiting_input"
+        if matches!(kind, "awaiting_input" | "question_opened")
             && !cancel.load(Ordering::SeqCst)
             && let Some(ui) = &interactive
         {
@@ -198,6 +199,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::Questions => state.db.questions(from_value(params)?),
         Method::Conversation => {
             let can_send = state.active.get(&id()?).is_some_and(|control| {
                 !control.paused
@@ -261,6 +263,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::IntegrationStatus => state.db.inspect(id()?, wire, &params),
         Method::ApprovePlan
         | Method::RequestPlanChange
+        | Method::AnswerQuestions
         | Method::Chat
         | Method::SendLeadMessage
         | Method::SendCorrection
@@ -274,6 +277,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             let id = id()?;
             if matches!(method, Method::Chat)
                 && let Some(receipt) = state.db.chat_replay(id, &params)?
+            {
+                return Ok(receipt);
+            }
+            if matches!(method, Method::AnswerQuestions)
+                && let Some(receipt) = state.db.question_replay(id, &params)?
             {
                 return Ok(receipt);
             }
@@ -374,9 +382,10 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 id,
                 Control {
                     interactive: launch.job.interactive.then(|| {
-                        Arc::new(crate::interaction::Interaction::new(
-                            launch.job.manual_recovery,
-                        ))
+                        let mut ui =
+                            crate::interaction::Interaction::new(launch.job.manual_recovery);
+                        ui.questions = launch.job.interactive_questions;
+                        Arc::new(ui)
                     }),
                     cancelled: flag.clone(),
                     ..Control::default()

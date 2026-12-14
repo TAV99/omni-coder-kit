@@ -38,6 +38,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| questions | id, through? | Private clarification history |
+| answer_questions | id, question_id, version, key, answers | Keyed answer receipt |
 | chat | id, key, text | [P7](#p7-ai-lead-conversations) durable, replay-safe message receipt |
 | conversation | id, before?, through?, limit? | Paged Lead exchanges and current send availability |
 | recovery_status | id | [P6](#p6-crash-recovery) local eligibility, checkpoint IDs and prior gate |
@@ -433,3 +435,33 @@ The cursor freezes message state only. The run status and can_send reflect the c
 | undelivered | Run ended or was interrupted without a reply. A non-null delivered_at records an earlier delivery attempt. |
 
 The lead_delivered event includes context_message_ids, the prior exchange IDs used for that prompt. Legacy or pending rows can have null. Rehearsal uses no model and reports an empty list. The Lead receives up to 12 recent successful exchanges within 32 KiB of encoded history, the goal, stage, latest proposed plan and current question. Only advisory Lead calls use this context. A new run starts empty. See the [P7 guide and SwiftUI prompt](P7.md).
+
+## P8 interactive questions
+
+Discover v1.questions and v1.answer_questions before submitting a Job with interactive_questions true. The new flag defaults to false and is omitted at its default. It requires interactive CLI mode. Existing clients keep their original behavior.
+
+The Lead can return a strict object containing only questions during independent or coordinated planning. Rust validates it and publishes question_opened before opening snapshot.gate. Normal plan approval continues to use awaiting_input. A question never approves a plan.
+
+Example snapshot.gate
+
+```json
+{"kind":"clarification","question_id":"q1","version":1,"questions":[{"id":"methods","type":"multiple","label":"Sign-in methods?","required":true,"choices":[{"id":"email","label":"Email","recommended":false},{"id":"apple","label":"Apple","recommended":false}],"allow_other":false},{"id":"deadline","type":"text","label":"Deadline?","required":false}]}
+```
+
+A group contains 1–6 questions and at most 16 KiB of encoded data. Each question needs a unique id, label, type and required flag. Labels and answer text are nonblank, at most 2048 UTF-8 bytes, contain no NUL and pass the credential filter. IDs use the existing label syntax. Types are text, single and multiple. Choice questions require 2–8 unique options, each with id and label, optional recommended false by default. At most one option may be recommended. Recommendations never submit automatically. allow_other defaults to false.
+
+v1.answer_questions accepts exactly the five fields below.
+
+```json
+{"id":17,"question_id":"q1","version":1,"key":"answer-1","answers":[{"id":"methods","selected":["apple","email"]},{"id":"deadline","text":"Friday"}]}
+```
+
+Text answers contain only id and text. Choice answers contain id and selected, with optional other when allow_other is true. Count a nonempty other value as one selection. Single choice requires exactly one selection. A submitted multiple-choice answer needs at least one selection. Skip optional questions by omitting their answers. Unknown IDs, duplicate answers or choices, extra fields and mixed shapes fail. Selections are normalized into declared option order. Encoded answers are bounded to 16 KiB.
+
+Return id, question_id, version, accepted true and replayed. A key uses the existing 1–80 byte label syntax and is stored as a digest. Identical normalized input under that key returns replayed true after advancement or restart. Conflicting input fails. The current active unpaused gate must match for a new answer. Persist question_answered before waking the planner. A lost acknowledgment must be retried with the same key and answer.
+
+v1.questions accepts only id and optional through, an inclusive event sequence. It returns id, through_seq and groups ordered by opening event. Each group retains its clarification fields and adds opened_seq, answered_seq, answers and state. Answer fields are null until saved. States are open, answered and interrupted. through freezes the historical data and must be between zero and the current upper cursor. Only a matching live snapshot can enable submission.
+
+At most three groups may open per planning cycle. Requesting a plan change begins another cycle while group IDs and question versions continue increasing. A fourth group fails before workers start. While waiting, the run keeps its active project lock and normal chat can still be answered. Restart marks unanswered groups interrupted. Recovery cannot use an older plan while a replacement is awaiting clarification.
+
+Question bodies and answers remain private local history. Filtered timeline exposes only question_id and version. Handoff excludes both question events. See [P8](P8.md) for the terminal example and SwiftUI brief.

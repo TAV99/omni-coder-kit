@@ -2,6 +2,7 @@
 use crate::{Agent, label, validate_team, workspace};
 mod activity;
 mod conversation;
+mod questions;
 mod session;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -21,6 +22,8 @@ pub(crate) struct Job {
     pub coordinated: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interactive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interactive_questions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -353,6 +356,10 @@ impl Store {
             !job.manual_recovery || job.interactive && job.coordinated,
             "Manual recovery requires interactive coordination"
         );
+        ensure!(
+            !job.interactive_questions || job.interactive,
+            "Questions require interactive CLI mode"
+        );
         crate::context::check_text(&job.key)?;
         crate::context::check_text(&job.goal)?;
         ensure!(
@@ -471,7 +478,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -742,6 +749,7 @@ mod tests {
             .start(
                 Job {
                     interactive: false,
+                    interactive_questions: false,
                     manual_recovery: false,
                     key: key.into(),
                     project: project.canonicalize().unwrap(),

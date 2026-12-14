@@ -35,6 +35,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         .unwrap();
         let job = Job {
             interactive: false,
+            interactive_questions: false,
             manual_recovery: false,
             key: mode.into(),
             project: root.clone(),
@@ -139,6 +140,7 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
     let mut db = Store::open(home.path()).unwrap();
     let job = Job {
         interactive: false,
+        interactive_questions: false,
         manual_recovery: false,
         key: "parent".into(),
         project: root.clone(),

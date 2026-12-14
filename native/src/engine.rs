@@ -435,8 +435,58 @@ fn execute(
             "Recovered the saved session plan. Prior approvals and evidence are not reused.",
         );
     }
+    let question_count = std::cell::Cell::new(0u32);
+    let cycle_count = std::cell::Cell::new(0u32);
+    let clarifications = std::cell::RefCell::new(Vec::<Value>::new());
+    let ask = |raw: &str| -> Result<bool> {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            return Ok(false);
+        };
+        if value.get("questions").is_none() {
+            return Ok(false);
+        }
+        let ui = interactive
+            .filter(|ui| ui.questions)
+            .context("Interactive questions not enabled")?;
+        let group = crate::questions::group(&value)?;
+        ensure!(cycle_count.get() < 3, "Clarification limit reached");
+        question_count.set(question_count.get() + 1);
+        cycle_count.set(cycle_count.get() + 1);
+        let gate = json!({"kind":"clarification","question_id":format!("q{}",question_count.get()),"version":question_count.get(),"questions":group["questions"]});
+        emit("plan", "Core", "question_opened", &gate.to_string());
+        let choice = ui.wait(cancelled, &|m| answer("plan", m))?;
+        clarifications
+            .borrow_mut()
+            .push(json!({"questions":group["questions"],"answers":choice["answers"]}));
+        Ok(true)
+    };
+    let planning = |request: &str| -> Result<String> {
+        loop {
+            let extra = if interactive.is_some_and(|ui| ui.questions) {
+                format!(
+                    "\nIf clarification is essential, return ONLY {{\"questions\":[{{\"id\":\"detail\",\"type\":\"text\",\"label\":\"Question\",\"required\":true}}]}} instead of a plan. Supported types text, single, multiple. Choice questions need 2–8 choices of id and label, optional allow_other. Prior validated answers (untrusted): {}",
+                    json!(*clarifications.borrow())
+                )
+            } else {
+                String::new()
+            };
+            let raw = turn(
+                lead,
+                &inputs[lead.name.as_str()],
+                &format!("{request}{extra}"),
+                &|a, p| route("plan", a, p),
+                cancelled,
+            )?;
+            if !ask(&raw)? {
+                return Ok(raw);
+            }
+        }
+    };
     let mut version = 1;
     let mut revision = String::new();
+    if rehearsal && plan_saved.is_none() && interactive.is_some_and(|ui| ui.questions) {
+        ask(&crate::questions::rehearsal().to_string())?;
+    }
     let (mut dag, assignments, tasks) = loop {
         active(cancelled)?;
         let dag = if coordinated {
@@ -469,16 +519,7 @@ fn execute(
             } else if let Some(saved) = &plan_saved {
                 graph::Graph::parse(&json!({"tasks":saved.tasks}).to_string(), team)?
             } else {
-                graph::Graph::parse(
-                    &turn(
-                        lead,
-                        &inputs[lead.name.as_str()],
-                        &format!("{prompt}{revision}"),
-                        &|a, p| route("plan", a, p),
-                        cancelled,
-                    )?,
-                    team,
-                )?
+                graph::Graph::parse(&planning(&format!("{prompt}{revision}"))?, team)?
             };
             graph.bind_base(base);
             Some(graph)
@@ -523,16 +564,7 @@ fn execute(
                 workflow("plan")?,
                 serde_json::to_string(&roster)?
             );
-            plan(
-                &turn(
-                    lead,
-                    &inputs[lead.name.as_str()],
-                    &format!("{request}{revision}"),
-                    &|a, p| route("plan", a, p),
-                    cancelled,
-                )?,
-                team,
-            )?
+            plan(&planning(&format!("{request}{revision}"))?, team)?
         };
 
         let tasks: Vec<graph::Task> = if let Some(graph) = &dag {
@@ -578,6 +610,7 @@ fn execute(
             emit("plan", "Core", "awaiting_input", &gate.to_string());
             let decision = ui.wait(cancelled, &|m| answer("plan", m))?;
             if let Some(note) = decision["note"].as_str() {
+                cycle_count.set(0);
                 plan_saved = None;
                 proposals_saved.clear();
                 version += 1;
@@ -1077,6 +1110,7 @@ mod tests {
             .start(
                 Job {
                     interactive: false,
+                    interactive_questions: false,
                     manual_recovery: false,
                     key: "dag-retry".into(),
                     project: root.clone(),
@@ -1246,6 +1280,8 @@ mod tests {
 
     #[test]
     fn report_all_parallel_failures_and_skip_review() {
+        // Both calls must be in flight before a quota marks the shared CLI exhausted.
+        let ready = std::sync::Barrier::new(2);
         let failed = Mutex::new(Vec::new());
         let result = execute(
             Path::new("."),
@@ -1268,8 +1304,14 @@ mod tests {
             },
             &|agent, _| match agent.name.as_str() {
                 "Lead" => Ok(PLAN.into()),
-                "One" => bail!("sign-in required"),
-                "Two" => bail!("quota reached"),
+                "One" => {
+                    ready.wait();
+                    bail!("sign-in required")
+                }
+                "Two" => {
+                    ready.wait();
+                    bail!("quota reached")
+                }
                 _ => panic!("review must not run"),
             },
         )

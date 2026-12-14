@@ -1,6 +1,6 @@
 # P8 · Interactive Questions Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Implemented in Rust Core. See [P8](../P8.md) and the [published contract](../IPC.md#p8-interactive-questions). Desktop verification remains separate.
 
 **Goal** — Let the Lead pause planning to collect a typed answer from the user without treating chat as consent.
 
@@ -57,18 +57,18 @@ Return `{id,question_id,version,accepted,replayed}`. Each group contains 1–6 q
 
 ### 1. Define a testable question contract
 
-- [ ] Add `p08_question_validation` to `src/questions.rs`. Cover duplicate choices, empty required values, mixed text and selection shapes, a skipped optional field and custom single-choice input.
-- [ ] Run `cargo test --locked --lib p08_question_validation` and confirm the failing case before implementing `validate_answers(group, answers)`. Normalize selections into declared order for replay comparison.
-- [ ] Update `src/store.rs` and all Rust Job initializers. Require the unchanged P7 serialization when the flag is false. Rerun the validator test and `cargo test --locked --test policy`.
+- [x] Add `p08_question_validation` to `src/questions.rs`. Cover duplicate choices, empty required values, mixed text and selection shapes, a skipped optional field and custom single-choice input.
+- [x] Run `cargo test --locked --lib p08_question_validation` and confirm the failing case before implementing `validate_answers(group, answers)`. Normalize selections into declared order for replay comparison.
+- [x] Update `src/store.rs` and all Rust Job initializers. Require the unchanged P7 serialization when the flag is false. Rerun the validator test and `cargo test --locked --test policy`.
 
 ### 2. Persist one answer and resume planning
 
-- [ ] In `tests/lifecycle.rs` add `p08_question_gate` using the existing `spawn` and `start` helpers. Use the gate above for opt-in rehearsal. The initial failure should be a rejected Job field or missing gate.
-- [ ] In `src/engine.rs` discriminate the clarification envelope before calling the assignment or graph parser. Send only validated answers as untrusted planning context to the Lead. Keep the pending revision note. Do not increment plan version for a question.
-- [ ] In `src/service.rs` and `src/interaction.rs` publish and wait on the existing condition variable. Validate identity before saving. A storage error keeps the gate open. A duplicate key with identical input retrieves its receipt even after advancement.
-- [ ] In `src/store/session.rs` invalidate the recoverable plan while clarifying a replacement. An unanswered gate interrupted before a new checkpoint requires an explicit retry. Never forward queued answers to a child.
-- [ ] Implement private history in `src/store/questions.rs` and register it in `src/store.rs`. Test that submitted forms remain readable after settlement and that interrupted drafts never appear answered.
-- [ ] Register CLI parsing in `src/bin/core.rs`, implement method discovery and rerun `cargo test --locked --test lifecycle p08_question_gate`.
+- [x] In `tests/lifecycle.rs` add `p08_question_gate` using the existing `spawn` and `start` helpers. Use the gate above for opt-in rehearsal. The initial failure should be a rejected Job field or missing gate.
+- [x] In `src/engine.rs` discriminate the clarification envelope before calling the assignment or graph parser. Send only validated answers as untrusted planning context to the Lead. Keep the pending revision note. Do not increment plan version for a question.
+- [x] In `src/service.rs` and `src/interaction.rs` publish and wait on the existing condition variable. Validate identity before saving. A storage error keeps the gate open. A duplicate key with identical input retrieves its receipt even after advancement.
+- [x] In `src/store/session.rs` invalidate the recoverable plan while clarifying a replacement. An unanswered gate interrupted before a new checkpoint requires an explicit retry. Never forward queued answers to a child.
+- [x] Implement private history in `src/store/questions.rs` and register it in `src/store.rs`. Test that submitted forms remain readable after settlement and that interrupted drafts never appear answered.
+- [x] Register CLI parsing in `src/bin/core.rs`, implement method discovery and rerun `cargo test --locked --test lifecycle p08_question_gate`.
 
 Example assertions inside the lifecycle test with service home `h` and run 1
 
@@ -99,9 +99,9 @@ assert_eq!(wait_gate(h,1,"plan")["version"],1);
 
 ## Definition of Done
 
-- [ ] Both independent and coordinated fixtures reach a new approval gate with zero worker starts before approval. Malformed input fails closed.
-- [ ] Publish the verified request, example answers file and old-client fallback in `IPC.md` and `P8.md`.
+- [x] Both independent and coordinated fixtures reach a new approval gate with zero worker starts before approval. Malformed input fails closed.
+- [x] Publish the verified request, example answers file and old-client fallback in `IPC.md` and `P8.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P7](../P7.md) ← [Roadmap](../ROADMAP.md) → [P9](P09-subagent-experience.md)

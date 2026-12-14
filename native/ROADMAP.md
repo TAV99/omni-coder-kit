@@ -17,13 +17,14 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | [P6](P6.md) | Explicit crash recovery, checkpoint reuse and fresh validation |
 | [P7](P7.md) | AI Lead Conversation Engine with bounded multi-turn context, durable history and replay-safe messages |
 
-## Remaining sequence after P7
+| [P8](P8.md) | Interactive Questions with typed answers, private history and keyed receipts. [Implementation plan](plans/P08-interactive-questions.md). |
 
-Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. All nine phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
+## Remaining sequence after P8
+
+Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. The eight phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P8](plans/P08-interactive-questions.md) | Interactive Questions | The Lead asks for clarification and waits for a versioned answer. Render free text, single choice, multiple choice and grouped questions inline. |
 | [P9](plans/P09-subagent-experience.md) | Subagent Experience | Group delegated work under the Lead. Expand each worker or reviewer to inspect role, task, model, progress, results, reassignment and available controls. |
 | [P10](plans/P10-live-conversation-steering.md) | Live Conversation & Steering | Stream replies and accept follow-up instructions during execution. Surface plan changes for explicit review before dispatch. |
 | [P11](plans/P11-quota-auto-resume.md) | Quota Detection & Auto Resume | Distinguish observed limits, wait for a known recovery window and resume eligible work under the user's policy. |

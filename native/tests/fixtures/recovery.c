@@ -22,6 +22,17 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
     if (!strstr(prompt, "Omni SDLC") || getenv("OPENAI_API_KEY")) return 2;
+    if ((strstr(prompt, "p08-live") || strstr(prompt,"p08-repeat")) && strstr(prompt,"Prior validated answers")) {
+        if (!strstr(prompt, "\"answers\"") || strstr(prompt,"p08-repeat")) {
+            reply("{\"questions\":[{\"id\":\"methods\",\"type\":\"single\",\"label\":\"Method?\",\"required\":true,\"choices\":[{\"id\":\"email\",\"label\":\"Email\"},{\"id\":\"apple\",\"label\":\"Apple\"}]}]}",1);
+            return 0;
+        }
+        if (!strstr(prompt, "\"selected\":[\"email\"]")) return 11;
+        if (strstr(prompt, "Assign one distinct")) {
+            reply("{\"assignments\":[{\"worker\":\"Backend\",\"task\":\"API\"},{\"worker\":\"Frontend\",\"task\":\"UI\"}]}",1);
+            return 0;
+        }
+    }
     if (strstr(prompt, "key-never-forward")) return 8;
     if (strstr(prompt, "remember-lotus") || strstr(prompt, "recall-it") || strstr(prompt, "bad-answer")) {
         if (!strstr(argv[0], "codex") || !strstr(prompt, "advice only") || !strstr(prompt, "Frontend")) return 9;

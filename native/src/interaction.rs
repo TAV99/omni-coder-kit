@@ -16,6 +16,7 @@ pub struct Interaction {
     state: Mutex<State>,
     wake: Condvar,
     pub manual_recovery: bool,
+    pub questions: bool,
 }
 #[derive(Default)]
 struct State {
@@ -175,6 +176,21 @@ impl Interaction {
             gate.is_object() && gate["version"] == p["version"],
             "No matching decision or stale version"
         );
+        if name == "v1.answer_questions" {
+            fields(&["question_id", "version", "key", "answers"])?;
+            ensure!(
+                gate["kind"] == "clarification" && gate["question_id"] == p["question_id"],
+                "No matching question"
+            );
+            let answers =
+                crate::questions::validate(&json!({"questions":gate["questions"]}), &p["answers"])?;
+            let msg = json!({"question_id":p["question_id"],"version":p["version"],"key_digest":crate::workspace::hash(p["key"].as_str().context("Missing key")?),"answers":answers});
+            save("question_answered", &msg)?;
+            state.gate = Value::Null;
+            state.decision = Some(msg);
+            self.wake.notify_all();
+            return Ok(crate::questions::receipt(id, p, false));
+        }
         let event = match name {
             "v1.approve_plan" | "v1.request_plan_change" => {
                 ensure!(gate["kind"] == "plan", "Plan is not pending");
@@ -377,6 +393,33 @@ mod tests {
         }
         assert!(!ui.can_chat());
         assert!(ui.command("v1.chat", &msg, |_, _| Ok(())).is_err());
+    }
+
+    #[test]
+    fn p08_question_storage_failure_keeps_gate_open() {
+        let ui = Interaction::default();
+        let mut gate = crate::questions::rehearsal();
+        gate["kind"] = json!("clarification");
+        gate["question_id"] = json!("q1");
+        gate["version"] = json!(1);
+        ui.publish(&gate.to_string());
+        let p = json!({"id":1,"question_id":"q1","version":1,"key":"answer","answers":[{"id":"methods","selected":["email"]}]});
+        assert!(
+            ui.command("v1.answer_questions", &p, |_, _| bail!("disk full"))
+                .is_err()
+        );
+        let mut snapshot = json!({});
+        ui.snapshot(&mut snapshot);
+        assert_eq!(snapshot["gate"], gate);
+        assert_eq!(
+            ui.command("v1.answer_questions", &p, |_, _| Ok(()))
+                .unwrap()["accepted"],
+            true
+        );
+        assert!(
+            ui.command("v1.answer_questions", &p, |_, _| Ok(()))
+                .is_err()
+        );
     }
 
     #[test]
