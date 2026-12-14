@@ -1,6 +1,6 @@
 # Omni Native Core handoff · 2026-12-15
 
-**Reliability worktree only.** [P16 Core preparation](P16.md) verified release identity, a two-binary rollback and private data handling on macOS arm64. Preserve the [P15C baseline](P15.md) while the desktop owner tests. A candidate change requires matching P15B and application evidence. Distribution is blocked. See [RELEASE.md](RELEASE.md) for the isolated commands and offline prerequisites.
+**Reliability worktree only.** [P16 Core preparation](P16.md) verified release identity, a two-binary rollback and private data handling on macOS arm64. Preserve the [P15C baseline](P15.md) while the desktop owner tests. A candidate change requires matching P15B and application evidence. Distribution is blocked. See [RELEASE.md](RELEASE.md) for the isolated commands and offline prerequisites. [SUPPORT.md](SUPPORT.md) covers the single-daemon soak and privacy-filtered report. The optional health check requires explicit service and executable paths.
 
 **Next milestone · P15C offline.** The desktop agent can use the [offline application prompt](plans/P15C-full-application.md#swiftui-agent-prompt) with the [verified builds](P15.md#p15b-adapter-results). Exercise the built app with a disposable Rust daemon and offline CLI doubles. GUI, accessibility and live results remain open. Live provider prompts require separate approval.
 

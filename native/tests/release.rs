@@ -192,3 +192,52 @@ fn p16_restore_drill() {
     }
     assert!(dest.join("private/failed.sqlite3").is_file());
 }
+
+fn support_checks(script: &str, args: &[&str]) {
+    let output = Command::new("/usr/bin/python3")
+        .args(["-I", "-B"])
+        .arg(format!("tests/support/{script}_checks.py"))
+        .args(args)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && log.contains("Ran ") && !log.contains("Ran 0 tests"),
+        "{log}"
+    );
+}
+
+#[test]
+fn p16_offline_support() {
+    support_checks("soak", &[]);
+    support_checks("diagnostic", &[]);
+}
+
+#[test]
+#[ignore = "requires the pinned macOS arm64 release artifact and CLI doubles"]
+fn p16_isolated_health_report() {
+    support_checks("diagnostic", &["--real"]);
+}
+
+#[test]
+fn p16_support_manifest() {
+    let dir = sandbox();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let out = dir.path().join("report.json");
+    let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence/p16");
+    let output = Command::new("/bin/bash")
+        .args(["scripts/support.sh", "--out"])
+        .arg(&out)
+        .arg("--soak")
+        .arg(evidence.join("soak.json"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    let bytes = fs::read(out).unwrap();
+    assert_eq!(bytes, fs::read(evidence.join("support.json")).unwrap());
+    let report: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(report["soak"]["status"], "passed");
+    assert_eq!(report["service"]["status"], "not_requested");
+    assert_eq!(report["distribution_ready"], false);
+}

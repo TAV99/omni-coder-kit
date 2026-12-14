@@ -77,6 +77,11 @@ assert!(report["blockers"].as_array().unwrap().iter().any(|v|v=="signing"));
 assert!(!report.to_string().contains("PRIVATE_FIXTURE_MARKER"));
 ```
 
+## Additional Core verification
+
+- D runs a [bounded soak](../SUPPORT.md#d--exercise-one-daemon) on one disposable service. Require the original reviewed snapshot, exact task and cancellation counts, complete idle samples and verified cleanup. Retain aggregate evidence for the tested duration.
+- E generates a [local support report](../SUPPORT.md#e--create-a-support-report). Verify the recorded release pair offline by default. Check malformed evidence, output collisions, wrong peers, secret markers and a single health request against an explicitly supplied test service. Record results independently of application acceptance.
+
 ## Acceptance and failure cases
 
 | Gate | Required evidence | Stop condition |

@@ -1,6 +1,6 @@
 # macOS Core release rehearsal
 
-These CLI checks run offline in a dedicated checkout. They never take an application database as input. Only share the two generated `report.json` files after reviewing their contents. The [current results](P16.md) apply to a Rust candidate. Distribution remains blocked.
+These CLI checks run offline in a dedicated checkout. They never take an application database as input. Review the two generated `report.json` files before sharing. See [offline soak and diagnostics](SUPPORT.md) for the separate workload and incident report. The [current results](P16.md) apply to a Rust candidate. Distribution remains blocked.
 
 ## Supported pair
 
