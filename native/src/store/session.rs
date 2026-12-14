@@ -119,7 +119,7 @@ impl Store {
         }
         if self
             .0
-            .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='steer_requested'")?
+            .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested')")?
             .exists([id])?
         {
             result.status.state = State::RetryRequired;

@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Working handoff](HANDOFF.md) · [Current wire contract](IPC.md) · [Desktop runbook](DESKTOP.md)
 
-**Scope · 2026-12-14.** This describes the macOS Rust service through P11, including the P11 working tree. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P11 design and proposals for P12–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
+**Scope · 2026-12-14.** This describes the macOS Rust service through P12. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P12 design and proposals for P13–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
 
 ## Follow a request through the system
 
@@ -29,6 +29,10 @@ SwiftUI ── RustWindow / AppModel / RustSession / client ──┤
 3. [Engine](src/engine.rs) prepares the team, scoped inputs, verified skills and optional test workspace. An interactive run publishes its plan gate before workers start. [Interaction](src/interaction.rs) tracks one decision gate, a Lead queue and active worker turns in memory. Persist an accepted decision before waking its waiter.
 4. [Graph](src/graph.rs) validates the DAG, dispatches waves and records owner and executor separately. A successful coordinated round merges submissions in [WorkspaceManager](src/graph/manager.rs). [Workspace](src/workspace.rs) and [build](src/build.rs) validate the candidate in isolation before independent review. Rehearsal produces simulated text and no test evidence.
 5. Settlement replays assignments, proposals, approval and review via `reviewed_output` and [graph replay](src/graph/replay.rs). A successful run reaches `awaiting_human`. Candidate selection, export, local integration, a Git branch commit and remote draft creation remain separate actions. The [integration code](src/integration.rs) rechecks the relevant evidence and current files.
+
+### Local tool boundary
+
+[Planning](src/tools/planning.rs) combines an independent [registry](src/tools.rs) with only the Lead's frozen source map. The shared [JSON decoder](src/strict_json.rs) rejects duplicate keys. One exact interactive decision permits a single claimed invocation. [Runner](src/tools/runner.rs) executes a private copy of verified bytes in a dedicated macOS sandbox with bounded pipes and an empty environment. The [MCP](src/tools/mcp.rs) and [plugin](src/tools/plugin.rs) adapters validate the response before the Lead receives an untrusted excerpt. [Tool replay](src/store/tools.rs) checks the grant sequence and plan provenance. A started call without a durable finish after interruption is unknown. See [P12](P12.md) for the registry and unsupported cases.
 
 ## State and identity
 
@@ -66,7 +70,7 @@ A CLI-only interactive team has one Lead, one to four workers and an independent
 
 ## Proposed decisions for P8–P16
 
-**Status · P8–P11 delivered, P12–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+**Status · P8–P12 delivered, P13–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
 
 | Phase and decision | Reason and trade-off | Proof required |
 | --- | --- | --- |
@@ -115,4 +119,4 @@ cargo test --locked --all-features -- --include-ignored
 git diff --check -- .
 ```
 
-The P11 baseline is 94 library, 35 lifecycle and 7 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.
+The P12 baseline is 111 library, 40 lifecycle and 8 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.

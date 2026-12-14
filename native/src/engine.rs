@@ -499,17 +499,11 @@ fn execute(
     let question_count = std::cell::Cell::new(0u32);
     let cycle_count = std::cell::Cell::new(0u32);
     let clarifications = std::cell::RefCell::new(Vec::<Value>::new());
-    let ask = |raw: &str| -> Result<bool> {
-        let Ok(value) = serde_json::from_str::<Value>(raw) else {
-            return Ok(false);
-        };
-        if value.get("questions").is_none() {
-            return Ok(false);
-        }
+    let ask = |value: &Value| -> Result<()> {
         let ui = interactive
             .filter(|ui| ui.questions)
             .context("Interactive questions not enabled")?;
-        let group = crate::questions::group(&value)?;
+        let group = crate::questions::group(value)?;
         ensure!(cycle_count.get() < 3, "Clarification limit reached");
         question_count.set(question_count.get() + 1);
         cycle_count.set(cycle_count.get() + 1);
@@ -519,11 +513,17 @@ fn execute(
         clarifications
             .borrow_mut()
             .push(json!({"questions":group["questions"],"answers":choice["answers"]}));
-        Ok(true)
+        Ok(())
     };
-    let planning = |request: &str| -> Result<String> {
+    let mut tools = interactive
+        .map(|ui| crate::tools::Planning::new(ui, project, &inputs[lead.name.as_str()]))
+        .transpose()?
+        .flatten();
+    let planning = |request: &str,
+                    tools: &mut Option<crate::tools::Planning<'_>>|
+     -> Result<String> {
         loop {
-            let extra = if interactive.is_some_and(|ui| ui.questions) {
+            let mut extra = if interactive.is_some_and(|ui| ui.questions) {
                 format!(
                     "\nIf clarification is essential, return ONLY {{\"questions\":[{{\"id\":\"detail\",\"type\":\"text\",\"label\":\"Question\",\"required\":true}}]}} instead of a plan. Supported types text, single, multiple. Choice questions need 2–8 choices of id and label, optional allow_other. Prior validated answers (untrusted): {}",
                     json!(*clarifications.borrow())
@@ -531,6 +531,9 @@ fn execute(
             } else {
                 String::new()
             };
+            if let Some(tools) = tools.as_ref() {
+                extra.push_str(&tools.prompt());
+            }
             let raw = turn(
                 lead,
                 &inputs[lead.name.as_str()],
@@ -538,7 +541,17 @@ fn execute(
                 &|a, p| route("plan", a, p),
                 cancelled,
             )?;
-            if !ask(&raw)? {
+            let response = crate::tools::decode(&raw)?;
+            if let Some(call) = response.get("tool_request") {
+                tools.as_mut().context("Local tools not enabled")?.request(
+                    call,
+                    emit,
+                    cancelled,
+                    &|m| answer("plan", m),
+                )?;
+            } else if response.get("questions").is_some() {
+                ask(&response)?;
+            } else {
                 return Ok(raw);
             }
         }
@@ -546,7 +559,7 @@ fn execute(
     let mut version = 1;
     let mut revision = String::new();
     if rehearsal && plan_saved.is_none() && interactive.is_some_and(|ui| ui.questions) {
-        ask(&crate::questions::rehearsal().to_string())?;
+        ask(&crate::questions::rehearsal())?;
     }
     let (mut dag, assignments, tasks) = loop {
         active(cancelled)?;
@@ -580,7 +593,12 @@ fn execute(
             } else if let Some(saved) = &plan_saved {
                 graph::Graph::parse(&json!({"tasks":saved.tasks}).to_string(), team)?
             } else {
-                graph::Graph::parse(&planning(&format!("{prompt}{revision}"))?, team)?
+                graph::Graph::parse(&planning(&format!("{prompt}{revision}"), &mut tools)?, team)?
+            };
+            let base = if let Some(t) = tools.as_ref().filter(|t| !t.results.is_empty()) {
+                workspace::hash(serde_json::to_vec(&(base, &t.results))?)
+            } else {
+                base
             };
             graph.bind_base(base);
             Some(graph)
@@ -625,7 +643,10 @@ fn execute(
                 workflow("plan")?,
                 serde_json::to_string(&roster)?
             );
-            plan(&planning(&format!("{request}{revision}"))?, team)?
+            plan(
+                &planning(&format!("{request}{revision}"), &mut tools)?,
+                team,
+            )?
         };
 
         let tasks: Vec<graph::Task> = if let Some(graph) = &dag {
@@ -655,19 +676,22 @@ fn execute(
                 .collect()
         };
         // Persist before publishing a gate, including every requested revision.
-        emit(
-            "plan",
-            "Core",
-            "session_plan",
-            &json!({"digest":digest,"tasks":tasks}).to_string(),
-        );
+        let mut saved = json!({"digest":digest,"tasks":tasks});
+        if let Some(t) = tools.as_ref().filter(|t| !t.results.is_empty()) {
+            saved["tool_results"] = json!(t.results);
+            saved["digest"] = json!(workspace::hash(serde_json::to_vec(&(&digest, &t.results))?));
+        }
+        emit("plan", "Core", "session_plan", &saved.to_string());
         if let Some(ui) = interactive {
             let waves = if let Some(graph) = &dag {
                 graph.waves()?.into_iter().enumerate().map(|(i,w)|json!({"wave":i+1,"tasks":w.iter().map(|t|&t.id).collect::<Vec<_>>()})).collect::<Vec<_>>()
             } else {
                 vec![json!({"wave":1,"tasks":tasks.iter().map(|t|&t.id).collect::<Vec<_>>()})]
             };
-            let gate = json!({"kind":"plan","version":version,"tasks":tasks,"waves":waves,"reviewer":reviewer.name});
+            let mut gate = json!({"kind":"plan","version":version,"tasks":tasks,"waves":waves,"reviewer":reviewer.name});
+            if let Some(results) = saved.get("tool_results") {
+                gate["tool_results"] = results.clone();
+            }
             emit("plan", "Core", "awaiting_input", &gate.to_string());
             let decision = ui.wait(cancelled, &|m| answer("plan", m))?;
             if let Some(note) = decision["note"].as_str() {
@@ -1183,6 +1207,7 @@ mod tests {
                 Job {
                     interactive: false,
                     interactive_questions: false,
+                    local_tools: false,
                     manual_recovery: false,
                     key: "dag-retry".into(),
                     project: root.clone(),

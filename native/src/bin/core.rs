@@ -52,7 +52,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
-  interactive [--manual-recovery] [--questions] START...   require approval for a new run or retry
+  interactive [--manual-recovery] [--questions] [--local-tools] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
   quota ID                                   inspect observed quota and waits
   quota-policy ID KEY MAX_WAIT_SECONDS        opt in, or use zero to disable
@@ -60,6 +60,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   steer ID KEY TASK TEXT                      request an instruction change
   decide-steering ID REQUEST VERSION accept|reject KEY
   agents ID [THROUGH]                        read delegated work and attempts
+  tools ID | tool-request ID REQUEST
+  decide-tool ID REQUEST VERSION allow_once|deny KEY
   questions ID [THROUGH]                     read private clarification history
   answer-questions ID QUESTION VERSION KEY FILE
   chat ID KEY TEXT                           queue one Lead message, safe to replay
@@ -131,12 +133,20 @@ fn main() -> Result<()> {
     let interactive = args.first().is_some_and(|s| s == "interactive");
     let mut manual = false;
     let mut questions = false;
+    let mut tools = false;
     if interactive {
         args.remove(0);
-        while args
-            .first()
-            .is_some_and(|s| matches!(s.as_str(), "--manual-recovery" | "--questions"))
-        {
+        while args.first().is_some_and(|s| {
+            matches!(
+                s.as_str(),
+                "--manual-recovery" | "--questions" | "--local-tools"
+            )
+        }) {
+            if args[0] == "--local-tools" {
+                args.remove(0);
+                tools = true;
+                continue;
+            }
             if args[0] == "--questions" {
                 args.remove(0);
                 questions = true;
@@ -158,6 +168,9 @@ fn main() -> Result<()> {
     let call = |method: &str, mut params: Value| {
         if method == "start" && interactive {
             params["interactive_questions"] = json!(questions);
+            if tools {
+                params["local_tools"] = json!(true);
+            }
             params["interactive"] = json!(true);
             params["manual_recovery"] = json!(manual);
         }
@@ -315,6 +328,15 @@ fn main() -> Result<()> {
         "request-plan-change" if args.len() == 4 => call(
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "tools" if args.len() == 2 => call("tools", json!({"id":number(1)?}))?,
+        "tool-request" if args.len() == 3 => call(
+            "tool_request",
+            json!({"id":number(1)?,"request_id":arg(2)?}),
+        )?,
+        "decide-tool" if args.len() == 6 => call(
+            "decide_tool",
+            json!({"id":number(1)?,"request_id":arg(2)?,"version":number(3)?,"decision":arg(4)?,"key":arg(5)?}),
         )?,
         "quota" if args.len() == 2 => call("quota", json!({"id":number(1)?}))?,
         "quota-policy" if args.len() == 4 => call(

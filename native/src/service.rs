@@ -45,6 +45,7 @@ rpc_methods! {
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
+    Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
     Conversation => "v1.conversation", Chat => "v1.chat",
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
@@ -68,7 +69,7 @@ rpc_methods! {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RecoveryStatus {
+struct RunQuery {
     id: i64,
 }
 #[derive(Deserialize)]
@@ -96,6 +97,7 @@ struct Control {
 }
 
 struct State {
+    home: std::path::PathBuf,
     stopping: bool,
     db: Store,
     active: HashMap<i64, Control>,
@@ -149,7 +151,7 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
         }
         if matches!(
             kind,
-            "awaiting_input" | "question_opened" | "steer_proposed"
+            "awaiting_input" | "question_opened" | "steer_proposed" | "tool_requested"
         ) && !cancel.load(Ordering::SeqCst)
             && let Some(ui) = &interactive
         {
@@ -207,6 +209,80 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::Tools => {
+            let query: RunQuery = from_value(params)?;
+            let id = query.id;
+            let run = state.db.run(id)?;
+            let requests = state.db.tool_summaries(id, &run["status"])?;
+            let ui = state.active.get(&id).and_then(|c| c.interactive.clone());
+            let home = state.home.clone();
+            drop(state);
+            let project = Path::new(run["project"].as_str().context("Missing project")?);
+            let enabled = run["local_tools"] == true;
+            let mut view = crate::tools::inventory(&home, project, None);
+            let catalog = ui.as_ref().and_then(|ui| ui.tool_catalog.get());
+            for item in view["adapters"].as_array_mut().unwrap() {
+                item["eligible"] = json!(catalog.is_some_and(|c| c.contains(item)));
+            }
+            let ext = crate::extensions::inspect(from_value(json!({"project":project}))?)
+                .unwrap_or_default();
+            view["discovered"] =
+                json!({"mcp":ext["mcp"],"plugins":ext["plugins"],"sources":ext["sources"]});
+            view["id"] = json!(id);
+            view["enabled"] = json!(enabled);
+            view["status"] = run["status"].clone();
+            view["requests"] = json!(requests);
+            Ok(view)
+        }
+        Method::ToolRequest => state.db.tool_request(from_value(params)?),
+        Method::DecideTool => {
+            let id = id()?;
+            if let Some(r) = state.db.tool_replay(id, &params)? {
+                return Ok(r);
+            }
+            let mut expired = false;
+            if params["decision"] == "allow_once" {
+                let mut gate = state.db.tool_request(from_value(
+                    json!({"id":id,"request_id":params["request_id"]}),
+                )?)?;
+                ensure!(
+                    gate["state"] == "pending" && gate["version"] == params["version"],
+                    "Stale tool request"
+                );
+                gate.as_object_mut().unwrap().remove("state");
+                let home = state.home.clone();
+                let run = state.db.run(id)?;
+                drop(state);
+                expired = crate::tools::recheck(
+                    &home,
+                    Path::new(run["project"].as_str().context("Missing project")?),
+                    &gate,
+                )
+                .is_err();
+                state = shared
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
+                if let Some(r) = state.db.tool_replay(id, &params)? {
+                    return Ok(r);
+                }
+            }
+            let c = state.active.get(&id).context("Inactive run")?;
+            ensure!(
+                !c.paused && !c.cancelled.load(Ordering::SeqCst),
+                "Run paused or cancelling"
+            );
+            let ui = c.interactive.clone().context("Not interactive")?;
+            let (name, author) = if expired {
+                ("expire_tool", "Core")
+            } else {
+                (wire, "Human")
+            };
+            let result = ui.command(name, &params, |kind, msg| {
+                state.db.update(id, "plan", author, kind, &msg.to_string())
+            })?;
+            ensure!(!expired, "Tool request expired. Review a new request");
+            Ok(result)
+        }
         Method::Quota => {
             let q: crate::store::quota::Query = from_value(params)?;
             state.db.quota(q.id)
@@ -423,7 +499,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             Ok(json!({"id":id,"status":"cancelling"}))
         }
         Method::RecoveryStatus => {
-            let query: RecoveryStatus = from_value(params)?;
+            let query: RunQuery = from_value(params)?;
             let mut recovery = state.db.recovery(query.id)?;
             drop(state);
             recovery.preflight();
@@ -454,6 +530,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             let interactive = launch.job.interactive.then(|| {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
                 ui.questions = launch.job.interactive_questions;
+                if launch.job.local_tools {
+                    ui.tools = Some((id, state.home.clone()));
+                }
                 Arc::new(ui)
             });
             let quota = interactive
@@ -492,7 +571,7 @@ fn respond(mut stream: UnixStream, shared: &Shared) -> Result<()> {
     let mut id = Value::Null;
     let mut code = -32700;
     let result = (|| -> Result<Value> {
-        let packet: Value = serde_json::from_slice(&read_frame(&mut stream, MAX_REQUEST)?)?;
+        let packet: Value = crate::strict_json::parse(&read_frame(&mut stream, MAX_REQUEST)?)?;
         code = -32600;
         let req: Envelope = from_value(packet)?;
         ensure!(
@@ -553,6 +632,7 @@ pub fn serve(home: &Path) -> Result<()> {
     let listener = UnixListener::bind(&path)
         .context("Could not bind local socket. Choose a shorter OMNI_NATIVE_HOME")?;
     let shared = Arc::new(Mutex::new(State {
+        home: home.canonicalize()?,
         stopping: false,
         db,
         active: HashMap::new(),

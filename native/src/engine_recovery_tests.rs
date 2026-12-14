@@ -36,6 +36,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         let job = Job {
             interactive: false,
             interactive_questions: false,
+            local_tools: false,
             manual_recovery: false,
             key: mode.into(),
             project: root.clone(),
@@ -142,6 +143,7 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
     let job = Job {
         interactive: false,
         interactive_questions: false,
+        local_tools: false,
         manual_recovery: false,
         key: "parent".into(),
         project: root.clone(),

@@ -869,6 +869,9 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.conversation",
         "v1.agents",
         "v1.questions",
+        "v1.tools",
+        "v1.tool_request",
+        "v1.decide_tool",
         "v1.answer_questions",
         "v1.save_team",
         "v1.extensions",
@@ -2473,4 +2476,420 @@ fn p11_quota_pause_disable_restart() {
         0
     );
     request(&h, "cancel", json!({"id":child})).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+fn p12_fixture(home: &Path, transport: &str) -> Daemon {
+    use sha2::{Digest, Sha256};
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let mut team = install_recovery_fixture(home);
+    team[0].permission = "read".into();
+    team[0].scope = "docs".into();
+    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
+    fs::create_dir(home.join("project/docs")).unwrap();
+    fs::write(home.join("project/docs/checkout.md"), "Checkout guide").unwrap();
+    fs::write(
+        home.join("project/.mcp.json"),
+        r#"{"mcpServers":{"project-only":{"command":"NEVER_RUN"}}}"#,
+    )
+    .unwrap();
+    let daemon = start_recovery_daemon(home);
+    let exe = home.join("adapter");
+    assert!(
+        Command::new("/usr/bin/cc")
+            .args(["tests/fixtures/tool.c", "-o"])
+            .arg(&exe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let pin = format!("{:x}", Sha256::digest(fs::read(&exe).unwrap()));
+    let config = home.join("state/tools.json");
+    fs::write(&config,json!({"adapters":[{"adapter":"docs-local","operation":"search","transport":transport,"executable":exe,"sha256":pin,"access":"read_only","arguments":["query"],"inputs":["docs/checkout.md"],"result":"text"}]}).to_string()).unwrap();
+    fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
+    recovery_cli(home, &["save", "Docs", "team.json"]);
+    daemon
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_tool_approval() {
+    for (transport, mode, decision) in [
+        ("mcp_stdio", "coordinate", "allow_once"),
+        ("plugin_json", "develop", "allow_once"),
+        ("plugin_json", "coordinate", "deny"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let h = home.join("state");
+        let daemon = p12_fixture(&home, transport);
+        let cli =
+            |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(&home, args)).unwrap() };
+        cli(&[
+            "interactive",
+            "--local-tools",
+            mode,
+            "project",
+            "run",
+            "p12-lookup",
+            "Docs",
+            "test.js",
+        ]);
+        let gate = wait_gate(&h, 1, "tool");
+        assert!(gate.get("arguments").is_none());
+        let tools = cli(&["tools", "1"]);
+        assert_eq!(tools["requests"][0]["state"], "pending");
+        assert_eq!(tools["adapters"][0]["state"], "trusted");
+        assert_eq!(tools["adapters"][0]["eligible"], true);
+        assert_eq!(
+            tools["discovered"]["mcp"]["project-only"]["access"],
+            "unsupported"
+        );
+        let view = cli(&["tool-request", "1", "t1"]);
+        assert_eq!(view["arguments"], json!({"query":"checkout"}));
+        assert_eq!(view["inputs"], json!(["docs/checkout.md"]));
+        for k in [
+            "sha256",
+            "input_digest",
+            "argument_digest",
+            "request_digest",
+        ] {
+            assert_eq!(view[k].as_str().unwrap().len(), 64);
+        }
+        let p = json!({"id":1,"request_id":"t1","version":1,"decision":decision,"key":"tool-1"});
+        for (k, v) in [
+            ("version", json!(2)),
+            ("decision", json!("allow")),
+            ("arguments", json!({})),
+            ("request_id", json!("t2")),
+        ] {
+            let mut bad = p.clone();
+            bad[k] = v;
+            assert!(request(&h, "decide_tool", bad).is_err());
+        }
+        assert_eq!(
+            cli(&["decide-tool", "1", "t1", "1", decision, "tool-1"])["replayed"],
+            false
+        );
+        assert_eq!(
+            request(&h, "decide_tool", p.clone()).unwrap()["replayed"],
+            true
+        );
+        let mut bad = p.clone();
+        bad["decision"] = json!(if decision == "deny" {
+            "allow_once"
+        } else {
+            "deny"
+        });
+        assert!(request(&h, "decide_tool", bad).is_err());
+        let plan = wait_gate(&h, 1, "plan");
+        let state = cli(&["tools", "1"]);
+        assert_eq!(
+            state["requests"][0]["state"],
+            if decision == "deny" {
+                "denied"
+            } else {
+                "succeeded"
+            }
+        );
+        let timeline = cli(&["timeline", "1"]);
+        assert_eq!(
+            timeline["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["kind"] == "tool_started")
+                .count(),
+            usize::from(decision == "allow_once")
+        );
+        if decision == "allow_once" {
+            assert_eq!(
+                plan["tool_results"][0]["result_digest"],
+                state["requests"][0]["result_digest"]
+            );
+        }
+        for data in [
+            timeline,
+            cli(&["handoff", "1"]),
+            cli(&["events", "1"]),
+            state,
+        ] {
+            for private in ["fixture excerpt", "Checkout guide", "NEVER_RUN", "checkout"] {
+                assert!(!data.to_string().contains(private), "{data}");
+            }
+        }
+        drop(daemon);
+        let _restart = start_recovery_daemon(&home);
+        assert_eq!(request(&h, "decide_tool", p).unwrap()["replayed"], true);
+        assert_eq!(cli(&["recovery-status", "1"])["state"], "retry_required");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn p12_wait(h: &Path, id: i64, status: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let run = request(h, "run", json!({"id":id})).unwrap();
+        if run["status"] == status {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline
+                && matches!(run["status"].as_str(), Some("running" | "cancelling")),
+            "{run}"
+        );
+        thread::sleep(Duration::from_millis(35));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_tool_stale_pin_and_snapshot_expire_without_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let _daemon = p12_fixture(&home, "plugin_json");
+    for (id, path) in [(1, "project/docs/checkout.md"), (2, "adapter")] {
+        let key = format!("stale-{id}");
+        recovery_cli(
+            &home,
+            &[
+                "interactive",
+                "--local-tools",
+                "coordinate",
+                "project",
+                &key,
+                "p12-lookup",
+                "Docs",
+                "test.js",
+            ],
+        );
+        wait_gate(&h, id, "tool");
+        let p =
+            json!({"id":id,"request_id":"t1","version":1,"key":"grant","decision":"allow_once"});
+        request(&h, "pause", json!({"id":id})).unwrap();
+        assert!(request(&h, "decide_tool", p.clone()).is_err());
+        request(&h, "resume", json!({"id":id})).unwrap();
+        let file = home.join(path);
+        let prior = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "changed").unwrap();
+        assert!(
+            request(&h, "decide_tool", p.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("expired")
+        );
+        std::fs::write(&file, prior).unwrap();
+        assert!(request(&h, "decide_tool", p).is_err());
+        wait_gate(&h, id, "plan");
+        assert_eq!(
+            request(&h, "tools", json!({"id":id})).unwrap()["requests"][0]["state"],
+            "expired"
+        );
+        assert!(
+            !request(&h, "timeline", json!({"id":id}))
+                .unwrap()
+                .to_string()
+                .contains("tool_started")
+        );
+        request(&h, "cancel", json!({"id":id})).unwrap();
+        p12_wait(&h, id, "cancelled");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_tool_cancel_and_unknown_after_crash() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let daemon = p12_fixture(&home, "plugin_json");
+    for id in [1, 2] {
+        let key = format!("run-{id}");
+        recovery_cli(
+            &home,
+            &[
+                "interactive",
+                "--local-tools",
+                "coordinate",
+                "project",
+                &key,
+                "p12-hang",
+                "Docs",
+                "test.js",
+            ],
+        );
+        wait_gate(&h, id, "tool");
+        let p =
+            json!({"id":id,"request_id":"t1","version":1,"key":"grant","decision":"allow_once"});
+        request(&h, "decide_tool", p).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while request(&h, "tools", json!({"id":id})).unwrap()["requests"][0]["state"] != "running" {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(25));
+        }
+        thread::sleep(Duration::from_millis(100));
+        if id == 1 {
+            request(&h, "cancel", json!({"id":id})).unwrap();
+            p12_wait(&h, id, "cancelled");
+            assert_eq!(
+                request(&h, "tools", json!({"id":id})).unwrap()["requests"][0]["state"],
+                "cancelled"
+            );
+        }
+    }
+    drop(daemon);
+    let _restart = start_recovery_daemon(&home);
+    assert_eq!(
+        request(&h, "tools", json!({"id":2})).unwrap()["requests"][0]["state"],
+        "unknown"
+    );
+    assert!(request(&h, "recover", json!({"id":2,"key":"child"})).is_err());
+    assert_eq!(
+        request(
+            &h,
+            "decide_tool",
+            json!({"id":2,"request_id":"t1","version":1,"key":"grant","decision":"allow_once"})
+        )
+        .unwrap()["replayed"],
+        true
+    );
+    recovery_cli(
+        &home,
+        &["interactive", "--local-tools", "retry", "2", "fresh"],
+    );
+    wait_gate(&h, 3, "tool");
+    assert!(
+        !request(&h, "timeline", json!({"id":3}))
+            .unwrap()
+            .to_string()
+            .contains("tool_started")
+    );
+    request(&h, "cancel", json!({"id":3})).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_tool_limits_and_screening() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let _daemon = p12_fixture(&home, "mcp_stdio");
+    for (id, goal) in [(1, "p12-repeat"), (2, "p12-credential"), (3, "p12-lookup")] {
+        recovery_cli(
+            &home,
+            &[
+                "interactive",
+                "--local-tools",
+                "coordinate",
+                "project",
+                goal,
+                goal,
+                "Docs",
+                "test.js",
+            ],
+        );
+        for n in 1..=if id == 1 { 3 } else { 1 } {
+            let gate = wait_gate(&h, id, "tool");
+            assert_eq!(gate["version"], n);
+            let p = json!({"id":id,"request_id":format!("t{n}"),"version":n,"decision":if id==1{"deny"}else{"allow_once"},"key":format!("choice-{n}")});
+            request(&h, "decide_tool", p).unwrap();
+        }
+        if id == 1 {
+            p12_wait(&h, id, "failed");
+            assert_eq!(
+                request(&h, "tools", json!({"id":id})).unwrap()["requests"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                3
+            );
+        } else {
+            let plan = wait_gate(&h, id, "plan");
+            if id == 2 {
+                assert!(plan["tool_results"].is_null());
+                assert_eq!(
+                    request(&h, "tools", json!({"id":id})).unwrap()["requests"][0]["state"],
+                    "failed"
+                );
+                request(&h, "cancel", json!({"id":id})).unwrap();
+                p12_wait(&h, id, "cancelled");
+            } else {
+                assert_eq!(plan["tool_results"][0]["request_id"], "t1");
+                request(&h, "approve_plan", json!({"id":id,"version":1})).unwrap();
+                p12_wait(&h, id, "awaiting_human");
+                assert_eq!(
+                    std::fs::read_to_string(home.join("project/a.js")).unwrap(),
+                    "// BASE_A"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p12_tool_questions_and_untrusted_output_cannot_grant_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let _daemon = p12_fixture(&home, "plugin_json");
+    recovery_cli(
+        &home,
+        &[
+            "interactive",
+            "--questions",
+            "--local-tools",
+            "coordinate",
+            "project",
+            "one",
+            "p12-clarify",
+            "Docs",
+            "test.js",
+        ],
+    );
+    let grant =
+        json!({"id":1,"request_id":"t1","version":1,"key":"consent","decision":"allow_once"});
+    wait_gate(&h, 1, "clarification");
+    assert!(request(&h, "decide_tool", grant.clone()).is_err());
+    request(&h,"answer_questions",json!({"id":1,"question_id":"q1","version":1,"key":"answer","answers":[{"id":"topic","text":"Docs"}]})).unwrap();
+    wait_gate(&h, 1, "tool");
+    {
+        use std::{
+            io::{Read, Write},
+            os::unix::net::UnixStream,
+        };
+        let mut socket = UnixStream::connect(h.join("core.sock")).unwrap();
+        let ambiguous = r#"{"jsonrpc":"2.0","id":7,"method":"v1.decide_tool","params":{"id":1,"request_id":"t1","version":1,"decision":"deny","decision":"allow_once","key":"unsafe"}}"#;
+        writeln!(socket, "{ambiguous}").unwrap();
+        let mut reply = String::new();
+        socket.read_to_string(&mut reply).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reply).unwrap()["error"]["code"],
+            -32700
+        );
+        assert_eq!(wait_gate(&h, 1, "tool")["request_id"], "t1");
+    }
+    assert!(request(&h, "approve_plan", json!({"id":1,"version":1})).is_err());
+    thread::scope(|s| {
+        let send = || request(&h, "decide_tool", grant.clone()).unwrap();
+        let first = s.spawn(send);
+        let second = send();
+        assert_ne!(first.join().unwrap()["replayed"], second["replayed"]);
+    });
+    let plan = wait_gate(&h, 1, "plan");
+    assert_eq!(plan["tasks"][0]["writes"], json!(["a.js"]));
+    let timeline = request(&h, "timeline", json!({"id":1})).unwrap();
+    assert_eq!(
+        timeline["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "tool_started")
+            .count(),
+        1
+    );
+    assert!(!timeline.to_string().contains("grant write access"));
+    assert!(!timeline.to_string().contains("task_started"));
+    request(&h, "cancel", json!({"id":1})).unwrap();
 }

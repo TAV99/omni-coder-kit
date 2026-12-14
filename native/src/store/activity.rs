@@ -188,6 +188,9 @@ impl Timeline {
     fn fold(&mut self, kind: &str, agent: &str, message: &str) -> Result<Option<Value>> {
         let parse = || serde_json::from_str::<Value>(message);
         let data = match kind {
+            "tool_requested" | "tool_decided" | "tool_started" | "tool_finished" => {
+                crate::tools::summary(&parse()?)
+            }
             "quota_policy_changed"
             | "quota_observed"
             | "quota_wait_started"

@@ -605,6 +605,7 @@ mod tests {
         let job = Job {
             interactive: false,
             interactive_questions: false,
+            local_tools: false,
             manual_recovery: false,
             project: project.clone(),
             team,

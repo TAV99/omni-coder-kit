@@ -17,6 +17,8 @@ pub struct Interaction {
     wake: Condvar,
     pub manual_recovery: bool,
     pub questions: bool,
+    pub tools: Option<(i64, std::path::PathBuf)>,
+    pub tool_catalog: std::sync::OnceLock<Vec<Value>>,
     pub steering: Mutex<crate::steering::Steering>,
     pub previews: Mutex<BTreeMap<u32, crate::stream::Preview>>,
 }
@@ -64,7 +66,13 @@ impl Interaction {
 
     pub fn snapshot(&self, snapshot: &mut Value) {
         let state = self.state.lock().unwrap();
-        snapshot["gate"] = state.gate.clone();
+        snapshot["gate"] = if state.gate["kind"] == "tool" {
+            let mut summary = crate::tools::summary(&state.gate);
+            summary["kind"] = json!("tool");
+            summary
+        } else {
+            state.gate.clone()
+        };
         let steering = self.steering.lock().unwrap();
         snapshot["steering_busy"] = json!(steering.busy);
         snapshot["steering_tasks"] = json!(
@@ -190,6 +198,32 @@ impl Interaction {
             gate.is_object() && gate["version"] == p["version"],
             "No matching decision or stale version"
         );
+        if name == "v1.decide_tool" || name == "expire_tool" {
+            fields(&["request_id", "version", "key", "decision"])?;
+            ensure!(
+                gate["kind"] == "tool"
+                    && gate["request_id"] == p["request_id"]
+                    && gate["id"] == p["id"],
+                "No matching tool request"
+            );
+            ensure!(
+                matches!(p["decision"].as_str(), Some("allow_once" | "deny")),
+                "Invalid decision"
+            );
+            let mut choice = json!({"request_id":p["request_id"],"version":p["version"],"request_digest":gate["request_digest"],"decision":p["decision"]});
+            if name == "expire_tool" {
+                choice["decision"] = json!("expired");
+            } else {
+                choice["key_digest"] = json!(crate::workspace::hash(
+                    p["key"].as_str().context("Missing key")?
+                ));
+            }
+            save("tool_decided", &choice)?;
+            state.gate = Value::Null;
+            state.decision = Some(choice);
+            self.wake.notify_all();
+            return Ok(crate::tools::receipt(p, false));
+        }
         if name == "v1.answer_questions" {
             fields(&["question_id", "version", "key", "answers"])?;
             ensure!(
@@ -487,4 +521,22 @@ mod tests {
         );
         assert_eq!(ui.wait(&AtomicBool::new(false), &|_| {}).unwrap(), params);
     }
+}
+
+#[test]
+fn p12_tool_failed_decision_write_keeps_private_gate() {
+    let ui = Interaction::default();
+    ui.publish(r#"{"id":9,"kind":"tool","version":1,"request_id":"t1","request_digest":"pin","arguments":{"query":"private"}}"#);
+    let p = json!({"id":9,"request_id":"t1","key":"approve","decision":"allow_once","version":1});
+    assert!(
+        ui.command("v1.decide_tool", &p, |_, _| bail!("storage failure"))
+            .is_err()
+    );
+    let mut view = json!({});
+    ui.snapshot(&mut view);
+    assert_eq!(view["gate"]["kind"], "tool");
+    assert!(!view.to_string().contains("private"));
+    ui.command("v1.decide_tool", &p, |_, _| Ok(())).unwrap();
+    assert!(!ui.gate_open());
+    assert!(ui.command("v1.decide_tool", &p, |_, _| Ok(())).is_err());
 }

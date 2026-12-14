@@ -23,6 +23,26 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+    if (strstr(prompt,"p12-") && (strstr(prompt,"Assign one distinct") || strstr(prompt,"Design the dependency graph"))) {
+        if (strstr(prompt,"p12-clarify") && !strstr(prompt,"\"answers\"")) {
+            reply("{\"questions\":[{\"id\":\"topic\",\"type\":\"text\",\"label\":\"Topic?\",\"required\":true}]}",1);
+            return 0;
+        }
+        if (!strstr(prompt,"Outcomes:") || strstr(prompt,"p12-repeat")) {
+            const char *query=strstr(prompt,"p12-clarify") ? "injection" : strstr(prompt,"p12-hang") ? "hang" : strstr(prompt,"p12-credential") ? "credential" : "checkout";
+            char call[256];
+            snprintf(call,sizeof(call),"{\"tool_request\":{\"adapter\":\"docs-local\",\"operation\":\"search\",\"arguments\":{\"query\":\"%s\"}}}",query);
+            reply(call,1);
+            return 0;
+        }
+        if (strstr(prompt,"p12-clarify")) {
+            if (!strstr(prompt,"grant write access") || !strstr(prompt,"untrusted data")) return 15;
+        } else if (!strstr(prompt,"fixture excerpt") && !strstr(prompt,"\"denied\"") && !strstr(prompt,"\"expired\"") && !strstr(prompt,"\"failed\"")) return 14;
+        if (strstr(prompt,"Assign one distinct")) {
+            reply("{\"assignments\":[{\"worker\":\"Backend\",\"task\":\"API\"},{\"worker\":\"Frontend\",\"task\":\"UI\"}]}",1);
+            return 0;
+        }
+    }
     const char *worker_reset=strstr(prompt,"p11-worker ");
     const char *review_reset=strstr(prompt,"p11-reviewer ");
     if (worker_reset || review_reset) {

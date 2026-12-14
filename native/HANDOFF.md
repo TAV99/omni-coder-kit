@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P12.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [MCP & Plugin Execution plan](plans/P12-mcp-plugin-execution.md).
+**Next native milestone · P13.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Advanced Dynamic Replanning plan](plans/P13-advanced-replanning.md).
+
+**P12 update.** Read [local tool setup and SwiftUI prompt](P12.md) and [IPC](IPC.md#p12-local-tool-grants). Interactive CLI jobs can opt into one-shot read-only lookups. Verify the owner registry, Lead scope and exact pending gate. A tool-dependent retry needs fresh planning. Never reuse a grant or replay an uncertain call. Release CLI smoke tests with offline doubles reached awaiting_human for MCP approval, plugin approval and denial. No live adapters, provider prompts or SwiftUI checks were used. A daemon crash can leave a private executable copy and the 11-second fallback alarm is best effort.
 
 **P11 update.** Read [quota waits](P11.md) and [IPC](IPC.md#p11-quota-policy-and-automatic-retry). Active CLI-only runs can opt into bounded waits on structured reset timestamps. Alternatives take priority. One required turn probes each provider at most once per run. Pause, disable, cancellation and restart are covered with short offline reset fixtures. Coordinated workers and required role turns are supported. Independent worker waits, real provider reset formats beyond the allowlist and SwiftUI rendering remain unverified or unsupported as documented.
 
@@ -82,7 +84,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 136 passing tests across 94 library, 35 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 159 passing tests across 111 library, 40 lifecycle and 8 policy tests. The p12_tool filter covers 23 tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

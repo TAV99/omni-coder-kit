@@ -1,0 +1,5 @@
+(version 1)
+(deny default)
+; dyld needs the root directory itself. No subpaths, network, fork or writes.
+(allow file-read* (literal "/"))
+(allow file-read* process-exec (literal (param "EXE")))

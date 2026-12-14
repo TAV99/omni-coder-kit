@@ -38,6 +38,9 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| tools | id | [P12](#p12-local-tool-grants) registry, passive declarations and run requests |
+| tool_request | id, request_id | Private preview of a single scoped lookup |
+| decide_tool | id, request_id, version, key, decision | Keyed allow_once or deny receipt |
 | quota | id | Policy, normalized observations and historical waits |
 | set_quota_policy | id, key, max_wait_seconds | Keyed policy receipt, zero disables |
 | reply_preview | id, message_id | Transient Lead text or committed final reply |
@@ -245,7 +248,7 @@ Discover each method independently through `v1.health`. All new fields are addit
 | sources | skills, mcp and plugins each report ok, absent or blocked. A blocked source may be unreadable, malformed, linked, sensitive or over the limit. |
 | skills | Object keyed by directory name. Available entries have status available, bytes and sha256. Other entries have status missing or blocked. Selected names are checked even when enumeration fails. |
 | agents | Object keyed by agent name. Each value contains role, provider, model, skills, fallback_workers, fallback_clis, current skill_pins, readable bytes, ready and issues. Empty without a team. |
-| policy | max_skills 10, skill_bytes 49152 per agent. Both mcp and plugins are unsupported. |
+| policy | max_skills 10, skill_bytes 49152 per agent. Project-supplied mcp and plugin execution is unsupported. P12 uses a separate owner registry. |
 | mcp | Server names from the mcpServers object in .mcp.json with access unsupported |
 | plugins | Names from enabledPlugins in .claude/settings.json. The project flag is configured. Effective enabled is always false. |
 
@@ -590,3 +593,55 @@ Journal events are quota_policy_changed, quota_observed, quota_wait_started, quo
 Authorized alternatives take priority. Forced manual worker recovery stays manual. Worker waiting is supported in coordinated graphs. Required Lead and reviewer turns may wait on their final permitted route in either execution mode. Chat, tools, publishing and paid API calls are excluded. A second quota result returns to normal recovery. No earlier route is revisited automatically.
 
 Waits retain the project lock and active capacity. Check reset wall time and monotonic maximum duration on each wake. Pause holds dispatch, disable exits waiting, and cancel prevents a new call. Restart marks old waits interrupted and starts no provider or timer. Recover explicitly through P6 when eligible. Filtered timeline includes normalized identifiers and timestamps, while handoff omits raw quota event payloads. See [P11](P11.md) for CLI examples and the SwiftUI prompt.
+
+## P12 local tool grants
+
+Negotiate `v1.tools`, `v1.tool_request` and `v1.decide_tool` before including `local_tools: true` in a Job. This optional boolean defaults to false and is omitted when false. It requires interactive true, rehearsal false, allow_paid false and CLI connections only. Only the Lead can request a lookup during planning. Both independent and coordinated plans support the gate. The SQLite schema remains v2.
+
+### Discover and inspect
+
+`v1.tools` accepts exactly `{"id":17}`. Its result contains id, status, enabled, registry, discovered, adapters and requests. Enabled records the submitted flag. Registry is absent, blocked or ok. Discovered carries the passive P2 mcp, plugins and sources fields. It never supplies an executable. Adapters are verified independently against the current owner registry. A blocked record contains adapter, operation, state and eligible. Trusted and unavailable records also include transport, access, sha256, adapter_digest and the required argument names. Unavailable indicates missing platform isolation. Eligible is true only for an exact current match in the active Lead's frozen catalog. A matching gate and human decision are still required.
+
+The Lead's strict alternative to a plan or clarification is a single object of this form.
+
+```json
+{"tool_request":{"adapter":"docs-local","operation":"search","arguments":{"query":"checkout"}}}
+```
+
+The registry supplies all other fields. IPC, planner and adapter messages reject duplicate keys. One pending gate is shared with questions, plan approval and the other interactive decisions. A maximum of three requests per run includes denials and revisions. Chat cannot issue or approve requests.
+
+An example of `snapshot.gate` follows.
+
+```json
+{"kind":"tool","request_id":"t1","version":1,"adapter":"docs-local","operation":"search","transport":"mcp_stdio"}
+```
+
+`v1.tool_request` accepts only id and request_id. Its private result includes the gate fields plus id, state, role (lead), arguments, inputs (project-relative path array), access (read_only), timeout_ms (10000), sha256 (executable), project_digest, adapter_digest, argument_digest, input_digest and request_digest. All digests are lowercase SHA-256 hex. The immutable request binds the canonical project, run, role, version, operation, executable pin, registry entry, argument object and scoped file contents. The response never includes file contents or an executable path. Historical requests are read-only.
+
+### Decide and reconnect
+
+```json
+{"id":17,"request_id":"t1","version":1,"key":"choice-1","decision":"allow_once"}
+```
+
+`v1.decide_tool` accepts only these five parameters. Decision is allow_once or deny. The key follows the existing label rules. The receipt confirms the recorded decision. Read the requests array for execution status.
+
+```json
+{"id":17,"request_id":"t1","version":1,"decision":"allow_once","accepted":true,"replayed":false}
+```
+
+An identical retry on the same run returns replayed true, including after settlement or restart. Conflicting key reuse, a different pending gate, a stale version and new decisions during pause or cancellation fail. Changes to a pin, registry entry or selected input invalidate the preview. A stale approval can return an error and expire the gate. Refresh the snapshot. Never submit a replacement automatically.
+
+| Request state | Interpretation |
+| --- | --- |
+| pending | Review the matching live gate before enabling either decision. |
+| denied, expired | No usable permission remains. Planning can continue without the lookup. |
+| allowed | One decision committed. A process has yet to be claimed. |
+| running | A durable claim precedes final verification and dispatch. |
+| succeeded | One validated result. The receipt contains result_digest. |
+| failed, cancelled | No usable result. Protocol, screening and timeout failures stay generic. |
+| unknown | A claim has no finish on a closed run. Never replay it as a new invocation. |
+
+Core journals tool_requested, tool_decided, tool_started and tool_finished. A stale preview uses a Core expiry decision. A normal cancellation settles an outstanding claim as cancelled. A crash leaves an unfinished claim unknown. The tools request summaries, snapshot gate and tool event projections in events and timeline exclude argument values, input paths, stderr and raw output. The private SQLite journal contains the original request. Handoff excludes tool events.
+
+Only validated, bounded untrusted excerpts enter the next Lead planning turns. When results exist, the plan gate and session_plan include `tool_results`, an ordered array with request_id, adapter, request_digest and result_digest. Session and graph input digests bind these references. Approval and review remain separate. Interrupted runs with tool requests return retry_required unless cancellation already took precedence. An ordinary retry replans from scratch with no inherited checkpoint or grant. Quota waiting never repeats a tool. See [P12](P12.md) for registry, limits, protocol and desktop handoff.

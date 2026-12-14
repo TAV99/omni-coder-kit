@@ -1,6 +1,6 @@
 # P12 · MCP & Plugin Execution Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Rust Core implemented on 2026-12-14. See [P12](../P12.md) and [IPC](../IPC.md#p12-local-tool-grants) for the shipped contract. SwiftUI verification remains separate.
 
 **Goal** — Let an interactive Lead request a specific local read-only tool and use its validated result after the user approves the exact call.
 
@@ -26,7 +26,7 @@ Keep `src/extensions.rs` inspection side-effect free. Create `src/tools.rs` for 
 
 Use schema v2. Add `tool_requested`, `tool_decided`, `tool_started` and `tool_finished` events. Bind a request to the frozen project, run, role, exact operation, argument digest, binary version and scoped input digest. Store enough private metadata to redisplay the decision while active. Filter arguments, raw return text, paths outside grants and stderr out of routine activity. A start with no finish means unknown outcome. No automatic retry or inherited authorization.
 
-## Proposed IPC and CLI
+## Implemented IPC and CLI
 
 ```sh
 omni-core tools 17
@@ -48,18 +48,18 @@ Also show the verified executable digest and input digest from the immutable req
 
 ### 1. Establish a trusted, bounded adapter
 
-- [ ] Add `p12_tool_policy` in `src/tools.rs` and negative cases in `tests/policy.rs` for a project-only declaration, changed binary, untrusted config ownership, symlink, unknown arguments and scope expansion. Run `cargo test --locked p12_tool` to establish the refusal cases.
-- [ ] Implement registry matching and frozen-input selection via `src/context.rs` and `src/engine_session.rs`. Read only the requesting role's supplied snapshot. Reject executable replacement between approval and launch. If the platform cannot enforce isolation, report unavailable.
-- [ ] Create `tests/fixtures/tool.c` with deterministic MCP and plugin modes. Pin a supported MCP protocol version against the specification during implementation. Test initialize, initialized notification, tool listing, exact schema match, tool call and clean shutdown. Reject unmatched IDs and unsolicited server requests. The plugin consumes one typed JSON document.
-- [ ] In `src/tools.rs` use an isolated working directory, a restricted environment, direct process arguments and a dedicated macOS sandbox. Deny network, credential paths, project writes and child tool launches. Bound input to 16 KiB, returned text to 32 KiB and elapsed time to 10 seconds. Terminate the process group on cancellation or overflow. Rerun the policy and adapter tests.
+- [x] Add `p12_tool_policy` in `src/tools.rs` and negative cases in `tests/policy.rs` for a project-only declaration, changed binary, untrusted config ownership, symlink, unknown arguments and scope expansion. Run `cargo test --locked p12_tool` to establish the refusal cases.
+- [x] Implement registry matching and frozen-input selection via `src/context.rs` and `src/engine_session.rs`. Read only the requesting role's supplied snapshot. Reject executable replacement between approval and launch. If the platform cannot enforce isolation, report unavailable.
+- [x] Create `tests/fixtures/tool.c` with deterministic MCP and plugin modes. Pin a supported MCP protocol version against the specification during implementation. Test initialize, initialized notification, tool listing, exact schema match, tool call and clean shutdown. Reject unmatched IDs and unsolicited server requests. The plugin consumes one typed JSON document.
+- [x] In `src/tools.rs` use an isolated working directory, a restricted environment, direct process arguments and a dedicated macOS sandbox. Deny network, credential paths, project writes and child tool launches. Bound input to 16 KiB, returned text to 32 KiB and elapsed time to 10 seconds. Terminate the process group on cancellation or overflow. Rerun the policy and adapter tests.
 
 ### 2. Gate one invocation
 
-- [ ] Write `p12_tool_approval` in `tests/lifecycle.rs`. A fixture logs launches outside the project through the parent harness. Start with `cargo test --locked --test lifecycle p12_tool_approval` and verify missing capability.
-- [ ] Add the opt-in Job field in `src/store.rs`. In `src/engine.rs` accept a strict Lead tool request only during planning. Limit to three requests per run. Use `src/interaction.rs` for a single decision. Serialize with P8 clarification and keep ordinary chat advisory.
-- [ ] Wire `src/service.rs` and `src/bin/core.rs`. Persist approval and claim the invocation before launching outside locks. Recheck cancellation, elapsed time and digest. Mark a failed persistence attempt as non-dispatchable.
-- [ ] Pass only schema-checked, credential-screened text to the Lead as untrusted material. Bind the result digest to any plan that depends on it. In `src/store/session.rs` refuse unverified tool-dependent recovery. Require explicit replanning and fresh permission when necessary.
-- [ ] Rerun `cargo test --locked p12_tool` and the existing extension inventory tests. Confirm one approved call and zero launches for discovery or denial.
+- [x] Write `p12_tool_approval` in `tests/lifecycle.rs`. A fixture logs launches outside the project through the parent harness. Start with `cargo test --locked --test lifecycle p12_tool_approval` and verify missing capability.
+- [x] Add the opt-in Job field in `src/store.rs`. In `src/engine.rs` accept a strict Lead tool request only during planning. Limit to three requests per run. Use `src/interaction.rs` for a single decision. Serialize with P8 clarification and keep ordinary chat advisory.
+- [x] Wire `src/service.rs` and `src/bin/core.rs`. Persist approval and claim the invocation before launching outside locks. Recheck cancellation, elapsed time and digest. Mark a failed persistence attempt as non-dispatchable.
+- [x] Pass only schema-checked, credential-screened text to the Lead as untrusted material. Bind the result digest to any plan that depends on it. In `src/store/session.rs` refuse unverified tool-dependent recovery. Require explicit replanning and fresh permission when necessary.
+- [x] Rerun `cargo test --locked p12_tool` and the existing extension inventory tests. Confirm one approved call and zero launches for discovery or denial.
 
 Replay assertion with run 1, pending t1 and an isolated service home `h`
 
@@ -79,15 +79,21 @@ assert_eq!(request(h,"decide_tool",p).unwrap()["replayed"],true);
 | Crash after claim, before finish | Unknown outcome is visible. Restart launches nothing. |
 | Tool output asks to change grants | Output remains untrusted data. Existing gates and permissions stand. |
 
+## Implementation evidence
+
+The existing context loader and session preparation already freeze the Lead source. The tool selector consumes that snapshot directly. Owner checks, links, grant boundaries, schema and binary drift are exercised in the tool module. The external policy test covers interactive opt-in. The lifecycle tests cover both planners and a child retry. A test-only parent counter at process spawn distinguishes claims from actual launches. The pinned MCP version is 2025-06-18.
+
+The focused filter passed 23 tests and passive discovery passed two existing regressions. The full macOS suite passed 159 tests. Formatting, strict Clippy, release build and offline release CLI scenarios passed. Timeouts and cancellation are enforced while Core is alive. The post-crash alarm is best effort. See [limits](../P12.md#isolation-and-limits) for unsupported transports, adapter trust, excerpt limits and residual risks.
+
 ## SwiftUI requirements and prompt
 
 > Work in OmniKit only. Show discovered, trusted, unavailable and blocked tools distinctly. Present an inline request with verified identity, operation, exact arguments, input paths and time limit. Provide Allow once and Deny with no automatic selection. Disable stale requests and show a compact receipt without raw output in the activity export. Never launch tools, write trust files or call a provider from Swift. Verify reconnect, denial, timeout and an unknown outcome.
 
 ## Definition of Done
 
-- [ ] Demonstrate one successful isolated call through each local adapter and refusal cases with the offline fixture. Confirm existing inventory remains passive.
-- [ ] Publish registry setup, trust boundaries, protocol version, unsupported transports and tested IPC in `P12.md` and `IPC.md`.
+- [x] Demonstrate one successful isolated call through each local adapter and refusal cases with the offline fixture. Confirm existing inventory remains passive.
+- [x] Publish registry setup, trust boundaries, protocol version, unsupported transports and tested IPC in `P12.md` and `IPC.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P11](P11-quota-auto-resume.md) ← [Roadmap](../ROADMAP.md) → [P13](P13-advanced-replanning.md)

@@ -7,6 +7,7 @@ mod questions;
 pub(crate) mod quota;
 mod session;
 pub(crate) mod steering;
+pub(crate) mod tools;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub(crate) struct Job {
     pub interactive: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interactive_questions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_tools: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +85,7 @@ pub(crate) fn reviewed_output(
         .filter(|a| a.role == "worker")
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>();
+    let mut tools = tools::Replay::default();
     let mut routes = crate::routes::RouteReplay::default();
     let mut awaiting = None;
     let mut approved = None;
@@ -103,6 +107,20 @@ pub(crate) fn reviewed_output(
         let kind: String = row.get(2)?;
         let message: String = row.get(3)?;
         routes.record(&job.team, &agent, &kind, &message)?;
+        if kind.starts_with("tool_")
+            || job.local_tools
+                && phase == "plan"
+                && matches!(
+                    kind.as_str(),
+                    "session_plan" | "awaiting_input" | "plan_approved"
+                )
+        {
+            ensure!(
+                job.local_tools && job.interactive && phase == "plan",
+                "Unexpected tool record"
+            );
+            tools.record(id, &agent, &kind, serde_json::from_str(&message)?)?;
+        }
         if job.interactive && phase == "plan" {
             match kind.as_str() {
                 "awaiting_input" => {
@@ -363,6 +381,10 @@ impl Store {
             !job.interactive_questions || job.interactive,
             "Questions require interactive CLI mode"
         );
+        ensure!(
+            !job.local_tools || job.interactive && !job.rehearsal,
+            "Local tools require live interactive CLI mode"
+        );
         crate::context::check_text(&job.key)?;
         crate::context::check_text(&job.goal)?;
         ensure!(
@@ -441,7 +463,7 @@ impl Store {
                 && !prev.share_handoff
                 && !self
                     .0
-                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='steer_requested'")?
+                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested')")?
                     .exists([parent])?
             {
                 resume = self.replay(parent, &job.team)?.resume().map(|graph| {
@@ -485,7 +507,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -576,6 +598,7 @@ impl Store {
             "Run already settled"
         );
         let (state, output, error) = if status == "cancelling" {
+            tools::finish_cancelled(&tx, id)?;
             ("cancelled", None, None)
         } else {
             let verified = result.and_then(|text| {
@@ -738,7 +761,9 @@ impl Store {
                 "seq": r.get::<_, i64>(0)?,
                 "phase": r.get::<_, String>(1)?,
                 "agent": r.get::<_, String>(2)?,
-                "message": r.get::<_, String>(3)?,
+                "message": if r.get::<_,String>(5)?.starts_with("tool_") {
+                    crate::tools::summary(&serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default()).to_string()
+                } else { r.get::<_, String>(3)? },
                 "at": r.get::<_, i64>(4)?,
             }))
         })?;
@@ -757,6 +782,7 @@ mod tests {
                 Job {
                     interactive: false,
                     interactive_questions: false,
+                    local_tools: false,
                     manual_recovery: false,
                     key: key.into(),
                     project: project.canonicalize().unwrap(),

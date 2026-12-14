@@ -1,8 +1,10 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p11) for the P8–P16 implementation plans.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p12) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
+
+[P12 Local tools](P12.md) adds opt-in, one-call approval for read-only MCP stdio and JSON plugins. The macOS CLI runs pinned adapters in a dedicated sandbox. Project discovery stays passive.
 
 [P11 Quota waits](P11.md) adds quota and quota-policy for run-scoped, opt-in retry against verified reset times. No deadline is inferred from text or version probes.
 

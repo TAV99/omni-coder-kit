@@ -159,3 +159,35 @@ fn project_extensions_cannot_grant_tools_through_agent_json() {
         assert!(serde_json::from_value::<Vec<omni_native::Agent>>(team).is_err());
     }
 }
+
+#[test]
+fn p12_tool_requires_interactive_cli_opt_in() {
+    use omni_native::client::request;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    let home = project.join("svc");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_omni-core"))
+        .arg("serve")
+        .env("OMNI_NATIVE_HOME", &home)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while request(&home, "health", json!({})).is_err() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let invalid = request(
+        &home,
+        "start",
+        json!({"key":"blocked","goal":"test","project":project,"team":default_team(),"rehearsal":true,"local_tools":true}),
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        invalid
+            .unwrap_err()
+            .to_string()
+            .contains("Local tools require")
+    );
+}
