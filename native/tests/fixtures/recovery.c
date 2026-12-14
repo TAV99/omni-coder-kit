@@ -64,7 +64,14 @@ static int structural(const char *prompt,const char *exe) {
     return 0;
 }
 
+#ifdef P15
+#include "p15.h"
+#endif
+
 int main(int argc, char **argv) {
+#ifdef P15
+    track(argv[0]);
+#endif
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts("offline 1.0");
         return 0;
@@ -72,6 +79,13 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+#ifdef P15
+    if (strstr(prompt,"p15-typescript")) {
+        typescript(prompt);
+        return 0;
+    }
+    if (strstr(argv[0],"claude") && strstr(prompt,"second with keyboard navigation")) return 43;
+#endif
     if (strstr(prompt,"p14-tool")) {
         if (!strstr(prompt,"private-tool-value")) return 33;
         reply("{\"tool_request\":{\"adapter\":\"docs-local\",\"operation\":\"search\",\"arguments\":{\"query\":\"search private-tool-value\"}}}",1);
@@ -142,7 +156,7 @@ int main(int argc, char **argv) {
                 for(int i=0;i<30;i++) printf("Hello world. ");
                 puts("\"}}}");
                 fflush(stdout);sleep(2);
-                if (strstr(prompt,"fallback-now")) {fputs("usage limit reached PRIVATE",stderr);return 1;}
+                if (strstr(prompt,"fallback-now")) {fputs("usage limit reached PRIVATE_FIXTURE_MARKER",stderr);return 1;}
                 printf("{\"type\":\"result\",\"is_error\":false,\"result\":\"");
                 for(int i=0;i<30;i++) printf("Hello world. ");
                 puts("\"}");
@@ -192,7 +206,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strstr(argv[0], "agy")) {
-        puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED PRIVATE\"}}");
+        puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED PRIVATE_FIXTURE_MARKER\"}}");
     } else if (strstr(argv[0], "claude")) {
         if (strstr(prompt, "reviewer-login") && strstr(prompt, "Judge this candidate")) {
             puts("{\"is_error\":true,\"result\":\"Not logged in PRIVATE\"}");

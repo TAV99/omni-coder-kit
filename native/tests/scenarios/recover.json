@@ -1,0 +1,12 @@
+{
+  "case": "recover",
+  "parent_status": "interrupted",
+  "child_status": "awaiting_human",
+  "replayed_receipts": 1,
+  "reused_tasks": [
+    "a"
+  ],
+  "fresh_test": true,
+  "fresh_review": true,
+  "project_writes": 0
+}

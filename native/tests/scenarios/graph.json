@@ -1,0 +1,16 @@
+{
+  "case": "graph",
+  "retained": [
+    "a"
+  ],
+  "invalidated": [
+    "b",
+    "c"
+  ],
+  "split": [
+    "b1",
+    "b2"
+  ],
+  "version": 2,
+  "reviews": 0
+}

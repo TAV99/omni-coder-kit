@@ -23,15 +23,15 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | [P12](P12.md) | One-shot read-only MCP stdio and JSON plugin grants, macOS sandbox and replayable receipts. [Implementation plan](plans/P12-mcp-plugin-execution.md). |
 | [P13](P13.md) | Advanced Dynamic Replanning with human-approved graph changes, checkpoint retention and agent lineage. [Implementation plan](plans/P13-advanced-replanning.md). |
 | [P14](P14.md) | Explicit project notes, Lead-only context selection, advisory summary drafts, byte budgets and transactional SQLite v3 migration. [Implementation plan](plans/P14-memory-context.md). |
+| [P15A](P15.md) | Offline release E2E with ten shared scenario traces and two isolation checks. [Implementation plan](plans/P15A-core-e2e.md). |
 
-## Remaining sequence after P14
+## Remaining sequence after P15A
 
-Start with [system architecture and design decisions](ARCHITECTURE.md). Follow the [P15 overview](plans/P15-e2e-testing.md). Core verification can start immediately. Adapter comparisons progress with SwiftUI. The complete app journey follows feature parity. The current [IPC contract](IPC.md) remains authoritative.
+Start with [system architecture and design decisions](ARCHITECTURE.md). Follow the [P15 overview](plans/P15-e2e-testing.md). Use the [Core observations](P15.md#scenario-observations-for-p15b) as the comparison baseline. Adapter comparisons progress with SwiftUI. The complete app journey follows feature parity. The current [IPC contract](IPC.md) remains authoritative.
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P15A](plans/P15A-core-e2e.md) | Rust Core E2E | Release CLI, private IPC, deterministic failures and reusable scenario observations. |
-| [P15B](plans/P15B-contract-integration.md) | Contract integration | Compare the CLI and Swift adapter incrementally as desktop features land. |
+| [P15B](plans/P15B-contract-integration.md) | Contract integration | [9/10 matched](P15.md#p15b-adapter-results). Enable delivery and refresh recovery state across windows before P15C. |
 | [P15C](plans/P15C-full-application.md) | Full application E2E | After SwiftUI P14 and adapter parity, verify the macOS journey and separately authorized live CLI runs. |
 | [P16](plans/P16-production-readiness.md) | Production Readiness | Verify packaging, migration, reliability, diagnostics and release procedures. |
 

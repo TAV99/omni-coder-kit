@@ -1,0 +1,9 @@
+{
+  "case": "parallel",
+  "a_calls": 1,
+  "b_calls": 2,
+  "owner": "Frontend",
+  "executor": "Backend",
+  "reason": "quota",
+  "revision": 1
+}

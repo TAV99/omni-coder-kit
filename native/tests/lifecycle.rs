@@ -1477,16 +1477,10 @@ fn crash_recovery_preserves_revised_plan_and_requires_fresh_approval() {
 }
 
 #[cfg(target_os = "macos")]
-fn recovery_command(home: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omni-core"));
-    cmd.current_dir(home)
-        .env_clear()
-        .env("HOME", home)
-        .env("OMNI_NATIVE_HOME", home.join("state"))
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .stdin(Stdio::null());
-    cmd
-}
+#[path = "support/common.rs"]
+mod common;
+#[cfg(target_os = "macos")]
+use common::recovery_command;
 
 #[cfg(target_os = "macos")]
 fn start_recovery_daemon(home: &Path) -> Daemon {
@@ -1524,17 +1518,7 @@ fn install_recovery_fixture(home: &Path) -> Vec<omni_native::Agent> {
     for name in ["claude", "agy"] {
         fs::copy(bin.join("codex"), bin.join(name)).unwrap();
     }
-    fs::write(project.join("a.js"), "// BASE_A").unwrap();
-    fs::write(project.join("b.js"), "// BASE_B").unwrap();
-    fs::write(project.join("test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));").unwrap();
-    let mut team = default_team();
-    team[1].permission = "edit".into();
-    team[1].scope = "a.js".into();
-    team[2].permission = "edit".into();
-    team[2].scope = "b.js".into();
-    team[2].fallback_workers.push("Backend".into());
-    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
-    team
+    common::node_project(home)
 }
 
 #[cfg(target_os = "macos")]
@@ -2480,33 +2464,10 @@ fn p11_quota_pause_disable_restart() {
 
 #[cfg(target_os = "macos")]
 fn p12_fixture(home: &Path, transport: &str) -> Daemon {
-    use sha2::{Digest, Sha256};
-    use std::{fs, os::unix::fs::PermissionsExt};
     let mut team = install_recovery_fixture(home);
-    team[0].permission = "read".into();
-    team[0].scope = "docs".into();
-    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
-    fs::create_dir(home.join("project/docs")).unwrap();
-    fs::write(home.join("project/docs/checkout.md"), "Checkout guide").unwrap();
-    fs::write(
-        home.join("project/.mcp.json"),
-        r#"{"mcpServers":{"project-only":{"command":"NEVER_RUN"}}}"#,
-    )
-    .unwrap();
+    common::docs_project(home, &mut team);
     let daemon = start_recovery_daemon(home);
-    let exe = home.join("adapter");
-    assert!(
-        Command::new("/usr/bin/cc")
-            .args(["tests/fixtures/tool.c", "-o"])
-            .arg(&exe)
-            .status()
-            .unwrap()
-            .success()
-    );
-    let pin = format!("{:x}", Sha256::digest(fs::read(&exe).unwrap()));
-    let config = home.join("state/tools.json");
-    fs::write(&config,json!({"adapters":[{"adapter":"docs-local","operation":"search","transport":transport,"executable":exe,"sha256":pin,"access":"read_only","arguments":["query"],"inputs":["docs/checkout.md"],"result":"text"}]}).to_string()).unwrap();
-    fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
+    common::register_tool(home, transport);
     recovery_cli(home, &["save", "Docs", "team.json"]);
     daemon
 }
@@ -2897,13 +2858,7 @@ fn p12_tool_questions_and_untrusted_output_cannot_grant_access() {
 #[cfg(target_os = "macos")]
 fn p13_setup(home: &Path) -> Daemon {
     let mut team = install_recovery_fixture(home);
-    team[1].edit_files = vec!["c.js".into()];
-    team[2].edit_files = vec!["d.js".into()];
-    for path in ["c.js", "d.js"] {
-        std::fs::write(home.join("project").join(path), "// original").unwrap();
-    }
-    std::fs::write(home.join("project/test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js')+require('./c.js')+require('./d.js'),10));").unwrap();
-    std::fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
+    common::structural_project(home, &mut team);
     let daemon = start_recovery_daemon(home);
     recovery_cli(home, &["save", "Replan", "team.json"]);
     daemon

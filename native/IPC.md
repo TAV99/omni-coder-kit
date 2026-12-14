@@ -2,6 +2,8 @@
 
 This document defines the v1 wire contract for Rust Core, the terminal client and the Swift OmniCore module. Rust owns scheduling, authorization, review evidence and persisted state. The app connects through `RustCoreClient`. The Swift `OmniCore` protocol and `CoreEvent` describe presentation intents and mock scenarios. Their synthesized Codable shapes stay inside the app.
 
+The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe expected results for client comparisons. The fixture files are test data. All requests use the existing v1 wire format.
+
 ## Discovery and compatibility
 
 - Resolve the private service directory from the absolute `OMNI_NATIVE_HOME` override or `$HOME/.omni-native`. Core creates it with mode 0700. The macOS client verifies the directory owner, permissions and socket peer UID. Keep blocking I/O and JSON decoding off the main actor.
@@ -397,6 +399,8 @@ Discover both wire names through `v1.health.methods`. Both calls reject unknown 
 | no_checkpoint | No saved plan is usable, including an outstanding change request without a replacement plan. |
 | inputs_changed | Scoped data changed or cannot be read or validated. Inspect inputs before trying again. |
 | retry_required | Shared handoff, paid permission, non-CLI team or recorded reviewer rejection. Use a separately authorized new attempt if appropriate. |
+
+A parent's event cursor covers its own journal. Creating a child can change `v1.recovery_status` without advancing the parent's `through_seq`. While displaying an interrupted run, recheck recovery status independently on refresh, including when the snapshot is unchanged. Update the available action when a child appears and keep the current selection until the user opens the child.
 
 The nullable pending_gate names the last unanswered gate when available. It grants no action. The sorted checkpoint_tasks array contains candidate task IDs or independent worker names. The child reports actual reuse through task_reused or proposal_reused. Display unknown states as unavailable.
 

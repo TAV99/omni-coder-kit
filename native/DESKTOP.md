@@ -2,7 +2,7 @@
 
 The app and the Rust service may live in different worktrees. Run these commands in the Rust repository root. The example path matches the design checkout used for P0. Substitute the OmniKit package directory if it moves.
 
-## Offline P0 check
+## Offline contract check
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -10,7 +10,21 @@ kit="$PWD/.claude/worktrees/omni-native-macos-design-9f0893/apps/macos/OmniKit"
 bash native/test-swift-contract.sh "$kit"
 ```
 
-This builds the Rust binary, starts temporary services with private storage and runs the Swift contract and window model tests. Local CLI doubles simulate quota failure and reviewer feedback. Node runs the real example suite. The tests do not require logins, model requests or a running GUI.
+Install the pinned TypeScript tools using `bash setup.sh` from `native/` before the offline run. The script runs the Rust release delivery case and then Swift Testing over isolated services. It requires the ten [P15 scenario files](tests/scenarios/), Xcode tools including Python 3.9+ and a recent Node. No login, model prompt or GUI is needed.
+
+The runner validates SwiftPM xUnit results across modules. An empty XCTest report alongside valid Swift Testing reports is acceptable. Zero matching tests, missing required groups, skipped tests or missing scenario names fail the run. Test the checker separately with `/usr/bin/python3 -B native/tests/support/test_swift_contract.py` from the repository root.
+
+### Delivery fixture
+
+The runner creates a private directory, restores the original source after P15A and reopens the service. It verifies the daemon identity and the selected receipt before Swift starts and checks them again after Swift returns. All paths below expire when the script exits.
+
+| Variable | Use in the OmniKit test target |
+| --- | --- |
+| `OMNI_CONTRACT_NATIVE` | Temporary view of `tests/`, `examples/` and the release binary at the path expected by existing Swift tests, `target/debug/omni-core`. The original build directories are unchanged. |
+| `OMNI_CONTRACT_DELIVERY` | Private fixture root. Connect to `state/` with RustCoreClient. Run 1 has a reviewed three-file candidate and one synthetic draft receipt. The file for the stale-base test is `project/src/index.ts`. |
+| `OMNI_CONTRACT_DELIVERY_PID` | Compare with the connected service PID. The runner owns the service lifetime. |
+
+Use the runner from the current Rust checkout. A standalone `swift test` with only the old environment variable cannot provide the delivery service. Never open the SQLite file, create a second daemon for that fixture or run a remote Git command. See the [agent prompt](plans/P15B-contract-integration.md#swiftui-agent-prompt).
 
 ## Launch a window
 

@@ -8,6 +8,8 @@
 
 **Tech stack** — Rust 2024, serde, rusqlite, local JSON-RPC v1, macOS CLI and a separately maintained SwiftUI client.
 
+**Verified on 2026-12-14.** See the [execution record, isolation limits and shared observations](../P15.md). All three release runs passed 12 checks. The [desktop adapter](P15B-contract-integration.md) remains a separate gate.
+
 ## Global constraints and dependencies
 
 Requires the verified Core contracts through [P14](P14-memory-context.md). Run independently of OmniKit. P15B owns desktop adapter checks. P15C owns the full application journey.
@@ -50,15 +52,15 @@ Example expected result stored in `tests/scenarios/recover.json`
 
 ### 1. Make the harness reproducible
 
-- [ ] Add `p15_fixture_isolation` and `p15_fixture_missing` to `tests/e2e.rs`. Run `cargo test --locked --test e2e p15_fixture`. Confirm failure when the fixture resolver would select an installed real provider.
-- [ ] Implement per-case setup, binary identity checks, readiness by socket PID, bounded polling and cleanup on panic in `tests/support/mod.rs`. P11 injects time into internal checks only. Drive the unmodified release process with short synthetic reset timestamps and bounded polling. Control faults by fixture input and process lifetime. Never wait for real quota.
-- [ ] Move common setup out of `tests/lifecycle.rs` without changing its assertions. Rerun the existing two filters and both isolation tests. Assert that each child process exits and every source tree hash remains unchanged.
+- [x] Add `p15_fixture_isolation` and `p15_fixture_missing` to `tests/e2e.rs`. Run `cargo test --locked --test e2e p15_fixture`. Confirm failure when the fixture resolver would select an installed real provider.
+- [x] Implement per-case setup, binary identity checks, readiness by socket PID, bounded polling and cleanup on panic in `tests/support/mod.rs`. P11 injects time into internal checks only. Drive the unmodified release process with short synthetic reset timestamps and bounded polling. Control faults by fixture input and process lifetime. Never wait for real quota.
+- [x] Move common setup out of `tests/lifecycle.rs` without changing its assertions. Rerun the existing two filters and both isolation tests. Assert that each child process exits and every source tree hash remains unchanged.
 
 ### 2. Verify realistic combinations
 
-- [ ] Add one `p15_` test per matrix row below. Make each fail for a specific mismatched observation before completing its expected trace. Use the real Node fixture plus a compiled project from `examples/modules/` for independent evidence.
-- [ ] In `tests/support/mod.rs` reject unrecognized output fields before serializing trace artifacts. Inject a synthetic private marker into model diagnostics and verify it never appears in exported evidence.
-- [ ] Run the complete fixture suite three times including concurrent projects. Record counts, platform, build identity, phase coverage and failed assertions. Compare causal constraints and stable outcomes.
+- [x] Add one `p15_` test per matrix row below. Make each fail for a specific mismatched observation before completing its expected trace. Use the real Node fixture plus a compiled project from `examples/modules/` for independent evidence.
+- [x] In `tests/support/mod.rs` reject unrecognized output fields before serializing trace artifacts. Inject a synthetic private marker into model diagnostics and verify it never appears in exported evidence.
+- [x] Run the complete fixture suite three times including concurrent projects. Record counts, platform, build identity, phase coverage and failed assertions. Compare causal constraints and stable outcomes.
 
 Example Rust assertions for a normalized recovery trace in `actual`
 
@@ -86,8 +88,8 @@ assert!(!actual.to_string().contains("PRIVATE_FIXTURE_MARKER"));
 
 ## Definition of Done
 
-- [ ] Every matrix row has release evidence. Run the suite three times including concurrent projects, verify cleanup and repeat P0–P7 regression checks.
-- [ ] Publish the command matrix, fixture semantics and separate Core, Swift and live status in `P15.md`. Leave missing desktop evidence open for P15B and P15C.
-- [ ] Run [shared verification](../ARCHITECTURE.md#verification-and-handoff), record results and risks, and update the roadmap and handoff.
+- [x] Every matrix row has release evidence. Run the suite three times including concurrent projects, verify cleanup and repeat P0–P7 regression checks.
+- [x] Publish the command matrix, fixture semantics and separate Core, Swift and live status in `P15.md`. Leave missing desktop evidence open for P15B and P15C.
+- [x] Run [shared verification](../ARCHITECTURE.md#verification-and-handoff), record results and risks, and update the roadmap and handoff.
 
 [P14](P14-memory-context.md) ← [P15 overview](P15-e2e-testing.md) → [P15B](P15B-contract-integration.md)

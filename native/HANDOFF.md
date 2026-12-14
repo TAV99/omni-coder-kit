@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P15A.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Rust Core E2E plan](plans/P15A-core-e2e.md). [P15B](plans/P15B-contract-integration.md) proceeds with SwiftUI. [P15C](plans/P15C-full-application.md) requires parity through P14.
+**Next milestone · P15B.** Use the [adapter plan and SwiftUI agent prompt](plans/P15B-contract-integration.md), [shared observations](P15.md#scenario-observations-for-p15b) and [contract](IPC.md). OmniKit `53caf08` matches 9/10 scenarios. The strict runner supplies a prepared delivery service. The desktop agent still needs to enable delivery and update the second window after recovery. Keep [P15C](plans/P15C-full-application.md) pending until desktop parity through P14 and matching adapter results.
+
+**P15A update.** The [Rust release matrix](P15.md) passed three times on macOS. The [harness](tests/support/mod.rs) uses private service state, compiled CLI doubles and synthetic SQL. No production command, schema or protocol change. The release tests cover Node and TypeScript, two concurrent projects, recovery and lost receipts. Live services and desktop behavior remain unverified. The production daemon retains its ordinary sandbox. See the [offline limits](P15.md#isolation-and-limits).
 
 **P14 update.** Read [project memory, upgrade instructions and SwiftUI prompt](P14.md) and [IPC](IPC.md#p14-project-memory-and-context-budgets). Back up an existing store before the v3 upgrade. The previous release refused a migrated disposable database. Notes reach the Lead only through explicit versioned selections. The release CLI exercised save, selection, chat, draft, context budget, quota recovery, tested output, deletion and replay using offline doubles. Byte counts follow the CLI encoding. Token counts remain estimates. No live provider prompts or desktop checks were used. A P12 sandbox probe timed out once in the full suite and passed on an isolated run and the full rerun without changing its timeout.
 
@@ -90,7 +92,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 175 passing tests across 117 library, 50 lifecycle and 8 policy tests. The `p14_memory` filter covers 8 tests and `conversation` covers 5. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected macOS baseline is 187 passing tests across 117 library, 12 E2E, 50 lifecycle and 8 policy tests. The `p14_memory` filter covers 8 tests and `conversation` covers 6. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 
