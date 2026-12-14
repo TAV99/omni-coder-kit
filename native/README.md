@@ -31,6 +31,8 @@ For normal use, unset `OMNI_NATIVE_HOME` before starting Core to use `~/.omni-na
 
 A separate [live CLI example](examples/cli-sdlc/README.md) includes the tested Gemini 4 Hydrogen preset and a recorded activity trace. Running it consumes CLI subscription quota.
 
+See [P2 CLI commands](P2.md) for the project extension inventory, per-agent skill pinning and reviewed patch export.
+
 ## Configure a team
 
 Edit the array printed by `template` and save it with `save NAME FILE`. Saving an existing name replaces the preset. `teams` lists names and `team NAME` exports the current array. Each run locks a snapshot. Choose one Lead, one to four workers and one reviewer. Names and instructions define specializations within those roles. By default the Lead proposes a task per worker. The coordinate command supports multiple tasks per worker. Core checks the assignment set and retains control over permissions and execution.
@@ -42,6 +44,7 @@ Edit the array printed by `template` and save it with `save NAME FILE`. Saving a
 | `model` | CLI default when empty. Required for API |
 | `permission` | `prompt` excludes source files. `read` adds scoped context. Workers with `propose` may also suggest a patch as text. An edit worker owns explicit existing and new paths in development mode |
 | `scope` | A project-relative source file or directory. Empty selects no files. Up to 32 eligible files, 32 KiB combined, 256 entries visited |
+| `skill_pins` | Optional SHA-256 map covering all selected skills. Use `extensions PROJECT PRESET` to inspect and `pin-skills PROJECT PRESET` to print a pinned team |
 | `skills` | Up to 10 explicit names under `.agents/skills/NAME/SKILL.md`, up to 48 KiB combined. Selected skills are included even with `prompt` |
 | `instructions` | Role-specific text up to 4096 bytes |
 | `fallback_clis` | Ordered provider and optional model entries for one Lead or reviewer. This grants access to that role’s full prompt. See [P1](P1.md). |

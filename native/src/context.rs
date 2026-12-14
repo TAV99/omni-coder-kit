@@ -9,7 +9,8 @@ use std::{
 };
 
 const SOURCE_BYTES: usize = 32 * 1024;
-const SKILL_BYTES: usize = 48 * 1024;
+pub(crate) const MAX_SKILLS: usize = 10;
+pub(crate) const SKILL_BYTES: usize = 48 * 1024;
 const MAX_FILES: usize = 32;
 
 pub(crate) fn eligible(name: &str) -> bool {
@@ -129,6 +130,20 @@ pub(crate) fn checked_path(root: &Path, relative: &Path) -> Result<std::path::Pa
     Ok(path)
 }
 
+pub(crate) fn skill_name(name: &str) -> bool {
+    crate::label(name) && name.is_ascii() && !name.contains(' ')
+}
+
+pub(crate) fn read_skill(root: &Path, skill: &str, budget: &mut usize) -> Result<String> {
+    ensure!(skill_name(skill), "Invalid skill name");
+    let relative = Path::new(".agents/skills").join(skill).join("SKILL.md");
+    let file =
+        checked_path(root, &relative).with_context(|| format!("Cannot load skill {skill}"))?;
+    let text = read_text(&file, budget)?;
+    ensure!(!text.trim().is_empty(), "Empty skill {skill}");
+    Ok(text)
+}
+
 pub(super) fn load(
     project: &Path,
     permission: &str,
@@ -148,18 +163,7 @@ pub(super) fn load(
     let mut skill_text = BTreeMap::new();
     let mut budget = SKILL_BYTES;
     for skill in skills {
-        ensure!(
-            !skill.is_empty()
-                && skill.len() <= 96
-                && skill
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)),
-            "Invalid skill name"
-        );
-        let relative = Path::new(".agents/skills").join(skill).join("SKILL.md");
-        let file =
-            checked_path(&root, &relative).with_context(|| format!("Cannot load skill {skill}"))?;
-        skill_text.insert(skill, read_text(&file, &mut budget)?);
+        skill_text.insert(skill, read_skill(&root, skill, &mut budget)?);
     }
 
     let mut files = BTreeMap::new();

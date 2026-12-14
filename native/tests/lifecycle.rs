@@ -564,7 +564,43 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     let digest = &manifest["digest"];
     let candidate = json!({"id":1,"digest":digest});
     assert!(request(&state, "patch", json!({"id":1,"digest":"stale"})).is_err());
+    let pending = request(&state, "ship", json!({"id":1})).unwrap();
+    assert_eq!(pending["state"], "pending_decision");
+    assert_eq!(pending["can_export"], false);
+    assert_eq!(pending["digest"], *digest);
+    assert!(request(&state, "export_patch", candidate.clone()).is_err());
     let patch = request(&state, "patch", candidate.clone()).unwrap();
+    let key = digest.as_str().unwrap();
+    cli(&["select-patch", "1", key]);
+    let selected: Value = serde_json::from_str(&cli(&["ship", "1"])).unwrap();
+    assert_eq!(selected["state"], "ready");
+    assert_eq!(selected["test"], "test.js");
+    assert_eq!(selected["can_export"], true);
+    assert_eq!(selected["file_count"], 2);
+    assert!(!selected.to_string().contains("module.exports"));
+    assert!(request(&state, "export_patch", json!({"id":1,"digest":"stale"})).is_err());
+    let saved: Value =
+        serde_json::from_str(&cli(&["export-patch", "1", key, "review.patch"])).unwrap();
+    use sha2::{Digest, Sha256};
+    assert_eq!(
+        saved["patch_sha256"],
+        format!(
+            "{:x}",
+            Sha256::digest(patch["patch"].as_str().unwrap().as_bytes())
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(home.join("review.patch")).unwrap(),
+        patch["patch"]
+    );
+    assert!(
+        !command()
+            .args(["export-patch", "1", key, "review.patch"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
     fs::write(home.join("check.patch"), patch["patch"].as_str().unwrap()).unwrap();
     assert!(
         Command::new("git")
@@ -638,6 +674,11 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     )
     .unwrap();
     assert!(request(&state, "changes", json!({"id":2})).is_err());
+    assert_eq!(
+        request(&state, "ship", json!({"id":2})).unwrap()["state"],
+        "rejected"
+    );
+    assert!(request(&state, "export_patch", json!({"id":2,"digest":d["digest"]})).is_err());
     let mut routed = team.clone();
     routed[0].provider = "agy".into();
     routed[3].provider = "agy".into();
@@ -738,6 +779,7 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     assert_eq!(reviewed["graph"]["attempt"], 1);
     drop(daemon);
     let _next = start();
+    assert_eq!(request(&state, "ship", json!({"id":1})).unwrap(), selected);
     assert_eq!(cli(&["graph", "1"]), graph);
     assert_eq!(
         request(&state, "changes", json!({"id":4})).unwrap()["files"],
@@ -769,6 +811,10 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
         "// BASE_B"
     );
     fs::write(project.join("b.js"), "different").unwrap();
+    let stale = request(&state, "ship", json!({"id":1})).unwrap();
+    assert_eq!(stale["state"], "stale");
+    assert_eq!(stale["can_export"], false);
+    assert!(request(&state, "export_patch", candidate.clone()).is_err());
     assert!(request(&state, "patch", candidate).is_err());
     assert_eq!(
         request(&state, "integration_status", json!({"id":1})).unwrap()["can_preview"],
@@ -792,6 +838,9 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.events",
         "v1.retry_task",
         "v1.save_team",
+        "v1.extensions",
+        "v1.ship",
+        "v1.export_patch",
         "v1.graph",
     ] {
         assert!(methods.contains(&json!(name)));
@@ -801,6 +850,10 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
     }
     let job = start(&home, "snapshot");
     request(&home, "start", job.clone()).unwrap();
+    assert_eq!(
+        request(&home, "ship", json!({"id":1})).unwrap()["state"],
+        "unavailable"
+    );
     let first = request(&home, "snapshot", json!({"id":1})).unwrap();
     assert_eq!(first["run"]["key"], "snapshot");
     assert_eq!(first["graph"], Value::Null);
@@ -931,4 +984,175 @@ fn project_pages_group_retries_before_applying_the_cursor() {
     for id in [latest, second_id] {
         request(&home, "cancel", json!({"id":id})).unwrap();
     }
+}
+
+#[test]
+fn project_extensions_are_bounded_read_only_and_do_not_leak_configuration() {
+    use std::{fs, os::unix::fs::symlink};
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    let h = &project.join("svc");
+    let _daemon = spawn(h);
+    let base = project.join(".agents/skills");
+    let put = |name: &str, text: &str| {
+        fs::create_dir_all(base.join(name)).unwrap();
+        fs::write(base.join(name).join("SKILL.md"), text).unwrap();
+    };
+    put("review", "PRIVATE skill content");
+    put("unsafe", "password=PRIVATE");
+    put("huge", &"a".repeat(49153));
+    put("empty", "  ");
+    symlink(base.join("review"), base.join("link")).unwrap();
+    fs::write(
+        project.join(".mcp.json"),
+        r#"{"mcpServers":{"docs":{"command":"PRIVATE","args":["PRIVATE"]}}}"#,
+    )
+    .unwrap();
+    fs::create_dir(project.join(".claude")).unwrap();
+    fs::write(
+        project.join(".claude/settings.json"),
+        r#"{"enabledPlugins":{"check@local":true,"old@local":false},"env":{"OTHER":"PRIVATE"}}"#,
+    )
+    .unwrap();
+    let mut team = json!(default_team());
+    team[1]["skills"] = json!(["review", "gone"]);
+    let q = json!({"project":project,"team":team});
+    let report = request(h, "extensions", q.clone()).unwrap();
+    assert!(!report.to_string().contains("PRIVATE"));
+    assert_eq!(report["skills"]["review"]["bytes"], 21);
+    for invalid in ["link", "unsafe", "huge", "empty"] {
+        assert_eq!(report["skills"][invalid]["status"], "blocked", "{invalid}");
+    }
+    assert_eq!(report["skills"]["gone"]["status"], "missing");
+    assert_eq!(report["agents"]["Backend"]["ready"], false);
+    assert_eq!(report["agents"]["Lead"]["ready"], true);
+    assert_eq!(report["mcp"]["docs"]["access"], "unsupported");
+    assert_eq!(report["plugins"]["check@local"]["enabled"], false);
+    assert_eq!(report["plugins"]["old@local"]["configured"], false);
+    assert!(request(h, "extensions", json!({"project":"."})).is_err());
+    assert!(request(h, "extensions", json!({"project":project,"execute":true})).is_err());
+    fs::write(project.join(".mcp.json"), "invalid").unwrap();
+    fs::remove_dir_all(&base).unwrap();
+    symlink(project.join(".claude"), &base).unwrap();
+    let report = request(h, "extensions", q).unwrap();
+    assert_eq!(report["sources"]["mcp"], "blocked");
+    assert_eq!(report["sources"]["skills"], "blocked");
+    assert_eq!(report["agents"]["Backend"]["ready"], false);
+}
+
+#[test]
+fn skill_pins_bind_actual_inputs_and_survive_preset_changes_and_restart() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    let h = &project.join("svc");
+    let daemon = spawn(h);
+    let path = project.join(".agents/skills/guide");
+    fs::create_dir_all(&path).unwrap();
+    let file = path.join("SKILL.md");
+    fs::write(&file, "PRIVATE guide").unwrap();
+    let mut job = start(h, "pinned");
+    job["interactive"] = json!(true);
+    job["team"][0]["skills"] = json!(["guide"]);
+    let inspect =
+        |team: &Value| request(h, "extensions", json!({"project":project,"team":team})).unwrap();
+    let before = inspect(&job["team"]);
+    let pins = &before["agents"]["Lead"]["skill_pins"];
+    assert_eq!(pins["guide"].as_str().unwrap().len(), 64);
+    job["team"][0]["skill_pins"] = pins.clone();
+    request(h, "save_team", json!({"name":"Pinned","team":job["team"]})).unwrap();
+    assert_eq!(
+        request(h, "team", json!({"name":"Pinned"})).unwrap(),
+        job["team"]
+    );
+    request(h, "start", job.clone()).unwrap();
+    wait_gate(h, 1, "plan");
+    fs::write(&file, "changed").unwrap();
+    request(
+        h,
+        "save_team",
+        json!({"name":"Pinned","team":default_team()}),
+    )
+    .unwrap();
+    let after = inspect(&job["team"]);
+    assert_eq!(after["agents"]["Lead"]["ready"], false);
+    assert_eq!(after["agents"]["Lead"]["issues"], json!(["pin_mismatch"]));
+    drop(daemon);
+    let _next = spawn(h);
+    let view = request(h, "snapshot", json!({"id":1})).unwrap();
+    assert_eq!(view["skill_manifest"]["Lead"], *pins);
+    assert!(!view.to_string().contains("PRIVATE"));
+    assert_eq!(request(h, "start", job.clone()).unwrap()["replayed"], true);
+    job["key"] = json!("drift");
+    request(h, "start", job).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let view = request(h, "snapshot", json!({"id":2})).unwrap();
+        if view["run"]["status"] == "failed" {
+            assert_eq!(view["run"]["phase"], "skill");
+            assert!(view["run"]["error"].as_str().unwrap().contains("pin"));
+            assert!(view["skill_manifest"].is_null());
+            break;
+        }
+        assert!(Instant::now() < until, "{view}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+#[test]
+fn skill_preflight_covers_delegation_and_combined_limits() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    let h = &project.join("svc");
+    let _daemon = spawn(h);
+    for name in ["first", "second"] {
+        let dir = project.join(".agents/skills").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "x".repeat(25 * 1024)).unwrap();
+    }
+    let mut team = json!(default_team());
+    team[1]["skills"] = json!(["first", "second"]);
+    team[1]["fallback_workers"] = json!(["Frontend"]);
+    team[0]["skills"] = json!(["second"]);
+    team[0]["fallback_clis"] = json!([{"provider":"claude","model":"sonnet"}]);
+    let report = request(h, "extensions", json!({"project":project,"team":team})).unwrap();
+    assert_eq!(
+        report["agents"]["Backend"]["issues"],
+        json!(["over_budget"])
+    );
+    assert_eq!(report["agents"]["Frontend"]["skills"], json!([]));
+    assert_eq!(
+        report["agents"]["Backend"]["fallback_workers"],
+        json!(["Frontend"])
+    );
+    assert_eq!(
+        report["agents"]["Lead"]["fallback_clis"],
+        team[0]["fallback_clis"]
+    );
+    let save = |team: &Value| request(h, "save_team", json!({"name":"Demo","team":team})).unwrap();
+    let pin = || {
+        Command::new(env!("CARGO_BIN_EXE_omni-core"))
+            .env("OMNI_NATIVE_HOME", h)
+            .current_dir(&project)
+            .args(["pin-skills", ".", "Demo"])
+            .output()
+            .unwrap()
+    };
+    save(&team);
+    assert!(!pin().status.success());
+    team[1]["skills"] = json!(["first"]);
+    save(&team);
+    let output = pin();
+    assert!(output.status.success());
+    let pinned: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        pinned[1]["skill_pins"]["first"],
+        report["skills"]["first"]["sha256"]
+    );
+    assert_eq!(pinned[0]["fallback_clis"], team[0]["fallback_clis"]);
+    assert_eq!(request(h, "team", json!({"name":"Demo"})).unwrap(), team);
+    save(&pinned);
+    fs::write(project.join(".agents/skills/first/SKILL.md"), "different").unwrap();
+    assert!(!pin().status.success());
 }

@@ -5,7 +5,7 @@ use crate::{
     workspace::{ABSENT, Files, absent, hash, original},
 };
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
@@ -20,6 +20,8 @@ struct Candidate {
     base: Files,
     digest: String,
     report: String,
+    test: String,
+    tested_digest: String,
 }
 
 fn load(db: &Connection, id: i64) -> Result<Candidate> {
@@ -72,6 +74,8 @@ fn load(db: &Connection, id: i64) -> Result<Candidate> {
         base: evidence.base,
         digest,
         report: evidence.report,
+        test: evidence.test,
+        tested_digest: evidence.digest,
     })
 }
 
@@ -116,7 +120,48 @@ fn unified(name: &str, old: Option<&String>, text: &str) -> String {
         .to_string()
 }
 
+fn selected(db: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(db.query_row(
+        "SELECT message FROM events WHERE run_id=?1 AND phase='accept' AND agent='Human' AND kind='candidate_accepted'",
+        [id], |row| row.get(0)).optional()?)
+}
+
+// Keep selection, export and terminal integration separate. Revalidate the
+// original project and review evidence on every request, including after restart.
+fn ship(db: &Connection, id: i64) -> Result<Value> {
+    let (status, raw): (String, String) =
+        db.query_row("SELECT status, job FROM runs WHERE id=?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    let job: Job = serde_json::from_str(&raw)?;
+    let inactive = |state: &str| json!({"id":id,"status":status,"state":state,"can_export":false});
+    match status.as_str() {
+        "integrated" | "rejected" => return Ok(inactive(&status)),
+        "awaiting_human" if job.test.is_some() && !job.rehearsal => (),
+        _ => return Ok(inactive("unavailable")),
+    }
+    let Ok(c) = load(db, id) else {
+        return Ok(inactive("stale"));
+    };
+    let state = match selected(db, id)? {
+        None => "pending_decision",
+        Some(digest) if digest == c.digest => "ready",
+        Some(_) => return Ok(inactive("stale")),
+    };
+    Ok(
+        json!({"id":id,"status":status,"state":state,"can_export":state=="ready",
+        "digest":c.digest,"tested_digest":c.tested_digest,"test":c.test,"file_count":c.changes.len()}),
+    )
+}
+
 pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) -> Result<Value> {
+    if method == "v1.ship" {
+        ensure!(
+            params.as_object().is_some_and(|p| p.len() == 1),
+            "Expected only a run ID"
+        );
+        return ship(db, id);
+    }
     if method == "v1.integration_status" {
         let status: String =
             db.query_row("SELECT status FROM runs WHERE id=?1", [id], |r| r.get(0))?;
@@ -133,6 +178,13 @@ pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) ->
         params["digest"] == c.digest,
         "Missing or stale candidate digest"
     );
+    if method == "v1.export_patch" {
+        ensure!(
+            params.as_object().is_some_and(|p| p.len() == 2)
+                && selected(db, id)?.as_ref() == Some(&c.digest),
+            "Select the reviewed candidate before exporting"
+        );
+    }
     if method == "v1.evidence" {
         let (_, proof, _) = store::reviewed_output(db, id)?;
         return Ok(json!({"id":id,"digest":c.digest,"evidence":proof}));
@@ -153,6 +205,9 @@ pub(crate) fn inspect(db: &Connection, id: i64, method: &str, params: &Value) ->
             patch.push_str("new file mode 100644\n");
         }
         patch.push_str(&unified(path, old, text));
+    }
+    if method == "v1.export_patch" {
+        return Ok(json!({"id":id,"digest":c.digest,"patch_sha256":hash(&patch),"patch":patch}));
     }
     ensure!(method == "v1.patch", "Path is not a reviewed change");
     Ok(json!({"id":id,"digest":c.digest,"patch":patch}))
@@ -591,6 +646,19 @@ mod tests {
     }
 
     #[test]
+    fn older_runs_with_duplicate_skill_names_keep_their_evidence() {
+        let dir = crate::private_scratch().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let (store, _) = fixture(&home, true);
+        // Earlier clients could submit repeated skill names. Reproduce that
+        // legacy shape without permitting the same input in a new submission.
+        let db = connect(&home, true).unwrap();
+        db.execute("UPDATE runs SET job=json_set(job, '$.team[0].skills', json_array('guide','guide')) WHERE id=1", []).unwrap();
+        let state = store.inspect(1, "v1.ship", &json!({"id":1})).unwrap();
+        assert_eq!(state["state"], "pending_decision");
+    }
+
+    #[test]
     fn missing_test_evidence_blocks_even_an_approved_review() {
         let dir = crate::private_scratch().unwrap();
         let home = dir.path().canonicalize().unwrap();
@@ -621,6 +689,9 @@ mod tests {
             "x=2\n"
         );
         assert_eq!(store.run(1).unwrap()["status"], "integrated");
+        let ship = store.inspect(1, "v1.ship", &json!({"id":1})).unwrap();
+        assert_eq!(ship["state"], "integrated");
+        assert_eq!(ship["can_export"], false);
         assert!(apply(&mut db, 1, &digest).is_err());
         assert_eq!(fs::read_dir(&project).unwrap().count(), 3);
     }

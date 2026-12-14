@@ -785,6 +785,24 @@ mod tests {
                 .get_args()
                 .map(|s| s.to_string_lossy())
                 .collect::<Vec<_>>();
+            let flags = args.join(" ");
+            match provider {
+                "codex" => {
+                    assert!(flags.contains("--ignore-user-config"));
+                    assert!(flags.contains("--disable plugins"));
+                    assert!(flags.contains("--disable apps"));
+                }
+                "claude" => {
+                    assert!(flags.contains("--strict-mcp-config"));
+                    assert!(flags.contains("--safe-mode"));
+                    assert!(
+                        args.windows(2)
+                            .any(|w| w[0] == "--tools" && w[1].is_empty())
+                    );
+                }
+                "agy" => assert!(flags.contains("mcp(*)")),
+                _ => unreachable!(),
+            }
             assert!(args.iter().any(|arg| arg == "chosen-model"));
             assert!(
                 !args

@@ -53,7 +53,7 @@ pub(crate) fn reviewed_output(
 ) -> Result<(String, Option<workspace::Evidence>, workspace::Files)> {
     let raw: String = tx.query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))?;
     let job: Job = serde_json::from_str(&raw)?;
-    validate_team(&job.team)?;
+    crate::validate_recorded_team(&job.team)?;
     crate::graph::validate_mode(&job.team, job.coordinated, job.test.as_deref())?;
     workspace::validate_mode(
         &job.team,
@@ -438,7 +438,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind!='task_completed' ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('task_completed','skills_resolved') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -627,8 +627,17 @@ impl Store {
             [id],
             |row| row.get(0),
         )?;
+        let manifest: Option<String> = tx.query_row(
+            "SELECT message FROM events WHERE run_id=?1 AND phase='skill' AND agent='Core' AND kind='skills_resolved'",
+            [id], |row| row.get(0)).optional()?;
+        let skill_manifest = manifest
+            .as_deref()
+            .map(serde_json::from_str::<crate::extensions::Manifest>)
+            .transpose()?;
         tx.commit()?;
-        Ok(json!({"run":run,"graph":graph,"through_seq":through,"roles":roles}))
+        Ok(
+            json!({"run":run,"graph":graph,"through_seq":through,"roles":roles,"skill_manifest":skill_manifest}),
+        )
     }
 
     pub fn graph(&self, id: i64) -> Result<Value> {

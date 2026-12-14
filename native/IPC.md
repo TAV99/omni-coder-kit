@@ -218,3 +218,44 @@ A failed CLI call can advance to the next listed provider for quota, timeout, au
 ## Cross-language verification
 
 From the repository root, run `bash native/test-swift-contract.sh /path/to/apps/macos/OmniKit`. Omit the argument when both source trees share a checkout. The test builds the Rust binary and compiles three CLI doubles under a private temporary HOME. Swift starts a disposable service and exercises the real socket, idempotent submission, quota recovery, graph replay, test evidence, cursor bounds, reconnect and run controls. No subscription prompts or integration commands are sent.
+
+## P2 extensions and Ship
+
+Discover each method independently through `v1.health`. All new fields are additive. No request in this section can integrate, publish, start an extension process or change a running team.
+
+### Project inventory
+
+`v1.extensions` takes a canonical absolute `project` directory and an optional complete `team` array in the same shape as `v1.start`. The CLI resolves a preset name before making this request. Omit team for inventory only. Unknown request fields fail. This read runs outside the database lock.
+
+| Result | Meaning |
+| --- | --- |
+| project | Canonical project directory |
+| sources | skills, mcp and plugins each report ok, absent or blocked. A blocked source may be unreadable, malformed, linked, sensitive or over the limit. |
+| skills | Object keyed by directory name. Available entries have status available, bytes and sha256. Other entries have status missing or blocked. Selected names are checked even when enumeration fails. |
+| agents | Object keyed by agent name. Each value contains role, provider, model, skills, fallback_workers, fallback_clis, current skill_pins, readable bytes, ready and issues. Empty without a team. |
+| policy | max_skills 10, skill_bytes 49152 per agent. Both mcp and plugins are unsupported. |
+| mcp | Server names from the mcpServers object in .mcp.json with access unsupported |
+| plugins | Names from enabledPlugins in .claude/settings.json. The project flag is configured. Effective enabled is always false. |
+
+Skill readiness concerns selected skills only. Issues are unavailable, over_budget and pin_mismatch. The report only includes hashes for readable files. Compare them with the submitted pins. Never adopt returned hashes on a mismatch automatically. The inventory visits at most 256 skill entries and accepts up to 256 entries per configuration section in files up to 128 KiB. It excludes skill bodies, configuration values other than plugin flags, commands, arguments, environment and diagnostics. Treat names and hashes as private project metadata.
+
+The optional agent field `skill_pins` maps every selected skill to its lowercase 64-character SHA-256 over the exact UTF-8 file bytes. Omitted or empty means unpinned. Skill names use 1–80 ASCII letters, digits, underscores or hyphens and must be unique ignoring case within each new agent selection. A partial pin map is invalid. The service validates structure on save and submission. It validates actual bytes in the skill phase before contacting any provider. A mismatch fails the run. Replaying the same submission key returns the existing run.
+
+After resolving a nonempty selection, Core emits one `skills_resolved` event. Its JSON message and `v1.snapshot.skill_manifest` map each agent with selected skills to its resolved name-to-hash object. The snapshot field is null without a manifest, including older runs. A manifest records preparation only. It cannot establish that a model used an instruction.
+
+### Candidate handoff
+
+`v1.ship` takes only id and returns id, persisted run status, state and can_export. It checks current project inputs against the recorded evidence. No patch or raw diagnostics are included.
+
+| state | Meaning |
+| --- | --- |
+| unavailable | No tested candidate is awaiting a decision. Includes active, text-only and rehearsal runs. |
+| pending_decision | Review evidence is valid. No export decision has been recorded. |
+| ready | The current digest matches the recorded selection. Only this state has can_export true. |
+| stale | Original files, evidence or the recorded selection could not be revalidated. Disable export. |
+| rejected | The whole candidate was rejected. |
+| integrated | Core has already recorded terminal integration. |
+
+Only pending_decision and ready include test, file_count, tested_digest and digest. The tested digest identifies the workspace evidence. The reviewed candidate digest binds the run, job, evidence and output. Use the latter for `v1.decide_candidate` and `v1.export_patch`. Re-read Ship after any uncertain decision response. Selection keeps the run at awaiting_human.
+
+`v1.export_patch` takes only id and digest. It revalidates the selected candidate and returns id, digest, patch and patch_sha256. Hash the returned patch as UTF-8 without normalization. No destination path crosses IPC. The older `v1.patch` remains available for reviewed previews before selection. Access to preview bytes does not establish a selection or prove an export. No method records a file save or Git operation.

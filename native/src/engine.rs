@@ -343,6 +343,15 @@ fn execute(
         inputs.insert(agent.name.as_str(), data);
     }
 
+    let manifest = crate::extensions::verify_inputs(team, &inputs)?;
+    if !manifest.is_empty() {
+        emit(
+            "skill",
+            "Core",
+            "skills_resolved",
+            &serde_json::to_string(&manifest)?,
+        );
+    }
     let workspace = test
         .map(|path| workspace::Workspace::snapshot(project, &inputs, path))
         .transpose()?;
@@ -412,6 +421,11 @@ fn execute(
                 .as_ref()
                 .context("Missing workspace")?
                 .base_digest()?;
+            // A restored plan must still reflect the Lead's planning instructions.
+            let base = match manifest.get(&lead.name) {
+                Some(pins) => workspace::hash(serde_json::to_vec(&(base, pins))?),
+                None => base,
+            };
             let mut graph = if let Some(saved) = resume.take().filter(|g| g.matches_base(&base)) {
                 emit(
                     "plan",
@@ -869,6 +883,7 @@ mod tests {
             fallback_workers: vec![],
             fallback_clis: vec![],
             skills: vec![],
+            skill_pins: Default::default(),
             instructions: String::new(),
         })
         .collect()

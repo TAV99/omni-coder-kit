@@ -2,6 +2,7 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+mod extensions;
 mod routes;
 pub use routes::FallbackCli;
 
@@ -31,6 +32,8 @@ pub struct Agent {
     pub fallback_clis: Vec<FallbackCli>,
     #[serde(default)]
     pub skills: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skill_pins: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,6 +67,7 @@ pub fn default_team() -> Vec<Agent> {
         fallback_workers: vec![],
         fallback_clis: vec![],
         skills: vec![],
+        skill_pins: Default::default(),
     })
     .collect()
 }
@@ -84,6 +88,22 @@ fn valid_model(model: &str) -> bool {
 }
 
 pub fn validate_team(team: &[Agent]) -> Result<()> {
+    validate_recorded_team(team)?;
+    for a in team {
+        let mut names = HashSet::new();
+        ensure!(
+            a.skills
+                .iter()
+                .all(|s| names.insert(s.to_ascii_lowercase())),
+            "Duplicate skills for {}",
+            a.name
+        );
+    }
+    Ok(())
+}
+
+// P0 and P1 allowed repeated skills. Keep their review evidence readable.
+fn validate_recorded_team(team: &[Agent]) -> Result<()> {
     ensure!(
         (3..=6).contains(&team.len()),
         "Expected a Lead, 1–4 workers and a reviewer"
@@ -149,12 +169,24 @@ pub fn validate_team(team: &[Agent]) -> Result<()> {
             "Expected a relative project scope with read permission"
         );
         ensure!(
-            a.skills.len() <= 10
-                && a.skills
-                    .iter()
-                    .all(|s| label(s) && s.is_ascii() && !s.contains(' ')),
+            a.skills.len() <= context::MAX_SKILLS
+                && a.skills.iter().all(|s| context::skill_name(s)),
             "Invalid skills"
         );
+        if !a.skill_pins.is_empty() {
+            let valid_digest = |s: &String| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            };
+            ensure!(
+                a.skill_pins.len() == a.skills.len()
+                    && a.skills
+                        .iter()
+                        .all(|s| a.skill_pins.get(s).is_some_and(valid_digest)),
+                "Skill pins must cover all selected skills with lowercase SHA-256 digests"
+            );
+        }
         ensure!(
             a.instructions.len() <= 4096 && !a.instructions.contains('\0'),
             "Invalid instructions"

@@ -126,3 +126,36 @@ fn role_routes_only_authorize_distinct_cli_providers_and_fixed_grants() {
     preset[0]["model"] = serde_json::json!("test");
     assert!(!valid(&preset));
 }
+
+#[test]
+fn skills_require_unique_names_and_complete_lowercase_pins() {
+    use serde_json::{Value, json};
+    let valid = |skills: Value, pins: Value| {
+        let mut roster = json!(default_team());
+        roster[0]["skills"] = skills;
+        roster[0]["skill_pins"] = pins;
+        serde_json::from_value::<Vec<omni_native::Agent>>(roster)
+            .is_ok_and(|team| validate_team(&team).is_ok())
+    };
+    let pins = json!({"guide":"a".repeat(64)});
+    assert!(!valid(json!(["guide", "guide"]), json!({})));
+    assert!(!valid(json!(["guide", "Guide"]), json!({})));
+    assert!(valid(json!(["guide"]), pins.clone()));
+    assert!(!valid(json!(["guide", "other"]), pins.clone()));
+    assert!(!valid(json!([]), pins));
+    assert!(!valid(json!(["guide"]), json!({"guide":"A".repeat(64)})));
+    assert!(!valid(json!(["guide"]), json!({"guide":"bad"})));
+}
+
+#[test]
+fn project_extensions_cannot_grant_tools_through_agent_json() {
+    use serde_json::json;
+    for (name, value) in [
+        ("mcp", json!({"docs":"read"})),
+        ("plugins", json!({"test":true})),
+    ] {
+        let mut team = json!(default_team());
+        team[1][name] = value;
+        assert!(serde_json::from_value::<Vec<omni_native::Agent>>(team).is_err());
+    }
+}

@@ -10,6 +10,7 @@ use omni_native::{
 use serde_json::{Value, json};
 use std::{
     env, fs,
+    io::Write,
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
@@ -22,6 +23,11 @@ const HELP: &str = r#"Omni Core · native workspace service
   up | health | stop                         manage a background Core
   probe                                      check installed provider binaries
   providers [ID]                             CLI discovery and observed run outcomes
+  extensions PROJECT [PRESET]                local inventory and skill diagnostics
+  pin-skills PROJECT PRESET                  print a pinned team, no preset changes
+  ship ID                                    inspect candidate selection and evidence
+  select-patch ID DIGEST | reject-candidate ID DIGEST
+  export-patch ID DIGEST FILE                save selected patch to a new file
   projects [BEFORE]                          projects by most recent run ID
   history [--project PATH] [--before ID]     runs by project and exclusive cursor
   snapshot ID                                run, graph, role routes and active gate
@@ -141,6 +147,51 @@ fn main() -> Result<()> {
         "up" if args.len() == 1 => up(&h)?,
         "template" => json!(default_team()),
         "health" | "probe" | "teams" | "stop" if args.len() == 1 => call(command, json!({}))?,
+        "extensions" | "pin-skills"
+            if args.len() == 3 || (command == "extensions" && args.len() == 2) =>
+        {
+            let mut q = json!({"project":fs::canonicalize(arg(1)?)?});
+            if args.len() == 3 {
+                q["team"] = team(arg(2)?)?;
+            }
+            let report = call("extensions", q.clone())?;
+            if command == "pin-skills" {
+                let mut roster: Vec<Agent> = serde_json::from_value(q["team"].take())?;
+                for a in &mut roster {
+                    let check = &report["agents"][&a.name];
+                    ensure!(
+                        check["ready"] == true,
+                        "Review skill issues for {} before pinning",
+                        a.name
+                    );
+                    a.skill_pins = serde_json::from_value(check["skill_pins"].clone())?;
+                }
+                validate_team(&roster)?;
+                json!(roster)
+            } else {
+                report
+            }
+        }
+        "select-patch" | "reject-candidate" if args.len() == 3 => call(
+            "decide_candidate",
+            json!({"id":number(1)?,"digest":arg(2)?,"accept":command=="select-patch"}),
+        )?,
+        "export-patch" if args.len() == 4 => {
+            let mut export = call("export_patch", json!({"id":number(1)?,"digest":arg(2)?}))?;
+            let file = Path::new(arg(3)?);
+            let dir = file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+            let patch = export["patch"].as_str().context("No patch returned")?;
+            temp.write_all(patch.as_bytes())?;
+            temp.as_file().sync_all()?;
+            temp.persist_noclobber(file)
+                .context("Select a new patch file")?;
+            export.as_object_mut().unwrap().remove("patch");
+            export
+        }
         "projects" | "providers" if args.len() <= 2 => {
             let mut q = json!({});
             if args.len() == 2 {
@@ -194,7 +245,7 @@ fn main() -> Result<()> {
             validate_team(&roster)?;
             call("save_team", json!({"name":arg(1)?,"team":roster}))?
         }
-        "snapshot" | "run" | "graph" | "handoff" | "pause" | "resume" | "cancel"
+        "ship" | "snapshot" | "run" | "graph" | "handoff" | "pause" | "resume" | "cancel"
             if args.len() == 2 =>
         {
             call(command, json!({"id":number(1)?}))?

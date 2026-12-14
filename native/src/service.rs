@@ -47,8 +47,10 @@ rpc_methods! {
     CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
     RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
     DecideCandidate => "v1.decide_candidate",
+    Ship => "v1.ship", ExportPatch => "v1.export_patch",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
     Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
+    Extensions => "v1.extensions",
     Providers => "v1.providers", Projects => "v1.projects", Timeline => "v1.timeline",
     History => "v1.history", Events => "v1.events", Graph => "v1.graph",
     Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
@@ -161,6 +163,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     if matches!(method, Method::Probe) {
         return Ok(json!(provider::probe()));
     }
+    if matches!(method, Method::Extensions) {
+        return crate::extensions::inspect(from_value(params)?);
+    }
     let mut state = shared
         .lock()
         .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
@@ -211,7 +216,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             Ok(view)
         }
         Method::DecideCandidate => state.db.decide(id()?, &params),
-        Method::Changes
+        Method::Ship
+        | Method::ExportPatch
+        | Method::Changes
         | Method::Diff
         | Method::Evidence
         | Method::Patch
@@ -323,7 +330,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({"id":id,"replayed":false}))
         }
-        Method::Probe => unreachable!("provider probe runs outside the service lock"),
+        Method::Probe | Method::Extensions => {
+            unreachable!("discovery runs outside the service lock")
+        }
     }
 }
 

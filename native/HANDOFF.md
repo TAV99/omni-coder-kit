@@ -1,5 +1,7 @@
 # Omni Native Core handoff · 2026-12-14
 
+**P2 update.** Read [project extensions and patch handoff](P2.md) and the [IPC additions](IPC.md#p2-extensions-and-ship). The native CLI now inspects skill availability, pins exact inputs, lists disabled MCP and plugin declarations and exports a selected patch to a new file. The separate SwiftUI adapter must preserve skill_pins on every round trip. The release rehearsal found 44 readable skills in this checkout and verified the Lead hash against the selected file. No live model call or project integration was needed.
+
 **P1 update.** Read the [terminal guide](P1.md) and [IPC additions](IPC.md#p1-additions-for-history-topology-and-recovery). N6 exposes project history, graph topology and a filtered recovery timeline. N7 adds run-local CLI observations and opt-in fallback routes for the Lead and reviewer. The Swift worktree is maintained separately. Its adapter must preserve fallback_clis on preset and job round trips before using the new role routes.
 
 **Resume here.** The Rust Core and macOS CLI can coordinate a multi-module feature through independent review. The latest checkout demo stopped at `awaiting_human`. Dynamic replanning and agent recovery are implemented for CLI-only coordinated jobs. The recovery exercises used offline CLI doubles. No integration has been authorized.
@@ -55,7 +57,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 80 passing tests across 61 library, 14 lifecycle and 5 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 86 passing tests across 62 library, 17 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 
