@@ -1,6 +1,6 @@
 # P16 · Production Readiness Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. The [offline Rust checks](../P16.md) are implemented on the reliability branch. Desktop and distribution acceptance remain open.
 
 **Goal** — Produce a verifiable macOS release candidate with tested installation, migration, diagnostics and rollback procedures.
 
@@ -58,16 +58,16 @@ The actual schema and versions must come from the build and disposable store. Ne
 
 ### 1. Establish release provenance
 
-- [ ] Add `p16_release_manifest` and `p16_release_refusals` to `tests/release.rs`. Exercise missing evidence, wrong binary hash, wrong architecture, old protocol, service home collision and untrusted report fields. Run `cargo test --locked --test release p16_release` and confirm failures before adding the verifier.
-- [ ] Implement `scripts/release-check.sh` with strict argument validation, private umask, fresh staging and failure cleanup limited to its own temporary processes. Verify the service PID and candidate path before accepting health. Do not stop a user's default daemon.
-- [ ] Build and inspect each claimed architecture on a matching runner. Verify compiler and test dependencies, executable permissions, service directory mode, socket ownership, CLI routing, UTF-8 path handling and the offline P15 matrix. Rerun the focused release tests.
+- [x] Add `p16_release_manifest` and `p16_release_refusals` to `tests/release.rs`. Exercise missing evidence, wrong binary hash, wrong architecture, old protocol, service home collision and untrusted report fields. Run `cargo test --locked --test release p16_release -- --include-ignored` and confirm failures before adding the verifier.
+- [x] Implement `scripts/release-check.sh` with strict argument validation, private umask, fresh staging and failure cleanup limited to its own temporary processes. Verify the service PID and candidate path before accepting health. Do not stop a user's default daemon.
+- [x] Build and inspect each claimed architecture on a matching runner. Verify compiler and test dependencies, executable permissions, service directory mode, socket ownership, CLI routing, UTF-8 path handling and the offline P15 matrix. Rerun the focused release tests.
 
 ### 2. Rehearse failure and support
 
-- [ ] Add `p16_restore_drill` for schema upgrade, future version refusal, corrupt backup, failed migration and missing old binary. Run `cargo test --locked --test release p16_restore` before implementing `scripts/restore-drill.sh`.
-- [ ] Implement the four-stage drill above. Fail on any integrity error, source-store mutation or missing receipt. Exercise startup with insufficient space in a disposable fixture without filling a real disk. Rerun the restore tests.
-- [ ] Add repeated connect and disconnect, four concurrent projects, an active-project conflict, a fifth submission, paused cancellation and interrupted recovery to the candidate smoke run. Record peak resource usage, timeouts, leaked child count and remaining sockets. Require zero leaked processes and no unexpected active service after shutdown.
-- [ ] Write `RELEASE.md` with install paths, compatibility matrix, identity verification, rollback, redacted support collection and known limits. Record signature and notarization evidence only from an authorized release operator. Keep all unavailable checks explicit.
+- [x] Add `p16_restore_drill` for schema upgrade, future version refusal, corrupt backup, failed migration and missing old binary. Run `cargo test --locked --test release p16_restore -- --include-ignored` before implementing `scripts/restore-drill.sh`.
+- [x] Implement the four-stage drill above. Fail on any integrity error, source-store mutation or missing receipt. Exercise startup with insufficient space in a disposable fixture without filling a real disk. Rerun the restore tests.
+- [x] Add repeated connect and disconnect, four concurrent projects, an active-project conflict, a fifth submission, paused cancellation and interrupted recovery to the candidate smoke run. Record peak resource usage, timeouts, leaked child count and remaining sockets. Require zero leaked processes and no unexpected active service after shutdown.
+- [x] Write `RELEASE.md` with install paths, compatibility matrix, identity verification, rollback, redacted support collection and known limits. Record signature and notarization evidence only from an authorized release operator. Keep all unavailable checks explicit.
 
 Example report assertion in `tests/release.rs` for a deliberately unsigned candidate
 

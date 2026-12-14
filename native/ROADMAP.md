@@ -33,7 +33,7 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
 | [P15C](plans/P15C-full-application.md) | Full application E2E | Ready for the offline macOS journey and accessibility checks. Live CLI testing needs separate authorization. |
-| [P16](plans/P16-production-readiness.md) | Production Readiness | Verify packaging, migration, reliability, diagnostics and release procedures. |
+| [P16](plans/P16-production-readiness.md) | Production Readiness | [Core preparation](P16.md) verified offline on arm64. Desktop upgrade, distribution checks and release approval remain open. |
 
 ### How to advance a phase
 

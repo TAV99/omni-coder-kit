@@ -1,0 +1,59 @@
+# macOS Core release rehearsal
+
+These CLI checks run offline in a dedicated checkout. They never take an application database as input. Only share the two generated `report.json` files after reviewing their contents. The [current results](P16.md) apply to a Rust candidate. Distribution remains blocked.
+
+## Supported pair
+
+| Role | Reviewed source and evidence | Platform | Protocol | SQLite |
+| --- | --- | --- | --- | --- |
+| Prior | `1237abe` and the two [baseline runs](../scripts/core-reliability/README.md) | macOS arm64 | v1 | v3 |
+| Candidate | `c9cf945` and the two [fixed runs](../scripts/core-reliability/FIX.md) | macOS arm64 | v1 | v3 |
+| Migration fixture | [Synthetic pre-memory store](tests/fixtures/v2.sql) | macOS arm64 | n/a | v2 → v3 |
+
+Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
+
+## Verify and stage
+
+Use a trusted, isolated checkout with the pinned commits available locally. Use Apple Command Line Tools, the system Python 3, Rust, Node and already installed locked TypeScript dependencies. Prepare the offline Cargo cache separately. Run from `native/`. Set `OLD_CORE` to the absolute path of a verified private **copy** of the prior executable. Keep the original installation and any service used by desktop tests untouched.
+
+```sh
+set -eu
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS=2
+export CARGO_TARGET_DIR="$PWD/target"
+umask 077
+cargo build --locked --offline --release
+candidate="$PWD/target/release/omni-core"
+shasum -a 256 "${OLD_CORE:?set OLD_CORE to the verified prior copy}" "$candidate"
+scratch=$(mktemp -d /private/tmp/omni-release.XXXXXXXX)
+bash scripts/release-check.sh "$candidate" "$scratch/candidate"
+bash scripts/restore-drill.sh "$OLD_CORE" "$candidate" "$scratch/drill"
+```
+
+Use absolute paths and fresh destinations under a private parent. Both commands reject existing destinations and symlinks. Do not use a service directory. A nonzero exit or absent report means the check is incomplete. For a retry, use fresh scratch. Inspect and remove only your own scratch directory after preserving any required private diagnostics. Never start a live run from these scripts.
+
+- The verifier stages an owner-executable copy at `$scratch/candidate/omni-core`. Its service checks use identical bytes in a shorter, private temporary path for Unix socket compatibility. It checks PID, executable identity, socket ownership, service directory permissions and CLI routing. There is no automatic installation or replacement.
+- The release gate runs all twelve P15 cases. The smoke test samples daemon RSS at health, under four projects and before stop. Its reported peak is the highest sample. Timeouts fail the gate. Logged double PIDs and leftover service sockets must be absent. Child processes from unrelated applications are never signalled.
+- The drill stores a synthetic backup and failed migration database under `$scratch/drill/private`. The project directories are temporary. These databases are for local diagnosis only. No signing, notarization or publication operation is included.
+
+## Installation and rollback procedure
+
+1. Keep reviewed executables side by side in private versioned directories, for example `~/Library/Application Support/OmniNative/Core/<sha256>/omni-core`. Record each full path and hash and verify the desktop points to the intended executable. This packaging layout is proposed. Client discovery, signatures and notarization require independent operator verification.
+2. Before a real upgrade, identify the intended service and state directory through configured paths, PID and health. The default is `~/.omni-native`, overridable by `OMNI_NATIVE_HOME`. Let active work settle, stop the correct writer cleanly, and verify socket removal. Preserve the prior binary and use a SQLite backup API. Never take just the main file from a running WAL store. Check integrity and foreign keys. Protect local settings, pinned tools and project files separately. Do not put provider credentials in a support bundle.
+3. Start the candidate against a fresh restored copy in a private directory. Verify history, presets, project identities, note isolation, conversations, candidate decisions and local receipts. Keep the prior state frozen until acceptance. If the health handshake reports `restart_required`, resolve the storage issue before any new run.
+4. On a failed upgrade, stop only the candidate. Preserve the failed state and a separate consistent backup of any newer work. Restore the untouched prior backup into a fresh private directory and start its matching binary. Do not let an older writer open migrated state. Reconcile post-upgrade work separately with a compatible version. Never overwrite the original journal.
+5. Repeat the matching Swift contract and application checks before switching the desktop. Signing, notarization, migration on customer data and distribution each require an explicit operator decision.
+
+## Local verification
+
+```sh
+cargo fmt --check
+cargo clippy --locked --offline --all-targets -- -D warnings
+cargo test --locked --offline --test release p16_release -- --include-ignored --test-threads=1
+OLD_CORE="$OLD_CORE" cargo test --locked --offline --test release p16_restore -- --include-ignored --test-threads=1
+cargo test --locked --offline --release --test privacy
+OLD_CORE="$OLD_CORE" cargo test --locked --offline --release --all-features --no-fail-fast \
+  -- --include-ignored --skip local_version_report --test-threads=2
+```
+
+The two-binary drill requires `OLD_CORE`. Run it with the scoped filter above. Keep the separate installed-provider version probe opt-in. For known limits and support data handling, see the [privacy review](SECURITY-PRIVACY.md).

@@ -1,0 +1,28 @@
+# Core security and privacy review · 2026-12-15
+
+Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
+
+## Evidence by boundary
+
+| Boundary | Reviewed controls and observed evidence | Operational limitation |
+| --- | --- | --- |
+| Worker inputs and changes | [Context](src/context.rs) excludes sensitive filenames and symlinks. [Workspace](src/workspace.rs) checks destinations and immutable tests. The scope, quota reassignment and graph tests retained the original grants. | Treat the full team as a trust boundary. Assignments, reviewer evidence and permitted dependencies can relay context across roles. |
+| Provider CLI | [CLI setup](src/provider.rs) passes prompts through stdin with a restricted environment. Tests covered sibling-file isolation, output classification and payment flags. [Owner](src/provider/guard.rs) manages private scratch and the child group. | Real CLIs need their own local account state and can access the network. The offline doubles provide no assurance about a provider's retention or billing. |
+| Projects and memory | [Project notes](src/store/memory.rs) bind notes to project identity. P14 checks isolation, revocation, replay and screening of note content in tool arguments. The [privacy test](tests/privacy.rs) confirmed a second project had no notes. | A private service home is a single local trust domain. Project scoping does not create separate operating-system accounts. |
+| IPC and control | [Service](src/service.rs) requires a private home and a single writer. The [decoder](src/strict_json.rs) rejects duplicate fields. The release verifier checks executable identity, PID and socket ownership. Tests cover malformed frames and conflicting writers. | An application running as the same user can access private local data. Keep the service local and restrict access to the account. |
+| MCP and plugins | [Tool runner](src/tools/runner.rs) validates the approved image and launches under the [tool policy](src/tools/tool.sb). Tests cover one-call grants, stale pins, read-only operation matching, untrusted results, cancellation and environment isolation. | Treat tool outputs and project instructions as untrusted. A tool grant does not authorize execution outside that request. |
+| Git and terminal | [Git tests](src/integration/git_tests.rs) check the reviewed base, selected digest, active runs and preservation of checkout state. The privacy test checks that discovery excludes shell, integration, commit, GitHub refresh and draft actions. P4/P5 tests verify local receipts. | An operator must independently review a command, destination and proposed changes. No remote publication or signing was tested. |
+| Storage, logs and reports | [Privacy regression](tests/privacy.rs) checks rejected credential-like input, a private chat and note, filtered views, shutdown logs and the stopped journal. [Report checks](tests/support/release_checks.py) reject extra fields, private strings and invalid success metrics. | Raw diagnostics may contain local information. Collect only reviewed, allowlisted report fields. |
+
+## Observations and follow-up
+
+1. **High priority for support handling.** The benign private marker remained readable in the stopped journal. This is expected for durable history. The test found it absent from the filtered handoff, timeline, agent cards, context budget and captured daemon stderr. The two synthetic rejected inputs were absent from the stopped main database and stderr. Treat the original, backups, WAL, raw events, private question bodies, patches and checkpoints as confidential. Use protected storage and an explicit retention policy before wider distribution.
+2. **Medium priority for data minimization.** [Credential screening](src/context.rs) matches known patterns. Do not rely on it to identify every kind of secret. Keep credentials in the authorized provider's own stores. Keep a separate review step before sharing any diagnostic artifact. The test checks specific inputs and outputs, without making a general guarantee about all logs.
+3. **Medium priority for deployment.** The verifier requires reviewed binary hashes, source revisions and a trusted local toolchain. Hash matching does not establish publisher identity. The signing, notarization and desktop verification gates remain open.
+4. **Remaining coverage.** The CLI owner test covers daemon loss with a surviving owner. Simultaneous owner failure, long-running memory behavior, live vendor integrations and desktop UI rendering remain unverified. Schedule the longer stress workload separately from desktop acceptance.
+
+## Support collection
+
+Only the [candidate report](evidence/p16/candidate.json) and [restore report](evidence/p16/restore.json) are designed for sharing. Review them before sending. They contain version identifiers, digests, aggregate counts, gate outcomes and synthetic check results. Keep all raw files local, especially `private/*.sqlite3`, provider config, compiled executables, sockets, histories, stderr, environment dumps and absolute paths.
+
+For an incident, record the build hash, failing check name, affected lifecycle stage and whether a restart was requested. Preserve the original state before troubleshooting. Do not paste conversation text, customer source or token values into the issue. Reproduce with a minimal disposable project and share only the filtered result.
