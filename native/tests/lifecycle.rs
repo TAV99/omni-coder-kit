@@ -417,55 +417,11 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     let state = home.join("state");
-    let bin = home.join(".local/bin");
     let project = home.join("project");
-    fs::create_dir_all(&bin).unwrap();
-    fs::create_dir(&project).unwrap();
-    assert!(
-        Command::new("/usr/bin/cc")
-            .args(["tests/fixtures/recovery.c", "-o"])
-            .arg(bin.join("codex"))
-            .status()
-            .unwrap()
-            .success()
-    );
-    for name in ["claude", "agy"] {
-        fs::copy(bin.join("codex"), bin.join(name)).unwrap();
-    }
-    fs::write(project.join("a.js"), "// BASE_A").unwrap();
-    fs::write(project.join("b.js"), "// BASE_B").unwrap();
-    fs::write(project.join("test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));").unwrap();
-    let mut team = default_team();
-    team[1].permission = "edit".into();
-    team[1].scope = "a.js".into();
-    team[2].permission = "edit".into();
-    team[2].scope = "b.js".into();
-    team[2].fallback_workers.push("Backend".into());
-    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
-    let command = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_omni-core"));
-        cmd.current_dir(&home)
-            .env_clear()
-            .env("HOME", &home)
-            .env("OMNI_NATIVE_HOME", &state)
-            .env("PATH", std::env::var_os("PATH").unwrap())
-            .stdin(Stdio::null());
-        cmd
-    };
-    let start = || {
-        let daemon = Daemon(command().arg("serve").spawn().unwrap());
-        let until = Instant::now() + Duration::from_secs(5);
-        while request(&state, "health", json!({})).is_err() {
-            assert!(Instant::now() < until);
-            thread::sleep(Duration::from_millis(25));
-        }
-        daemon
-    };
-    let cli = |args: &[&str]| {
-        let output = command().args(args).output().unwrap();
-        assert!(output.status.success(), "{args:?} {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
+    let team = install_recovery_fixture(&home);
+    let command = || recovery_command(&home);
+    let start = || start_recovery_daemon(&home);
+    let cli = |args: &[&str]| recovery_cli(&home, args);
     let daemon = start();
     cli(&["save", "Recovery", "team.json"]);
     let job = [
@@ -907,6 +863,8 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.snapshot",
         "v1.events",
         "v1.retry_task",
+        "v1.recover",
+        "v1.recovery_status",
         "v1.save_team",
         "v1.extensions",
         "v1.ship",
@@ -1427,4 +1385,233 @@ esac
         fs::read_to_string(root.join("calls")).unwrap(),
         "repo view\npr view\nrepo view\npr view\n"
     );
+}
+
+#[test]
+fn crash_recovery_preserves_revised_plan_and_requires_fresh_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("svc");
+    let h = home.as_path();
+    let daemon = spawn(h);
+    let mut job = start(h, "before crash");
+    job["interactive"] = json!(true);
+    request(h, "start", job).unwrap();
+    wait_gate(h, 1, "plan");
+    request(
+        h,
+        "request_plan_change",
+        json!({"id":1,"version":1,"note":"Verify logging"}),
+    )
+    .unwrap();
+    let revised = wait_gate(h, 1, "plan");
+    assert_eq!(revised["version"], 2);
+    let resume = json!({"id":1,"key":"after crash"});
+    assert!(request(h, "recover", resume.clone()).is_err());
+    drop(daemon);
+    let daemon = spawn(h);
+    let status = request(h, "recovery_status", json!({"id":1})).unwrap();
+    assert_eq!(status["state"], "available");
+    assert_eq!(status["pending_gate"], "plan");
+    assert!(!status.to_string().contains("Verify logging"));
+    assert!(
+        request(
+            h,
+            "recover",
+            json!({"id":1,"key":"other","interactive":false})
+        )
+        .is_err()
+    );
+    assert!(request(h, "recover", json!({"id":1,"key":"before crash"})).is_err());
+    let mut replies = thread::scope(|s| {
+        let attempts: Vec<_> = (0..3)
+            .map(|_| s.spawn(|| request(h, "recover", resume.clone()).unwrap()))
+            .collect();
+        attempts
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    replies.sort_by_key(|v| v["replayed"].as_bool());
+    assert_eq!(
+        replies,
+        vec![
+            json!({"id":2,"replayed":false}),
+            json!({"id":2,"replayed":true}),
+            json!({"id":2,"replayed":true})
+        ]
+    );
+    assert_eq!(
+        request(h, "recover", resume.clone()).unwrap(),
+        json!({"id":2,"replayed":true})
+    );
+    assert!(request(h, "recover", json!({"id":1,"key":"duplicate"})).is_err());
+    let gate = wait_gate(h, 2, "plan");
+    assert_eq!(gate["tasks"], revised["tasks"]);
+    assert_eq!(gate["version"], 1);
+    assert!(request(h, "approve_plan", json!({"id":1,"version":1})).is_err());
+    let view = request(h, "snapshot", json!({"id":2})).unwrap();
+    assert_eq!(view["run"]["parent"], 1);
+    assert_eq!(view["run"]["interactive"], true);
+    drop(daemon);
+    let _daemon = spawn(h);
+    assert_eq!(
+        request(h, "recover", resume).unwrap(),
+        json!({"id":2,"replayed":true})
+    );
+    assert_eq!(
+        request(h, "recovery_status", json!({"id":1})).unwrap()["recovered_id"],
+        2
+    );
+    request(h, "recover", json!({"id":2,"key":"third"})).unwrap();
+    assert_eq!(wait_gate(h, 3, "plan"), gate);
+    request(h, "cancel", json!({"id":3})).unwrap();
+    assert!(request(h, "recover", json!({"id":3,"key":"fourth"})).is_err());
+}
+
+#[cfg(target_os = "macos")]
+fn recovery_command(home: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_omni-core"));
+    cmd.current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("OMNI_NATIVE_HOME", home.join("state"))
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .stdin(Stdio::null());
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn start_recovery_daemon(home: &Path) -> Daemon {
+    let daemon = Daemon(recovery_command(home).arg("serve").spawn().unwrap());
+    let until = Instant::now() + Duration::from_secs(5);
+    while request(&home.join("state"), "health", json!({})).is_err() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(25));
+    }
+    daemon
+}
+
+#[cfg(target_os = "macos")]
+fn recovery_cli(home: &Path, args: &[&str]) -> String {
+    let output = recovery_command(home).args(args).output().unwrap();
+    assert!(output.status.success(), "{args:?} {output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(target_os = "macos")]
+fn install_recovery_fixture(home: &Path) -> Vec<omni_native::Agent> {
+    use std::fs;
+    let bin = home.join(".local/bin");
+    let project = home.join("project");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(
+        Command::new("/usr/bin/cc")
+            .args(["tests/fixtures/recovery.c", "-o"])
+            .arg(bin.join("codex"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    for name in ["claude", "agy"] {
+        fs::copy(bin.join("codex"), bin.join(name)).unwrap();
+    }
+    fs::write(project.join("a.js"), "// BASE_A").unwrap();
+    fs::write(project.join("b.js"), "// BASE_B").unwrap();
+    fs::write(project.join("test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));").unwrap();
+    let mut team = default_team();
+    team[1].permission = "edit".into();
+    team[1].scope = "a.js".into();
+    team[2].permission = "edit".into();
+    team[2].scope = "b.js".into();
+    team[2].fallback_workers.push("Backend".into());
+    fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
+    team
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn crash_recovery_revalidates_graph_and_tests_after_multiple_interruptions() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let state = home.join("state");
+    install_recovery_fixture(&home);
+    let start = || start_recovery_daemon(&home);
+    let cli = |args: &[&str]| recovery_cli(&home, args);
+    let daemon = start();
+    cli(&["save", "Recovery", "team.json"]);
+
+    cli(&[
+        "interactive",
+        "--manual-recovery",
+        "coordinate",
+        "project",
+        "manual",
+        "manual-check",
+        "Recovery",
+        "test.js",
+    ]);
+    wait_gate(&state, 1, "plan");
+    cli(&["approve-plan", "1", "1"]);
+    wait_gate(&state, 1, "recovery");
+    drop(daemon);
+    let daemon = start();
+    let status: Value = serde_json::from_str(&cli(&["recovery-status", "1"])).unwrap();
+    assert_eq!(status["pending_gate"], "recovery");
+    assert_eq!(status["checkpoint_tasks"], json!(["a"]));
+    cli(&["recover", "1", "recover-a"]);
+    wait_gate(&state, 2, "plan");
+    cli(&["approve-plan", "2", "1"]);
+    wait_gate(&state, 2, "recovery");
+    assert_eq!(
+        request(&state, "graph", json!({"id":2})).unwrap()["tasks"][0]["reused"],
+        true
+    );
+    cli(&["reassign-task", "2", "1", "b", "Backend"]);
+    wait_gate(&state, 2, "correction");
+    drop(daemon);
+    let daemon = start();
+    let status = request(&state, "recovery_status", json!({"id":2})).unwrap();
+    assert_eq!(status["pending_gate"], "correction");
+    assert_eq!(status["checkpoint_tasks"], json!(["a", "b"]));
+    cli(&["recover", "2", "recover-b"]);
+    wait_gate(&state, 3, "plan");
+    drop(daemon);
+    let daemon = start();
+    cli(&["recover", "3", "recover-c"]);
+    wait_gate(&state, 4, "plan");
+    cli(&["approve-plan", "4", "1"]);
+    wait_gate(&state, 4, "correction");
+    let graph = request(&state, "graph", json!({"id":4})).unwrap();
+    assert!(
+        graph["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["reused"] == true)
+    );
+    cli(&["send-correction", "4", "1", "b", "Please verify", "F1"]);
+    let log = cli(&["watch", "4"]);
+    assert!(log.contains("tests_passed") && log.contains("review_approved"));
+    assert_eq!(
+        request(&state, "run", json!({"id":4})).unwrap()["status"],
+        "awaiting_human"
+    );
+    cli(&[
+        "interactive",
+        "coordinate",
+        "project",
+        "drift",
+        "sum",
+        "Recovery",
+        "test.js",
+    ]);
+    wait_gate(&state, 5, "plan");
+    drop(daemon);
+    let _daemon = start();
+    std::fs::write(home.join("project/a.js"), "// changed").unwrap();
+    let status = request(&state, "recovery_status", json!({"id":5})).unwrap();
+    assert_eq!(status["state"], "inputs_changed");
+    assert!(request(&state, "recover", json!({"id":5,"key":"drift2"})).is_err());
+    assert!(request(&state, "run", json!({"id":6})).is_err());
 }

@@ -1,7 +1,8 @@
 use super::*;
 use std::sync::{Barrier, Mutex, atomic::Ordering};
 
-type Log = Vec<(String, String, String, String)>;
+type Entry = (String, String, String, String);
+type Log = Vec<Entry>;
 
 fn plan() -> String {
     json!({"tasks":[
@@ -50,7 +51,7 @@ fn exercise(team: &[Agent], cancel: &AtomicBool, invoke: &Invoke<'_>) -> (Result
     (result, events.into_inner().unwrap())
 }
 
-fn replay(team: &[Agent], log: &Log) -> Result<Replay> {
+fn replay(team: &[Agent], log: &[Entry]) -> Result<Replay> {
     let mut tracker = Replay::default();
     for (p, a, k, m) in log {
         tracker.record(team, p, a, k, m)?;
@@ -282,6 +283,16 @@ fn a_restart_preserves_the_validated_executor_of_a_completed_fallback() {
         })
         .unwrap();
     retry.extend(events.into_inner().unwrap());
+    // Stop immediately after workspace_opened. The child only has digests.
+    let mut interrupted = replay(&team, &retry[..2]).unwrap();
+    assert!(interrupted.missing_restores());
+    interrupted
+        .fill_restores(replay(&team, &log).unwrap())
+        .unwrap();
+    assert!(!interrupted.missing_restores());
+    let saved = interrupted.recover().unwrap();
+    assert_eq!(saved.checkpoint_tasks(), ["a", "b"]);
+    assert_eq!(saved.executor(&saved.tasks[1]), "Backend");
     assert_eq!(retry.iter().filter(|e| e.2 == "task_reused").count(), 2);
     replay(&team, &retry)
         .unwrap()

@@ -38,6 +38,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| recovery_status | id | [P6](#p6-crash-recovery) local eligibility, checkpoint IDs and prior gate |
+| recover | id, key | Child id and replayed flag for an interrupted CLI session |
 | projects | before?, limit? | Canonical project paths grouped by latest run ID, newest first |
 | history | before?, project?, limit? | Runs in descending ID order. Each has id, project, status, phase, started, finished, rehearsal, mode, parent, through_seq and a goal excerpt |
 | timeline | id, after?, through?, limit? | Filtered run activity with a stable upper bound and cursor, including role and task recovery |
@@ -142,7 +144,7 @@ The optional worker array field `fallback_workers` lists unique names of other C
 
 All methods below use the `v1.` prefix. Set `interactive: true` on start for CLI-only runs. Both `interactive` and `manual_recovery` default to false and absent fields preserve old job keys. The second flag requires interactive coordinate mode. The original terminal start commands retain automatic scheduling. An interactive retry must request interactive mode again.
 
-A waiting run keeps its active project lock and status `running`. Interpret a non-null `snapshot.gate` as a decision request. The UI label AWAITING_PLAN_APPROVAL corresponds to `gate.kind == "plan"`. The service commits the proposal as `awaiting_input` and persists each decision before waking the engine. One command wins. Stale versions, extra fields, paused runs and duplicate decisions fail. Mutations return `{id, accepted:true}`. A lost reply requires refreshing the snapshot. A socket disconnect leaves the gate open. A service restart marks the run interrupted and requires a new explicit retry.
+A waiting run keeps its active project lock and status `running`. Interpret a non-null `snapshot.gate` as a decision request. The UI label AWAITING_PLAN_APPROVAL corresponds to `gate.kind == "plan"`. The service commits the proposal as `awaiting_input` and persists each decision before waking the engine. One command wins. Stale versions, extra fields, paused runs and duplicate decisions fail. Mutations return `{id, accepted:true}`. A lost reply requires refreshing the snapshot. A socket disconnect leaves the gate open. A service restart marks the run interrupted. Use [explicit recovery](#p6-crash-recovery) or a separate retry.
 
 | Method | Required parameters | Effect |
 | --- | --- | --- |
@@ -350,3 +352,34 @@ The ci object contains state and integer counts for total, passed, failed, pendi
 Failures carry a bounded reason. The possible codes are repository_unavailable, repository_changed, pr_unverified, head_changed, base_retargeted, release_unverified, tag_changed and release_replaced. A failed read provides no evidence of deletion or publication. New verified P4 release receipts may include release_id. Existing receipt data remains unchanged.
 
 Timeline entries github_observed and github_refresh_failed project kind plus applicable state, review, ci, base_changed, prerelease or reason. Re-read the cached slots on these events. No raw diagnostics or draft text enter the tracking events. Observations leave v1.github_status, v1.ship, local approval and integration decisions unchanged.
+
+## P6 crash recovery
+
+Discover both wire names through `v1.health.methods`. Both calls reject unknown parameters. These operations are separate from worker recovery inside a run and from `v1.resume` on a paused run.
+
+`v1.recovery_status` accepts only `{"id":17}`. It reads local state and verifies scoped inputs without invoking providers. An example response follows.
+
+```json
+{
+  "id": 17, "status": "interrupted", "phase": "cook",
+  "state": "available", "recovered_id": null,
+  "pending_gate": "recovery", "checkpoint_tasks": ["a"],
+  "interactive": true, "manual_recovery": true
+}
+```
+
+| State | Client behavior |
+| --- | --- |
+| available | Offer explicit recovery. A later submission can still fail if inputs, capacity or project availability change. |
+| recovered | Open recovered_id. The child can itself be interrupted. |
+| not_interrupted | Inspect the current snapshot. Active runs survive a client disconnect. |
+| cancellation_requested | Core recorded cancellation before the daemon stopped. Do not resume. |
+| no_checkpoint | No saved plan is usable, including an outstanding change request without a replacement plan. |
+| inputs_changed | Scoped data changed or cannot be read or validated. Inspect inputs before trying again. |
+| retry_required | Shared handoff, paid permission, non-CLI team or recorded reviewer rejection. Use a separately authorized new attempt if appropriate. |
+
+The nullable pending_gate names the last unanswered gate when available. It grants no action. The sorted checkpoint_tasks array contains candidate task IDs or independent worker names. The child reports actual reuse through task_reused or proposal_reused. Display unknown states as unavailable.
+
+`v1.recover` accepts only `{"id":17,"key":"recover-17-once"}`. It creates one child using the frozen job, records the parent and recovery reference atomically and returns `{"id":18,"replayed":false}`. A repeat with the same parent and key returns that child with replayed true even after restart. Another recovery key for that parent fails. Keys cannot alias ordinary start requests. Capacity and the single active run per project still apply.
+
+Start the child cursor from its own snapshot. Interactive children require fresh plan approval beginning at version 1. Do not replay parent messages, turn IDs, gate versions or approval actions. Provider observations, tests, reviewer verdicts and human decisions are per run. The filtered timeline exposes session_recovered with parent and source IDs and proposal_reused with the agent name. The internal session_plan event contains task text and a fingerprint. Keep it out of ordinary logs. See [P6](P6.md) for the terminal flow and SwiftUI prompt.

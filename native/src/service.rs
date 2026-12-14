@@ -45,6 +45,7 @@ rpc_methods! {
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
     PauseTask => "v1.pause_task", ResumeTask => "v1.resume_task", StopTurn => "v1.stop_turn",
     CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
+    RecoveryStatus => "v1.recovery_status", Recover => "v1.recover",
     RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
     DecideCandidate => "v1.decide_candidate",
     GithubStatus => "v1.github_status", GithubTracking => "v1.github_tracking",
@@ -58,6 +59,18 @@ rpc_methods! {
     Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
     Teams => "v1.teams", Team => "v1.team", SaveTeam => "v1.save_team",
     Pause => "v1.pause", Resume => "v1.resume", Cancel => "v1.cancel", Start => "v1.start",
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryStatus {
+    id: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recover {
+    id: i64,
+    key: String,
 }
 
 #[derive(Deserialize)]
@@ -313,9 +326,30 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({"id":id,"status":"cancelling"}))
         }
-        Method::Start => {
-            let capacity = state.active.len() < 4;
-            let launch = match state.db.start(from_value(params)?, capacity)? {
+        Method::RecoveryStatus => {
+            let query: RecoveryStatus = from_value(params)?;
+            let mut recovery = state.db.recovery(query.id)?;
+            drop(state);
+            recovery.preflight();
+            Ok(json!(recovery.status))
+        }
+        Method::Start | Method::Recover => {
+            let started = if matches!(method, Method::Recover) {
+                let query: Recover = from_value(params)?;
+                let mut recovery = state.db.recovery(query.id)?;
+                drop(state);
+                recovery.preflight();
+                state = shared
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
+                ensure!(!state.stopping, "Service is shutting down");
+                let capacity = state.active.len() < 4;
+                state.db.recover(recovery, query.key, capacity)?
+            } else {
+                let capacity = state.active.len() < 4;
+                state.db.start(from_value(params)?, capacity)?
+            };
+            let launch = match started {
                 Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
                 Started::New(launch) => launch,
             };

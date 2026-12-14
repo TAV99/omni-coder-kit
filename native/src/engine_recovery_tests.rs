@@ -130,3 +130,85 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         "module.exports=0;"
     );
 }
+
+#[test]
+fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
+    let home = crate::private_scratch().unwrap();
+    let project = crate::private_scratch().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let mut db = Store::open(home.path()).unwrap();
+    let job = Job {
+        interactive: false,
+        manual_recovery: false,
+        key: "parent".into(),
+        project: root.clone(),
+        goal: "Review".into(),
+        team: crate::default_team(),
+        coordinated: false,
+        rehearsal: true,
+        test: None,
+        allow_paid: false,
+        parent: None,
+        share_handoff: false,
+    };
+    let digest = current_digest(&job).unwrap();
+    let tasks=json!(["Backend","Frontend"].iter().map(|name|json!({"id":name,"worker":name,"task":"analysis","depends_on":[],"writes":[]})).collect::<Vec<_>>());
+    let checkpoint = json!({"digest":digest,"tasks":tasks}).to_string();
+    let Started::New(first) = db.start(job, true).unwrap() else {
+        panic!()
+    };
+    db.update(first.id, "plan", "Core", "session_plan", &checkpoint)
+        .unwrap();
+    for name in ["Backend", "Frontend"] {
+        db.update(first.id, "plan", name, "assignment", "analysis")
+            .unwrap();
+        db.update(first.id, "cook", name, "proposal", "first version")
+            .unwrap();
+    }
+    drop(db);
+    let mut db = Store::open(home.path()).unwrap();
+    let mut saved = db.recovery(first.id).unwrap();
+    saved.preflight();
+    let Started::New(child) = db.recover(saved, "child".into(), true).unwrap() else {
+        panic!()
+    };
+    db.update(child.id, "plan", "Core", "session_plan", &checkpoint)
+        .unwrap();
+    db.update(child.id, "cook", "Backend", "proposal", "first version")
+        .unwrap();
+    drop(db);
+    let mut db = Store::open(home.path()).unwrap();
+    let mut saved = db.recovery(child.id).unwrap();
+    saved.preflight();
+    assert_eq!(
+        json!(saved.status)["checkpoint_tasks"],
+        json!(["Backend", "Frontend"])
+    );
+    let Started::New(last) = db.recover(saved, "last".into(), true).unwrap() else {
+        panic!()
+    };
+    let events = Mutex::new(Vec::new());
+    let result = run_job(
+        &last.job,
+        &AtomicBool::new(false),
+        &|p, a, k, m| {
+            events
+                .lock()
+                .unwrap()
+                .push((p.to_owned(), a.to_owned(), k.to_owned(), m.to_owned()))
+        },
+        "",
+        last.resume,
+        None,
+    );
+    let events = events.into_inner().unwrap();
+    assert_eq!(
+        events.iter().filter(|e| e.2 == "proposal_reused").count(),
+        2
+    );
+    for (p, a, k, m) in events {
+        db.update(last.id, &p, &a, &k, &m).unwrap();
+    }
+    db.finish(last.id, result).unwrap();
+    assert_eq!(db.run(last.id).unwrap()["status"], "awaiting_human");
+}

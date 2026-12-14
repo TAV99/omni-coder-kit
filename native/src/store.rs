@@ -1,6 +1,7 @@
 //! The UI never opens the database. Core serializes mutations and event appends.
 use crate::{Agent, label, validate_team, workspace};
 mod activity;
+mod session;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -34,7 +35,7 @@ pub(crate) struct Launch {
     pub id: i64,
     pub job: Job,
     pub handoff: String,
-    pub resume: Option<Box<crate::graph::Graph>>,
+    pub resume: Option<Box<crate::engine::Resume>>,
 }
 pub(crate) enum Started {
     Existing(i64),
@@ -329,6 +330,15 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
+        self.start_with_session(job, capacity, None)
+    }
+
+    fn start_with_session(
+        &mut self,
+        job: Job,
+        capacity: bool,
+        session: Option<(i64, Box<crate::engine::Resume>)>,
+    ) -> Result<Started> {
         ensure!(
             !job.allow_paid || job.team.iter().all(|a| a.fallback_clis.is_empty()),
             "Role recovery requires CLI-only execution"
@@ -355,7 +365,14 @@ impl Store {
             })
             .optional()?;
         if let Some((id, saved)) = existing {
-            ensure!(raw == saved, "Request key already used for different input");
+            let recovered = self
+                .0
+                .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='session_recovered'")?
+                .exists([id])?;
+            ensure!(
+                session.is_none() && !recovered && raw == saved,
+                "Request key already used for different input"
+            );
             return Ok(Started::Existing(id));
         }
         ensure!(capacity, "Service is busy");
@@ -382,7 +399,8 @@ impl Store {
             "Paid API use requires explicit consent on each run"
         );
         let mut handoff = String::new();
-        let mut resume = None;
+        let source = session.as_ref().map(|(id, _)| *id);
+        let mut resume = session.map(|(_, resume)| resume);
         if let Some(parent) = job.parent {
             let (prior, status): (String, String) = self
                 .0
@@ -405,8 +423,17 @@ impl Store {
             );
             if job.share_handoff {
                 handoff = self.handoff(parent)?;
-            } else if job.coordinated && prev.team == job.team && !prev.share_handoff {
-                resume = self.replay(parent, &job.team)?.resume();
+            } else if resume.is_none()
+                && job.coordinated
+                && prev.team == job.team
+                && !prev.share_handoff
+            {
+                resume = self.replay(parent, &job.team)?.resume().map(|graph| {
+                    Box::new(crate::engine::Resume {
+                        graph: Some(graph),
+                        ..Default::default()
+                    })
+                });
             }
         } else {
             ensure!(!job.share_handoff, "Handoff requires a parent run");
@@ -427,6 +454,10 @@ impl Store {
         if job.share_handoff {
             tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','handoff','Previous activity shared with the new Lead by request.')",[id])?;
         }
+        if let Some(source) = source {
+            tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','session_recovered',?2)",
+                (id,json!({"parent":job.parent,"source":source}).to_string()))?;
+        }
         tx.commit()?;
         Ok(Started::New(Launch {
             id,
@@ -438,7 +469,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -737,6 +768,27 @@ mod tests {
                 .unwrap();
         }
         id
+    }
+
+    #[test]
+    fn recovery_never_restarts_cancellation_or_an_uncheckpointed_job() {
+        let home = crate::private_scratch().unwrap();
+        let project = crate::private_scratch().unwrap();
+        let mut db = Store::open(home.path()).unwrap();
+        let id = proposed_run(&mut db, project.path(), "no plan");
+        drop(db);
+        let mut db = Store::open(home.path()).unwrap();
+        assert_eq!(
+            json!(db.recovery(id).unwrap().status)["state"],
+            "no_checkpoint"
+        );
+        let id = proposed_run(&mut db, project.path(), "cancel");
+        db.cancel(id).unwrap();
+        drop(db);
+        let mut db = Store::open(home.path()).unwrap();
+        let saved = db.recovery(id).unwrap();
+        assert_eq!(json!(saved.status)["state"], "cancellation_requested");
+        assert!(db.recover(saved, "unexpected".into(), true).is_err());
     }
 
     #[test]

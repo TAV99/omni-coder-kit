@@ -47,6 +47,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   develop PROJECT KEY GOAL PRESET TEST_FILE   CLI-only edits and isolated tests
   coordinate PROJECT KEY GOAL PRESET TEST_FILE   CLI-only task graph and merged tests
   graph ID                                    inspect revisions, executors and file conflicts
+  recovery-status ID                         inspect an interrupted session locally
+  recover ID KEY                             recover a frozen CLI session in a new run
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
@@ -280,6 +282,8 @@ fn main() -> Result<()> {
         {
             call(command, json!({"id":number(1)?}))?
         }
+        "recovery-status" if args.len() == 2 => call("recovery_status", json!({"id":number(1)?}))?,
+        "recover" if args.len() == 3 => call("recover", json!({"id":number(1)?,"key":arg(2)?}))?,
         "approve-plan" if args.len() == 3 => call(
             "approve_plan",
             json!({"id":number(1)?,"version":number(2)?}),

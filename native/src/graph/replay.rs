@@ -453,7 +453,7 @@ impl Replay {
         Ok(())
     }
     pub fn resume(self) -> Option<Box<Graph>> {
-        let mut graph = self.plan?;
+        let graph = self.plan?;
         if self.merged.is_some()
             || self.attempt != 1
             || graph.checkpoints.is_empty()
@@ -461,6 +461,52 @@ impl Replay {
         {
             return None;
         }
+        Some(Self::reset_for_child(graph))
+    }
+
+    // A second crash can interrupt the first wave before a restored output
+    // has been emitted again. Accept only the exact checkpoint recorded by
+    // the new workspace. Corrections have their own invalidation rules.
+    pub fn missing_restores(&self) -> bool {
+        self.attempt == 1
+            && self.plan.as_ref().is_some_and(|graph| {
+                self.restored
+                    .keys()
+                    .any(|id| !graph.checkpoints.contains_key(id))
+            })
+    }
+
+    pub fn fill_restores(&mut self, prior: Self) -> Result<()> {
+        ensure!(self.attempt == 1, "Cannot restore across a correction");
+        let graph = self.plan.as_mut().context("Missing graph")?;
+        if let Some(prior) = prior.recover() {
+            for (id, saved) in prior.checkpoints {
+                if let Some(expected) = self.restored.get(&id)
+                    && hash(serde_json::to_vec(&saved)?) == *expected
+                {
+                    graph.checkpoints.entry(id).or_insert(saved);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // A crash may occur after a merge or during a correction. Only carry
+    // previous outputs forward after the correction roots were invalidated.
+    pub fn recover(self) -> Option<Box<Graph>> {
+        let mut graph = self.plan?;
+        if graph.base.is_empty() {
+            return None;
+        }
+        if self.correction {
+            for (id, saved) in self.previous {
+                graph.checkpoints.entry(id).or_insert(saved);
+            }
+        }
+        Some(Self::reset_for_child(graph))
+    }
+
+    fn reset_for_child(mut graph: Graph) -> Box<Graph> {
         // An explicit retry is a new run. No quota assumptions or retry
         // counters cross the boundary. Revalidate every saved input on use.
         graph
@@ -469,7 +515,7 @@ impl Replay {
             .retain(|id, _| graph.checkpoints.contains_key(id));
         graph.routing.revision = 0;
         graph.routing.exhausted.clear();
-        Some(Box::new(graph))
+        Box::new(graph)
     }
 
     pub fn verify(&self, changes: &Files) -> Result<()> {

@@ -1,5 +1,9 @@
 # Omni Native Core handoff · 2026-12-14
 
+Read the [native roadmap](ROADMAP.md) for the agreed P7–P16 sequence. P7 starts with multi-turn AI Lead conversations. Interactive questions, subagent presentation and live steering follow in P8–P10.
+
+**P6 update.** Read [crash recovery](P6.md) and the [IPC contract](IPC.md#p6-crash-recovery). Use `recovery-status ID` before `recover ID NEW_KEY`. A single explicit child preserves session settings and rechecks saved work. No automatic provider calls occur on daemon restart. Rehearsal and offline CLI doubles cover repeated crashes, approvals and corrections. The SwiftUI prompt is in P6.md.
+
 **P5 update.** Read [post-draft tracking](P5.md) and the [IPC additions](IPC.md#p5-github-tracking). The terminal can refresh verified PRs, CI and review decisions or follow releases. The daemon exposes the latest recorded attempt and last successful observation separately. Only explicit CLI refreshes query GitHub for tracking. The SwiftUI prompt is in P5.md. Tests use offline doubles. Live GitHub refresh remains unverified.
 
 **P4 update.** Read [GitHub draft instructions](P4.md) and [IPC additions](IPC.md#p4-github-draft-receipts). Only explicit terminal commands contact GitHub. The signed-in GitHub CLI can create one separately confirmed draft PR and draft release per run against existing remote refs. The service exposes local receipts only. No push, tag creation, merge or release publication is implemented. Verification used offline doubles and temporary Git projects. Live GitHub behavior remains unverified. The SwiftUI prompt is in P4.md.
@@ -28,6 +32,7 @@
 | CLI and IPC | [core.rs](src/bin/core.rs), [service.rs](src/service.rs), [IPC contract](IPC.md). One writer owns a private Unix socket and SQLite database under `OMNI_NATIVE_HOME`, defaulting to `~/.omni-native`. |
 | Teams and execution | [lib.rs](src/lib.rs), [context.rs](src/context.rs), [provider.rs](src/provider.rs), [engine.rs](src/engine.rs). The Lead, 1–4 workers and an independent reviewer use a frozen team snapshot. |
 | Scheduling | [graph.rs](src/graph.rs). `coordinate` validates 1–16 tasks, unique IDs, complete write grants and acyclic dependencies. Ready tasks run in waves, one per worker at a time. `develop` retains one assignment per worker. |
+| Crash recovery | [session.rs](src/store/session.rs) reconstructs interrupted work and [engine_session.rs](src/engine_session.rs) checks the current inputs before reuse. |
 | Recovery | [recovery.rs](src/graph/recovery.rs), [checkpoint.rs](src/graph/checkpoint.rs). The Lead adjusts pending dependencies and executors. Core checks the frozen grants, exclusions, revision budget and checkpoint fingerprints. |
 | Workspace | [manager.rs](src/graph/manager.rs), [workspace.rs](src/workspace.rs), [build.rs](src/build.rs). Each task receives a scoped in-memory snapshot and direct dependency summaries. Rust validates whole-file JSON, stages the merged candidate and runs the selected suite in a disposable workspace. |
 | GitHub tracking | [tracking.rs](src/integration/github/tracking.rs) checks a verified target, records a bounded summary and guards against superseded refreshes. |
@@ -66,7 +71,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 105 passing tests across 78 library, 20 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 109 passing tests across 80 library, 22 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

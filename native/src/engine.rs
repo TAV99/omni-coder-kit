@@ -1,4 +1,7 @@
 use crate::{context, graph, workspace};
+#[path = "engine_session.rs"]
+mod session;
+pub(crate) use session::{Resume, SessionPlan, current_digest};
 
 use crate::Agent;
 use crate::interaction::Interaction;
@@ -125,13 +128,18 @@ pub(crate) fn turn(
     let output =
         invoke(agent, &prompt).map_err(|err| anyhow::anyhow!("{} failed: {err}", agent.name))?;
     active(cancelled)?;
+    validate_output(agent, &output)?;
+    Ok(output)
+}
+
+fn validate_output(agent: &Agent, output: &str) -> Result<()> {
     ensure!(
         !output.trim().is_empty() && output.len() <= turn_limit_kib(agent) * 1024,
         "{} returned empty or oversized output ({} KiB limit)",
         agent.name,
         turn_limit_kib(agent)
     );
-    context::check_text(&output)?;
+    context::check_text(output)?;
     if agent.permission != "propose" {
         ensure!(
             ![
@@ -148,7 +156,7 @@ pub(crate) fn turn(
             agent.name
         );
     }
-    Ok(output)
+    Ok(())
 }
 
 // Bake the CLI's stage descriptions into the binary. Never load workflow commands
@@ -215,7 +223,7 @@ pub fn run_job(
     cancelled: &AtomicBool,
     emit: &Emit<'_>,
     handoff: &str,
-    resume: Option<Box<graph::Graph>>,
+    resume: Option<Box<Resume>>,
     interactive: Option<&Interaction>,
 ) -> Result<String> {
     execute(
@@ -266,7 +274,7 @@ pub fn run_with_handoff(
 
 struct Brief<'a> {
     interactive: Option<&'a Interaction>,
-    resume: Option<Box<graph::Graph>>,
+    resume: Option<Box<Resume>>,
     coordinated: bool,
     goal: &'a str,
     handoff: &'a str,
@@ -334,16 +342,23 @@ fn execute(
     };
     start("think", lead, "Checking the goal and team roles")?;
     start("skill", lead, "Preparing scoped inputs and skills")?;
-    let mut inputs = HashMap::new();
-    for agent in team {
-        active(cancelled)?;
-        context::check_text(&agent.instructions)?;
-        let data = workspace::inputs(project, agent)
-            .map_err(|e| anyhow::anyhow!("{} context: {e}", agent.name))?;
-        inputs.insert(agent.name.as_str(), data);
+    let session::Prepared {
+        inputs,
+        manifest,
+        workspace,
+        digest,
+    } = session::prepare(project, goal, team, test, cancelled)?;
+    let Resume {
+        graph: mut resume,
+        plan: mut plan_saved,
+        proposals: mut proposals_saved,
+    } = *resume.unwrap_or_default();
+    if let Some(saved) = &plan_saved {
+        ensure!(
+            saved.digest == digest,
+            "Session inputs changed before dispatch"
+        );
     }
-
-    let manifest = crate::extensions::verify_inputs(team, &inputs)?;
     if !manifest.is_empty() {
         emit(
             "skill",
@@ -352,9 +367,6 @@ fn execute(
             &serde_json::to_string(&manifest)?,
         );
     }
-    let workspace = test
-        .map(|path| workspace::Workspace::snapshot(project, &inputs, path))
-        .transpose()?;
     let edit_guide = if workspace.is_some() {
         "Assign each edit worker to implement all its existing and new files as one task. Read workers analyze only. Core runs the immutable test suite."
     } else {
@@ -404,7 +416,14 @@ fn execute(
             &json!({"message_id":id,"text":text}).to_string(),
         );
     };
-    let mut resume = resume;
+    if plan_saved.is_some() {
+        emit(
+            "plan",
+            "Core",
+            "plan_restored",
+            "Recovered the saved session plan. Prior approvals and evidence are not reused.",
+        );
+    }
     let mut version = 1;
     let mut revision = String::new();
     let (mut dag, assignments, tasks) = loop {
@@ -427,13 +446,17 @@ fn execute(
                 None => base,
             };
             let mut graph = if let Some(saved) = resume.take().filter(|g| g.matches_base(&base)) {
-                emit(
-                    "plan",
-                    "Core",
-                    "plan_restored",
-                    "Restored the previous Lead plan. Checking task inputs before reuse.",
-                );
+                if plan_saved.is_none() {
+                    emit(
+                        "plan",
+                        "Core",
+                        "plan_restored",
+                        "Restored the previous Lead plan. Checking task inputs before reuse.",
+                    );
+                }
                 *saved
+            } else if let Some(saved) = &plan_saved {
+                graph::Graph::parse(&json!({"tasks":saved.tasks}).to_string(), team)?
             } else {
                 graph::Graph::parse(
                     &turn(
@@ -459,6 +482,8 @@ fn execute(
                     task: graph.assignment(&a.name),
                 })
                 .collect()
+        } else if let Some(saved) = &plan_saved {
+            session::assignments(saved, team)?
         } else if rehearsal {
             let duties = [
                 "Outline the implementation",
@@ -525,6 +550,13 @@ fn execute(
                 })
                 .collect()
         };
+        // Persist before publishing a gate, including every requested revision.
+        emit(
+            "plan",
+            "Core",
+            "session_plan",
+            &json!({"digest":digest,"tasks":tasks}).to_string(),
+        );
         if let Some(ui) = interactive {
             let waves = if let Some(graph) = &dag {
                 graph.waves()?.into_iter().enumerate().map(|(i,w)|json!({"wave":i+1,"tasks":w.iter().map(|t|&t.id).collect::<Vec<_>>()})).collect::<Vec<_>>()
@@ -535,6 +567,8 @@ fn execute(
             emit("plan", "Core", "awaiting_input", &gate.to_string());
             let decision = ui.wait(cancelled, &|m| answer("plan", m))?;
             if let Some(note) = decision["note"].as_str() {
+                plan_saved = None;
+                proposals_saved.clear();
                 version += 1;
                 revision = format!("\nRequested plan revision {version} (untrusted): {note}");
                 if !rehearsal {
@@ -619,7 +653,15 @@ fn execute(
                     let snapshot = &inputs[agent.name.as_str()];
                     let prior = proposals.get(index).map(String::as_str).unwrap_or("");
                     let notes = &feedback;
+                    let saved = proposals_saved.remove(&agent.name);
                     handles.push(scope.spawn(move || -> Result<String> {
+                        if let Some(text) = saved {
+                            active(cancelled)?;
+                            validate_output(agent,&text)?;
+                            emit(stage, &agent.name, "proposal_reused", "Restored a completed assignment.");
+                            emit(stage, &agent.name, "proposal", &text);
+                            return Ok(text);
+                        }
                         start(stage, agent, &job.task)?;
                         let text = if rehearsal {
                             format!("{} · {} (simulated)", agent.name, job.task)

@@ -188,10 +188,12 @@ impl Timeline {
     fn fold(&mut self, kind: &str, agent: &str, message: &str) -> Result<Option<Value>> {
         let parse = || serde_json::from_str::<Value>(message);
         let data = match kind {
-            "started" | "plan_restored" | "review_approved" | "review_rejected" | "needs_fix"
-            | "tests_failed" | "build_failed" | "build_passed" | "paused" | "resumed"
-            | "cancelling" | "failed" | "cancelled" | "interrupted" | "awaiting_human"
-            | "integrated" | "candidate_accepted" | "candidate_rejected" | "worker_failed" => {
+            "session_recovered" => fields(&parse()?, &["parent", "source"]),
+            "proposal_reused" | "started" | "plan_restored" | "review_approved"
+            | "review_rejected" | "needs_fix" | "tests_failed" | "build_failed"
+            | "build_passed" | "paused" | "resumed" | "cancelling" | "failed" | "cancelled"
+            | "interrupted" | "awaiting_human" | "integrated" | "candidate_accepted"
+            | "candidate_rejected" | "worker_failed" => {
                 json!({})
             }
             "github_observed" | "github_refresh_failed" => fields(

@@ -1,6 +1,6 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. See the [native roadmap](ROADMAP.md) for the conversation-first desktop plan.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
@@ -36,6 +36,8 @@ See [P2 CLI commands](P2.md) for the project extension inventory, per-agent skil
 For an already selected candidate, see [P3 local Git and drafts](P3.md). Inspect with `git-status ID` and preview PR and release text with `ship-draft ID DIGEST`. Only a person in a terminal can authorize a new local branch and commit. This leaves the current checkout and staging untouched.
 
 [P4 GitHub drafts](P4.md) adds local receipt inspection with `github-status ID`. The separate `github-check` and `github-draft` terminal commands contact GitHub. The latter requires human confirmation for each draft and existing matching remote refs. No push, merge or release publication is performed.
+
+[P6 crash recovery](P6.md) adds `recovery-status ID` and `recover ID NEW_KEY`. Recover a frozen CLI session in a new child with validated checkpoints, fresh evidence and fresh interactive approvals. Restart alone makes no model calls.
 
 [P5 GitHub tracking](P5.md) follows verified drafts. Use `github-refresh ID pr` or `github-refresh ID release` for an explicit remote read. Use `github-tracking ID` to inspect saved results offline, including the last successful observation after a failed refresh.
 
@@ -73,7 +75,7 @@ See the [P1 terminal guide](P1.md) for interactive approvals, manual task recove
 - Use `history`, `run ID` and `events ID [AFTER]` to reconnect. `watch ID` polls until the run settles. Closing the client leaves Core running.
 - Use `pause ID` and `resume ID` to hold execution at activity boundaries. In-flight requests can finish and incur charges. `cancel ID` requests cancellation. It cannot recall data already sent.
 - Repeating an identical request key returns the existing run. Changing fields requires a new key. Core allows one active run per canonical project path and four active runs total.
-- After an unexpected service exit, unfinished runs become `interrupted`. Preview `handoff ID` before using `retry ID NEW_KEY [PRESET] [--share-handoff] [--allow-paid]`. Retry starts a new attempt for a failed, cancelled or interrupted run. A different preset can replace the Lead. Sharing a short prior activity excerpt with the new Lead requires explicit opt-in.
+- After an unexpected service exit, unfinished runs become `interrupted`. Inspect `recovery-status ID` first. Preview `handoff ID` before using `retry ID NEW_KEY [PRESET] [--share-handoff] [--allow-paid]`. Retry starts a new attempt for a failed, cancelled or interrupted run. A different preset can replace the Lead. Sharing a short prior activity excerpt with the new Lead requires explicit opt-in.
 - `stop` refuses to interrupt active work. Closing a desktop window detaches the client.
 
 ## Develop with isolated tests and human integration
@@ -108,7 +110,7 @@ To authorize Delivery to handle Pricing tasks, add `"fallback_workers": ["Delive
 - Core allows two worker recovery revisions per run. Each revision can address multiple failures. An ordinary error requires a different eligible executor when available. Otherwise the Lead can retry the same worker. A recognized quota or rate limit excludes that provider from further worker dispatches in the run. Missing authorization, invalid plans, cancellation or budget exhaustion stop recovery. No paid API fallback is used.
 - Build, test or review corrections have a separate limit of two attempts. The Lead names tasks to redo. Core invalidates those tasks and their descendants. It checks the project base, task definition, team, executor, scoped inputs and prerequisite hashes before reusing any other submission. A shared file goes through merge again, which can require another conflict resolution turn.
 - `graph ID` shows the revision, remaining recovery budget and each task's owner (`worker`), current `executor` and `reused` flag. A sibling kept in place remains completed. The flag marks a saved submission loaded into another workspace. `watch ID` includes original task submissions and diagnostics. Keep this output private.
-- A service restart marks active runs interrupted. Use `retry ID NEW_KEY` to start a new run. A partial first attempt before workspace merge can restore the Lead plan and validated checkpoints when the team and project snapshot match and neither run shares a handoff. Changing the preset contents, base or test inputs forces fresh planning. Older runs without checkpoints and runs interrupted during corrections also start fresh. A retry gets a new recovery budget. Repeating the original key only retrieves the original run.
+- A service restart marks active runs interrupted. Use [P6 recovery](P6.md) to continue a saved session. Use `retry ID NEW_KEY` for an ordinary retry. A partial first attempt before workspace merge can restore the Lead plan and validated checkpoints when the team and project snapshot match and neither run shares a handoff. Changing the preset contents, base or test inputs forces fresh planning. Ordinary retries start fresh for older runs without checkpoints and for runs interrupted during corrections. A retry gets a new recovery budget. Repeating the original key only retrieves the original run.
 - The final candidate always requires fresh build evidence where applicable, a passing selected test suite, independent review and local human approval. Inspect `changes ID` before deciding. A checkpoint cannot authorize integration.
 
 Run `cargo test --locked --test lifecycle coordinate_cli_recovers` on macOS to exercise the CLI, protocol doubles, Node tests, restart and diff verification offline.

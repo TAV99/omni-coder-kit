@@ -21,6 +21,10 @@ struct Correction {
 }
 
 impl Graph {
+    pub(crate) fn checkpoint_tasks(&self) -> Vec<String> {
+        self.checkpoints.keys().cloned().collect()
+    }
+
     pub(crate) fn bind_base(&mut self, digest: String) {
         self.base = digest;
     }
