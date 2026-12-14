@@ -1,6 +1,6 @@
 # P11 · Quota Detection & Auto Resume Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Implemented in Rust Core. See [P11](../P11.md) and the [published contract](../IPC.md#p11-quota-policy-and-automatic-retry). Desktop verification remains separate.
 
 **Goal** — Resume eligible work once after a verified CLI quota reset while keeping completed work and respecting pause and cancellation.
 
@@ -10,7 +10,7 @@
 
 ## Global constraints and dependencies
 
-Requires [P1 routes](../P1.md), [P6 recovery](../P6.md) and [P9 attempts](P09-subagent-experience.md). Coordinate with [P10](P10-live-conversation-steering.md) at a scheduling boundary. A provider version, login error or example five-hour window supplies no reset deadline.
+Requires [P1 routes](../P1.md), [P6 recovery](../P6.md) and [P9 attempts](P09-subagent-experience.md). Coordinate with [P10](P10-live-conversation-steering.md) at a scheduling boundary. A provider version, login error or example five-hour window supplies no reset deadline. Worker waits apply to coordinated graphs. Forced manual worker recovery stays manual. Each provider receives at most one automatic probe in a run. The classifier allowlist and unsupported forms are documented in P11.md.
 
 Use the [architecture rules](../ARCHITECTURE.md#shared-implementation-rules-for-the-plans) and [current IPC contract](../IPC.md). Paths and commands start in `native/`. Keep provider access CLI-only. The Rust task owner leaves the SwiftUI worktree untouched.
 
@@ -46,17 +46,17 @@ Times are UTC Unix seconds. Return null for an unknown reset. For Lead and revie
 
 ### 1. Detect a usable deadline
 
-- [ ] Write `p11_quota_classification` in `src/quota.rs` for a valid absolute reset, valid retry delay, unknown quota window, malformed time, overflow, authentication failure and an assistant quoting a quota error. Run `cargo test --locked --lib p11_quota_classification` before implementing.
-- [ ] Parse error envelopes near `cli_reply` in `src/provider.rs` before text reduction. Use checked arithmetic. Retain a future deadline only when its source and units are known. Record a normalized observation through `src/routes.rs`. Rerun the classification test.
-- [ ] In `src/store/activity.rs` project only normalized reasons and timestamps. Wire the query and validated keyed policy in `src/service.rs`, `src/store.rs` and `src/bin/core.rs`. A replayed policy change must not re-enable an older policy.
+- [x] Write `p11_quota_classification` in `src/quota.rs` for a valid absolute reset, valid retry delay, unknown quota window, malformed time, overflow, authentication failure and an assistant quoting a quota error. Run `cargo test --locked --lib p11_quota_classification` before implementing.
+- [x] Parse error envelopes near `cli_reply` in `src/provider.rs` before text reduction. Use checked arithmetic. Retain a future deadline only when its source and units are known. Record a normalized observation through `src/routes.rs`. Rerun the classification test.
+- [x] In `src/store/activity.rs` project only normalized reasons and timestamps. Wire the query and validated keyed policy in `src/service.rs`, `src/store.rs` and `src/bin/core.rs`. A replayed policy change must not re-enable an older policy.
 
 ### 2. Wait once without blocking the service
 
-- [ ] Add `p11_quota_clock` under `src/quota.rs` and `p11_quota_resume` in `tests/lifecycle.rs`. Drive the clock manually in unit tests. Use a gated local CLI double in the lifecycle test. Verify the missing transition with `cargo test --locked p11_quota`.
-- [ ] In `src/routes.rs` and `src/graph/recovery.rs` exhaust authorized fallbacks first. Wait only for a pending required turn with a verified reset inside the policy. Preserve manual recovery and the existing correction and revision budgets. Exclude advisory chat, tools and delivery commands.
-- [ ] Use a cancellable condition variable outside service and interaction locks. Recheck the wall deadline and monotonic elapsed budget on every wake. Pause defers dispatch, cancel terminates it and disabling the policy returns to ordinary recovery. An expired budget cannot start a call.
-- [ ] In `src/graph/replay.rs` and `src/routes.rs` consume the recorded claim before clearing just the applicable exhaustion marker. Coalesce concurrent waits for one provider generation and allow one probe through a real pending turn. Only a successful response releases other pending work. A second quota result returns to normal recovery.
-- [ ] Rerun `cargo test --locked p11_quota` and `cargo test --locked --test lifecycle crash_recovery`. Verify prompt counts and no sleeps tied to actual subscription windows.
+- [x] Add `p11_quota_clock` under `src/quota.rs` and `p11_quota_resume` in `tests/lifecycle.rs`. Drive the clock manually in unit tests. Use a gated local CLI double in the lifecycle test. Verify the missing transition with `cargo test --locked p11_quota`.
+- [x] In `src/routes.rs` and `src/graph/recovery.rs` exhaust authorized fallbacks first. Wait only for a pending required turn with a verified reset inside the policy. Preserve manual recovery and the existing correction and revision budgets. Exclude advisory chat, tools and delivery commands.
+- [x] Use a cancellable condition variable outside service and interaction locks. Recheck the wall deadline and monotonic elapsed budget on every wake. Pause defers dispatch, cancel terminates it and disabling the policy returns to ordinary recovery. An expired budget cannot start a call.
+- [x] In `src/graph/replay.rs` and `src/routes.rs` consume the recorded claim before clearing just the applicable exhaustion marker. Coalesce concurrent waits for one provider generation and allow one probe through a real pending turn. Only a successful response releases other pending work. A second quota result returns to normal recovery.
+- [x] Rerun `cargo test --locked p11_quota` and `cargo test --locked --test lifecycle crash_recovery`. Verify prompt counts and no sleeps tied to actual subscription windows.
 
 Clock test oracle for a fixture recording provider calls as UTC seconds
 
@@ -84,9 +84,9 @@ fn assert_one_retry(calls: &[i64], reset: i64, deadline: i64) {
 
 ## Definition of Done
 
-- [ ] A fake-clock trace proves no early call, duplicate dispatch, automatic paid fallback or retry on restart. Offline tests cover both workers and role routes.
-- [ ] Publish observed provider coverage, unsupported reset formats and policy semantics in `IPC.md` and `P11.md`.
+- [x] A fake-clock trace proves no early call, duplicate dispatch, automatic paid fallback or retry on restart. Offline tests cover both workers and role routes.
+- [x] Publish observed provider coverage, unsupported reset formats and policy semantics in `IPC.md` and `P11.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P10](P10-live-conversation-steering.md) ← [Roadmap](../ROADMAP.md) → [P12](P12-mcp-plugin-execution.md)

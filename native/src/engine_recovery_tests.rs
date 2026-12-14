@@ -56,6 +56,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         let result = execute(
             &root,
             Brief {
+                quota: None,
                 interactive: None,
                 coordinated: true,
                 goal: "sum",
@@ -202,6 +203,7 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
         "",
         last.resume,
         None,
+        &std::sync::Arc::default(),
     );
     let events = events.into_inner().unwrap();
     assert_eq!(

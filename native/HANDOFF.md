@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P11.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Quota Detection & Auto Resume plan](plans/P11-quota-auto-resume.md).
+**Next native milestone · P12.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [MCP & Plugin Execution plan](plans/P12-mcp-plugin-execution.md).
+
+**P11 update.** Read [quota waits](P11.md) and [IPC](IPC.md#p11-quota-policy-and-automatic-retry). Active CLI-only runs can opt into bounded waits on structured reset timestamps. Alternatives take priority. One required turn probes each provider at most once per run. Pause, disable, cancellation and restart are covered with short offline reset fixtures. Coordinated workers and required role turns are supported. Independent worker waits, real provider reset formats beyond the allowlist and SwiftUI rendering remain unverified or unsupported as documented.
 
 **P10 update.** Read [live replies and steering](P10.md) and [IPC](IPC.md#p10-live-replies-and-steering). Claude text-delta fixtures drive bounded transient previews. Other providers retain final-only replies. A human can reserve an unstarted task and review a Lead-proposed instruction at a wave boundary. Replay requires human acceptance. Interrupted steered runs require explicit retry with fresh planning. Live provider compatibility and SwiftUI rendering remain unverified.
 
@@ -80,7 +82,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 130 passing tests across 90 library, 33 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 136 passing tests across 94 library, 35 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

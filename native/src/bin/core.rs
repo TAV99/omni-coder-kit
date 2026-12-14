@@ -54,6 +54,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   events ID [AFTER] | watch ID               read durable activity
   interactive [--manual-recovery] [--questions] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
+  quota ID                                   inspect observed quota and waits
+  quota-policy ID KEY MAX_WAIT_SECONDS        opt in, or use zero to disable
   reply-preview ID MESSAGE                   inspect transient Lead text
   steer ID KEY TASK TEXT                      request an instruction change
   decide-steering ID REQUEST VERSION accept|reject KEY
@@ -313,6 +315,11 @@ fn main() -> Result<()> {
         "request-plan-change" if args.len() == 4 => call(
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "quota" if args.len() == 2 => call("quota", json!({"id":number(1)?}))?,
+        "quota-policy" if args.len() == 4 => call(
+            "set_quota_policy",
+            json!({"id":number(1)?,"key":arg(2)?,"max_wait_seconds":number(3)?}),
         )?,
         "reply-preview" if args.len() == 3 => call(
             "reply_preview",

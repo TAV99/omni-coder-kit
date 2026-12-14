@@ -360,6 +360,9 @@ pub(crate) fn quota_error(message: &str) -> bool {
 }
 
 pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
+    if let Some(obs) = crate::quota::classify(provider, text, crate::quota::now()) {
+        return Err(obs.into());
+    }
     if provider == "claude" {
         let v: Value = serde_json::from_str(text)?;
         if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
@@ -639,6 +642,13 @@ fn execute_observed(
 ) -> Result<String> {
     let (status, stdout, stderr) = capture_observed(cmd, input, cancelled, timeout, preview)?;
     if !status.success() {
+        if let Ok(text) = std::str::from_utf8(&stdout) {
+            for provider in ["codex", "claude", "agy"] {
+                if let Some(obs) = crate::quota::classify(provider, text, crate::quota::now()) {
+                    return Err(obs.into());
+                }
+            }
+        }
         // Provider diagnostics may contain credentials or project text.
         // Claude reports sign-in errors as JSON on stdout with exit code 1.
         // Classify known diagnostics only. Never persist the provider payload.

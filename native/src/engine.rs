@@ -202,7 +202,7 @@ impl WorkerTurn<'_> {
                 self.snapshot,
                 prompt,
                 &|a, p| {
-                    ui.routes.invoke(a, p, self.stage, emit, stop, &|a, p| {
+                    ui.routes.invoke_required(a, p, self.stage, emit, stop, &|a, p| {
                         crate::provider::invoke(a, p, stop)
                     })
                 },
@@ -230,10 +230,12 @@ pub fn run_job(
     handoff: &str,
     resume: Option<Box<Resume>>,
     interactive: Option<&Interaction>,
+    quota: &std::sync::Arc<crate::quota::Quota>,
 ) -> Result<String> {
     execute(
         &job.project,
         Brief {
+            quota: Some(quota),
             interactive,
             resume,
             coordinated: job.coordinated,
@@ -262,6 +264,7 @@ pub fn run_with_handoff(
     execute(
         project,
         Brief {
+            quota: None,
             interactive: None,
             resume: None,
             coordinated: false,
@@ -278,6 +281,7 @@ pub fn run_with_handoff(
 }
 
 struct Brief<'a> {
+    quota: Option<&'a std::sync::Arc<crate::quota::Quota>>,
     interactive: Option<&'a Interaction>,
     resume: Option<Box<Resume>>,
     coordinated: bool,
@@ -298,6 +302,7 @@ fn execute(
     active(cancelled)?;
     crate::validate_team(team)?;
     let Brief {
+        quota,
         interactive,
         resume,
         coordinated,
@@ -323,10 +328,14 @@ fn execute(
         .find(|a| a.role == "reviewer")
         .context("Independent reviewer is required")?;
     let workers: Vec<_> = team.iter().filter(|a| a.role == "worker").collect();
-    let local_routes = crate::routes::Routes::default();
+    let mut local_routes = crate::routes::Routes::default();
+    if let Some(quota) = quota {
+        local_routes.quota = quota.clone();
+    }
     let routes = interactive.map_or(&local_routes, |ui| &ui.routes);
-    let route =
-        |phase: &str, a: &Agent, p: &str| routes.invoke(a, p, phase, emit, cancelled, invoke);
+    let route = |phase: &str, a: &Agent, p: &str| {
+        routes.invoke_required(a, p, phase, emit, cancelled, invoke)
+    };
     let start = |phase: &str, agent: &Agent, message: &str| -> Result<()> {
         active(cancelled)?;
         if rehearsal {
@@ -1078,6 +1087,7 @@ mod tests {
         let outcome = execute(
             &root,
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: true,
@@ -1218,6 +1228,7 @@ mod tests {
             let result = execute(
                 &path,
                 Brief {
+                    quota: None,
                     interactive: None,
                     resume: None,
                     coordinated: false,
@@ -1281,6 +1292,7 @@ mod tests {
         let output = execute(
             &project,
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1348,6 +1360,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1411,6 +1424,7 @@ mod tests {
         let result = execute(
             root.path(),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1489,6 +1503,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1517,6 +1532,7 @@ mod tests {
             let result = execute(
                 Path::new("."),
                 Brief {
+                    quota: None,
                     interactive: None,
                     resume: None,
                     coordinated: false,
@@ -1554,6 +1570,7 @@ mod tests {
                 execute(
                     Path::new("."),
                     Brief {
+                        quota: None,
                         interactive: None,
                         resume: None,
                         coordinated: false,
@@ -1579,6 +1596,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1610,6 +1628,7 @@ mod tests {
         execute(
             Path::new("."),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,
@@ -1648,6 +1667,7 @@ mod tests {
             let result = execute(
                 Path::new("."),
                 Brief {
+                    quota: None,
                     interactive: None,
                     resume: None,
                     coordinated: false,
@@ -1678,6 +1698,7 @@ mod tests {
         let result = execute(
             Path::new("."),
             Brief {
+                quota: None,
                 interactive: None,
                 resume: None,
                 coordinated: false,

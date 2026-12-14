@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Replay {
+    quota_probes: HashSet<String>,
     steer_request: Option<Value>,
     steer_proposal: Option<Value>,
     steer_accepted: bool,
@@ -34,6 +35,35 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        if kind == "quota_retry_claimed" {
+            let v: Value = serde_json::from_str(text)?;
+            ensure!(worker == "Core", "Invalid quota claim author");
+            let provider = v["provider"].as_str().context("Missing provider")?;
+            self.quota.remove(provider);
+            if let Some(graph) = &mut self.plan {
+                graph.routing.exhausted.remove(provider);
+            }
+            if let Some(id) = v["task_id"].as_str() {
+                ensure!(
+                    v["role"] == "worker" && self.state.get(id).is_some_and(|s| s == "failed"),
+                    "Invalid quota retry task"
+                );
+                self.quota_probes.insert(id.into());
+            }
+            return Ok(());
+        }
+        if kind == "quota_wait_ended" {
+            let v: Value = serde_json::from_str(text)?;
+            if matches!(v["state"].as_str(), Some("failed" | "aborted")) {
+                let provider = v["provider"].as_str().context("Missing provider")?;
+                self.quota.insert(provider.into());
+                if let Some(graph) = &mut self.plan {
+                    graph.routing.exhausted.insert(provider.into());
+                }
+                self.quota_probes.clear();
+            }
+            return Ok(());
+        }
         if kind.starts_with("steer_") {
             let value: Value = serde_json::from_str(text)?;
             let graph = self.plan.as_mut().context("Missing graph for steering")?;
@@ -451,7 +481,7 @@ impl Replay {
             "task_started" => {
                 let wave = self.waves[id];
                 ensure!(
-                    old == "queued"
+                    (old == "queued" || (old == "failed" && self.quota_probes.remove(id)))
                         && value["wave"] == wave
                         && self
                             .waves

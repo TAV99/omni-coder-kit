@@ -88,7 +88,7 @@ impl Store {
         let mut result = RouteReplay::default();
         let mut stmt = self.0.prepare(
             "SELECT agent,kind,message FROM events
-            WHERE run_id=?1 AND kind IN ('cli_observation','role_switched') ORDER BY seq",
+            WHERE run_id=?1 AND kind IN ('cli_observation','role_switched','quota_policy_changed','quota_observed','quota_wait_started','quota_retry_claimed','quota_wait_ended') ORDER BY seq",
         )?;
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
@@ -188,6 +188,24 @@ impl Timeline {
     fn fold(&mut self, kind: &str, agent: &str, message: &str) -> Result<Option<Value>> {
         let parse = || serde_json::from_str::<Value>(message);
         let data = match kind {
+            "quota_policy_changed"
+            | "quota_observed"
+            | "quota_wait_started"
+            | "quota_retry_claimed"
+            | "quota_wait_ended" => fields(
+                &parse()?,
+                &[
+                    "max_wait_seconds",
+                    "wait_id",
+                    "task_id",
+                    "role",
+                    "provider",
+                    "observed_at",
+                    "reset_at",
+                    "state",
+                    "remaining_retries",
+                ],
+            ),
             "steer_requested" | "steer_proposed" | "steer_decided" | "steer_applied"
             | "steer_expired" => fields(
                 &parse()?,

@@ -42,6 +42,7 @@ macro_rules! rpc_methods {
 }
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
@@ -87,6 +88,7 @@ struct EventPage {
 
 #[derive(Default)]
 struct Control {
+    quota: Arc<crate::quota::Quota>,
     interactive: Option<Arc<crate::interaction::Interaction>>,
     cancelled: Arc<AtomicBool>,
     paused: bool,
@@ -122,6 +124,7 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
         resume,
     } = launch;
     let interactive = shared.lock().unwrap().active[&id].interactive.clone();
+    let quota = shared.lock().unwrap().active[&id].quota.clone();
     let event_failed = AtomicBool::new(false);
     let emit = |phase: &str, name: &str, kind: &str, message: &str| {
         let mut state = shared.lock().unwrap();
@@ -161,6 +164,7 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
             &handoff,
             resume,
             interactive.as_deref(),
+            &quota,
         )
     }))
     .unwrap_or_else(|_| Err(anyhow::anyhow!("Execution interrupted by a runtime error")));
@@ -203,6 +207,23 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::Quota => {
+            let q: crate::store::quota::Query = from_value(params)?;
+            state.db.quota(q.id)
+        }
+        Method::SetQuotaPolicy => {
+            let p: crate::store::quota::Policy = from_value(params)?;
+            let result = state.db.quota_policy(&p)?;
+            if result["replayed"] == false {
+                state
+                    .active
+                    .get(&p.id)
+                    .context("Inactive run")?
+                    .quota
+                    .policy(p.max_wait_seconds);
+            }
+            Ok(result)
+        }
         Method::ReplyPreview => {
             let q: crate::store::steering::PreviewQuery = from_value(params)?;
             let preview = state
@@ -376,6 +397,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 state.db.pause(id, pause)?;
                 let control = state.active.get_mut(&id).unwrap();
                 control.paused = pause;
+                control.quota.pause(pause);
                 if !pause {
                     control.wake.notify_all();
                 }
@@ -429,15 +451,19 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             };
             let id = launch.id;
             let flag = Arc::new(AtomicBool::new(false));
+            let interactive = launch.job.interactive.then(|| {
+                let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
+                ui.questions = launch.job.interactive_questions;
+                Arc::new(ui)
+            });
+            let quota = interactive
+                .as_ref()
+                .map_or_else(Arc::default, |ui| ui.routes.quota.clone());
             state.active.insert(
                 id,
                 Control {
-                    interactive: launch.job.interactive.then(|| {
-                        let mut ui =
-                            crate::interaction::Interaction::new(launch.job.manual_recovery);
-                        ui.questions = launch.job.interactive_questions;
-                        Arc::new(ui)
-                    }),
+                    interactive,
+                    quota,
                     cancelled: flag.clone(),
                     ..Control::default()
                 },

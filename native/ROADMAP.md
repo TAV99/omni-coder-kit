@@ -16,20 +16,17 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | [P5](P5.md) | PR, CI, review and release tracking |
 | [P6](P6.md) | Explicit crash recovery, checkpoint reuse and fresh validation |
 | [P7](P7.md) | AI Lead Conversation Engine with bounded multi-turn context, durable history and replay-safe messages |
-
 | [P8](P8.md) | Interactive Questions with typed answers, private history and keyed receipts. [Implementation plan](plans/P08-interactive-questions.md). |
-
 | [P9](P9.md) | Subagent cards, attempt history, safe route observations and pinned pagination. [Implementation plan](plans/P09-subagent-experience.md). |
-
 | [P10](P10.md) | Live Lead previews and explicitly reviewed task instruction changes. [Implementation plan](plans/P10-live-conversation-steering.md). |
+| [P11](P11.md) | Opt-in verified quota waits, one provider probe and explicit restart recovery. [Implementation plan](plans/P11-quota-auto-resume.md). |
 
-## Remaining sequence after P10
+## Remaining sequence after P11
 
-Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. The six phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
+Start with [system architecture and design decisions](ARCHITECTURE.md). Follow each linked plan in order. The feature goals are agreed. The proposed wire formats, command names, limits and migration strategy remain subject to implementation tests. The five phases below are planned. The current [IPC contract](IPC.md) remains authoritative.
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P11](plans/P11-quota-auto-resume.md) | Quota Detection & Auto Resume | Distinguish observed limits, wait for a known recovery window and resume eligible work under the user's policy. |
 | [P12](plans/P12-mcp-plugin-execution.md) | MCP & Plugin Execution | Execute authorized tools with scoped permissions and an auditable record. |
 | [P13](plans/P13-advanced-replanning.md) | Advanced Dynamic Replanning | Revise the graph beyond the current reassignment rules. Preserve valid completed work and require consent for new grants. |
 | [P14](plans/P14-memory-context.md) | Memory & Context Optimization | Manage token budgets, summaries and project memory with explicit boundaries between sessions. |

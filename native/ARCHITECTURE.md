@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Working handoff](HANDOFF.md) · [Current wire contract](IPC.md) · [Desktop runbook](DESKTOP.md)
 
-**Scope · 2026-12-14.** This describes the macOS Rust service through P10, including the P10 working tree. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P10 design and proposals for P11–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
+**Scope · 2026-12-14.** This describes the macOS Rust service through P11, including the P11 working tree. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P11 design and proposals for P12–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
 
 ## Follow a request through the system
 
@@ -66,7 +66,7 @@ A CLI-only interactive team has one Lead, one to four workers and an independent
 
 ## Proposed decisions for P8–P16
 
-**Status · P8–P10 delivered, P11–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+**Status · P8–P11 delivered, P12–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
 
 | Phase and decision | Reason and trade-off | Proof required |
 | --- | --- | --- |
@@ -115,4 +115,4 @@ cargo test --locked --all-features -- --include-ignored
 git diff --check -- .
 ```
 
-The P10 baseline is 90 library, 33 lifecycle and 7 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.
+The P11 baseline is 94 library, 35 lifecycle and 7 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.

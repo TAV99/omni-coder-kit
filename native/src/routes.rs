@@ -68,11 +68,18 @@ fn retryable(outcome: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct Routes {
+    pub quota: std::sync::Arc<crate::quota::Quota>,
     positions: Mutex<HashMap<String, usize>>,
     exhausted: Mutex<HashSet<String>>,
 }
 
 impl Routes {
+    pub fn clear_exhausted(&self, p: &str) {
+        self.exhausted.lock().unwrap().remove(p);
+    }
+    pub fn mark_exhausted(&self, p: &str) {
+        self.exhausted.lock().unwrap().insert(p.into());
+    }
     pub fn exhausted(&self) -> HashSet<String> {
         self.exhausted.lock().unwrap().clone()
     }
@@ -86,6 +93,29 @@ impl Routes {
         cancel: &AtomicBool,
         invoke: &Invoke<'_>,
     ) -> Result<String> {
+        self.invoke_mode(a, prompt, (phase, false), emit, cancel, invoke)
+    }
+    pub fn invoke_required(
+        &self,
+        a: &Agent,
+        prompt: &str,
+        phase: &str,
+        emit: &Emit<'_>,
+        cancel: &AtomicBool,
+        invoke: &Invoke<'_>,
+    ) -> Result<String> {
+        self.invoke_mode(a, prompt, (phase, true), emit, cancel, invoke)
+    }
+    fn invoke_mode(
+        &self,
+        a: &Agent,
+        prompt: &str,
+        mode: (&str, bool),
+        emit: &Emit<'_>,
+        cancel: &AtomicBool,
+        invoke: &Invoke<'_>,
+    ) -> Result<String> {
+        let (phase, required) = mode;
         if a.connection != "cli" {
             return invoke(a, prompt);
         }
@@ -117,10 +147,52 @@ impl Routes {
             emit(phase, &a.name, "cli_observation", &event.to_string());
             active(cancel)?;
             // Publish a quota observation before any sibling can record a skip.
+            if outcome == "quota" && !skipped {
+                let obs = result
+                    .as_ref()
+                    .err()
+                    .and_then(|e| e.downcast_ref::<crate::quota::Observation>())
+                    .cloned()
+                    .unwrap_or(crate::quota::Observation {
+                        provider: provider.into(),
+                        observed_at: crate::quota::now(),
+                        reset_at: None,
+                    });
+                if obs.provider == provider {
+                    emit(phase,"Core","quota_observed",&json!({"provider":provider,"role":a.role,"task_id":null,"observed_at":obs.observed_at,"reset_at":obs.reset_at}).to_string());
+                    self.quota.observe(obs);
+                }
+            }
             if outcome == "quota" {
                 self.exhausted.lock().unwrap().insert(provider.into());
             }
             if !retryable(outcome) || index >= a.fallback_clis.len() || a.role == "worker" {
+                if required
+                    && a.role != "worker"
+                    && outcome == "quota"
+                    && let Some(ticket) = self
+                        .quota
+                        .claim(provider, &a.role, None, phase, emit, cancel)?
+                {
+                    self.exhausted.lock().unwrap().remove(provider);
+                    let mut routed = a.clone();
+                    routed.provider = provider.into();
+                    routed.model = model.into();
+                    let start = Instant::now();
+                    let retry = invoke(&routed, prompt);
+                    active(cancel)?;
+                    let success = retry.is_ok();
+                    let retry_outcome = retry
+                        .as_ref()
+                        .err()
+                        .map_or("response", |e| failure(&e.to_string()));
+                    emit(phase,&a.name,"cli_observation",&json!({"role":a.role,"provider":provider,"model":model,"index":index,"outcome":retry_outcome,"skipped":false,"elapsed_ms":start.elapsed().as_millis()}).to_string());
+                    if !success {
+                        self.exhausted.lock().unwrap().insert(provider.into());
+                    }
+                    self.quota.finish(ticket, success, phase, emit);
+                    return retry;
+                }
                 return result;
             }
             index += 1;
@@ -147,6 +219,9 @@ struct ProviderActivity {
 // replacement preset to reconstruct an old job or an integration decision.
 #[derive(Default)]
 pub(crate) struct RouteReplay {
+    quota_limit: u64,
+    quota_waits: HashSet<String>,
+    quota_claimed: HashSet<String>,
     positions: HashMap<String, usize>,
     last: HashMap<String, String>,
     exhausted: HashSet<String>,
@@ -155,6 +230,66 @@ pub(crate) struct RouteReplay {
 
 impl RouteReplay {
     pub fn record(&mut self, team: &[Agent], agent: &str, kind: &str, message: &str) -> Result<()> {
+        if matches!(
+            kind,
+            "quota_policy_changed"
+                | "quota_observed"
+                | "quota_wait_started"
+                | "quota_retry_claimed"
+                | "quota_wait_ended"
+        ) {
+            let v: Value = serde_json::from_str(message)?;
+            if kind == "quota_policy_changed" {
+                ensure!(agent == "Human", "Invalid quota policy author");
+                self.quota_limit = v["max_wait_seconds"]
+                    .as_u64()
+                    .filter(|s| *s <= 86400)
+                    .context("Invalid quota policy")?;
+                return Ok(());
+            }
+            ensure!(agent == "Core", "Invalid quota event author");
+            let p = v["provider"].as_str().context("Missing provider")?;
+            ensure!(
+                team.iter()
+                    .any(|a| a.provider == p || a.fallback_clis.iter().any(|r| r.provider == p)),
+                "Unknown quota provider"
+            );
+            match kind {
+                "quota_wait_started" => {
+                    ensure!(
+                        self.quota_limit > 0 && v["reset_at"].as_i64().is_some(),
+                        "Unapproved quota wait"
+                    );
+                    ensure!(
+                        self.quota_waits
+                            .insert(v["wait_id"].as_str().context("Missing wait")?.into()),
+                        "Duplicate wait"
+                    );
+                }
+                "quota_retry_claimed" => {
+                    let id = v["wait_id"].as_str().context("Missing wait")?;
+                    ensure!(
+                        self.quota_waits.contains(id)
+                            && self.quota_claimed.insert(id.into())
+                            && self.exhausted.contains(p),
+                        "Invalid quota retry claim"
+                    );
+                    self.exhausted.remove(p);
+                }
+                "quota_wait_ended" => {
+                    ensure!(
+                        self.quota_waits
+                            .remove(v["wait_id"].as_str().context("Missing wait")?),
+                        "Unknown quota wait"
+                    );
+                    if matches!(v["state"].as_str(), Some("failed" | "aborted")) {
+                        self.exhausted.insert(p.into());
+                    }
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
         if !matches!(kind, "cli_observation" | "role_switched") {
             return Ok(());
         }

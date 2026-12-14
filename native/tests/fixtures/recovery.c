@@ -3,15 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 static void reply(const char *json, int codex) {
-    fputs(codex ? "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\""
+    fputs(codex==2 ? "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"" : codex ? "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\""
                 : "{\"is_error\":false,\"result\":\"", stdout);
     for (; *json; json++) {
         if (*json == '"' || *json == '\\') putchar('\\');
         putchar(*json);
     }
-    puts(codex ? "\"}}\n{\"type\":\"turn.completed\"}" : "\"}");
+    puts(codex==2 ? "\"}}" : codex ? "\"}}\n{\"type\":\"turn.completed\"}" : "\"}");
 }
 
 int main(int argc, char **argv) {
@@ -22,6 +23,26 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+    const char *worker_reset=strstr(prompt,"p11-worker ");
+    const char *review_reset=strstr(prompt,"p11-reviewer ");
+    if (worker_reset || review_reset) {
+        long long reset=0;
+        sscanf((worker_reset ? worker_reset+11 : review_reset+13),"%lld",&reset);
+        if (strstr(argv[0],"agy")) {
+            if(worker_reset && time(NULL)<reset) {
+                printf("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":{\"code\":\"RESOURCE_EXHAUSTED\",\"resets_at\":%lld}}}\n",reset);
+            } else {
+                reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",2);
+            }
+            return 0;
+        }
+        if (strstr(prompt,"Judge this candidate")) {
+            if (review_reset && time(NULL)<reset) {
+                printf("{\"type\":\"turn.failed\",\"error\":{\"type\":\"usage_limit_reached\",\"resets_at\":%lld}}\n",reset);
+            } else {reply("{\"verdict\":\"APPROVE\",\"notes\":\"Quota retry verified\"}",1);}
+            return 0;
+        }
+    }
     if (strstr(prompt,"p10-stream")) {
         if (strstr(prompt,"advice only")) {
             if (strstr(argv[0],"claude")) {

@@ -2334,3 +2334,143 @@ fn p10_steering_rejection_and_restart_never_reuse_changed_work() {
         "second"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p11_quota_resume_workers_and_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    team[2].fallback_workers.clear();
+    let _daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    for (id, role) in [(1, "worker"), (2, "reviewer")] {
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 4;
+        request(&h,"start",json!({"key":format!("quota-{id}"),"goal":format!("p11-{role} {reset}"),"project":home.join("project"),"team":team,"rehearsal":false,"interactive":true,"coordinated":true,"test":"test.js"})).unwrap();
+        wait_gate(&h, id, "plan");
+        let receipt: Value = serde_json::from_str(&recovery_cli(
+            &home,
+            &["quota-policy", &id.to_string(), "wait", "15"],
+        ))
+        .unwrap();
+        assert_eq!(receipt["replayed"], false);
+        request(&h, "approve_plan", json!({"id":id,"version":1})).unwrap();
+        recovery_cli(&home, &["watch", &id.to_string()]);
+        let run = request(&h, "run", json!({"id":id})).unwrap();
+        assert_eq!(run["status"], "awaiting_human", "{run}");
+        let view = request(&h, "quota", json!({"id":id})).unwrap();
+        assert_eq!(view["waits"].as_array().unwrap().len(), 1, "{view}");
+        assert_eq!(view["waits"][0]["state"], "resumed");
+        assert_eq!(view["waits"][0]["role"], role);
+        assert!(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                >= reset
+        );
+        let graph = request(&h, "graph", json!({"id":id})).unwrap();
+        assert_eq!(graph["tasks"][0]["task_attempt"], 1);
+        assert_eq!(
+            graph["tasks"][1]["task_attempt"],
+            if role == "worker" { 2 } else { 1 }
+        );
+        assert!(
+            !recovery_cli(&home, &["timeline", &id.to_string()]).contains("RESOURCE_EXHAUSTED")
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p11_quota_pause_disable_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let mut team = install_recovery_fixture(&home);
+    team[2].fallback_workers.clear();
+    let daemon = start_recovery_daemon(&home);
+    let h = home.join("state");
+    let until = || Instant::now() + Duration::from_secs(8);
+    for id in 1..=2 {
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 4;
+        request(&h,"start",json!({"key":format!("pause-{id}"),"goal":format!("p11-worker {reset}"),"project":home.join("project"),"team":team,"rehearsal":false,"interactive":true,"coordinated":true,"test":"test.js"})).unwrap();
+        wait_gate(&h, id, "plan");
+        let enable = json!({"id":id,"key":"enable","max_wait_seconds":15});
+        request(&h, "set_quota_policy", enable.clone()).unwrap();
+        assert!(
+            request(
+                &h,
+                "set_quota_policy",
+                json!({"id":id,"key":"enable","max_wait_seconds":14})
+            )
+            .is_err()
+        );
+        request(&h, "approve_plan", json!({"id":id,"version":1})).unwrap();
+        let deadline = until();
+        loop {
+            let q = request(&h, "quota", json!({"id":id})).unwrap();
+            if !q["waits"].as_array().unwrap().is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+        request(&h, "pause", json!({"id":id})).unwrap();
+        if id == 2 {
+            break;
+        }
+        while std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            <= reset
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            request(&h, "graph", json!({"id":id})).unwrap()["tasks"][1]["task_attempt"],
+            1
+        );
+        request(
+            &h,
+            "set_quota_policy",
+            json!({"id":id,"key":"off","max_wait_seconds":0}),
+        )
+        .unwrap();
+        assert_eq!(
+            request(&h, "set_quota_policy", enable).unwrap()["replayed"],
+            true
+        );
+        assert_eq!(
+            request(&h, "quota", json!({"id":id})).unwrap()["max_wait_seconds"],
+            0
+        );
+        request(&h, "cancel", json!({"id":id})).unwrap();
+        let deadline = until();
+        while request(&h, "run", json!({"id":id})).unwrap()["status"] != "cancelled" {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    drop(daemon);
+    let _daemon = start_recovery_daemon(&home);
+    let q = request(&h, "quota", json!({"id":2})).unwrap();
+    assert_eq!(q["active"], false);
+    assert_eq!(q["waits"][0]["state"], "interrupted");
+    assert_eq!(request(&h, "health", json!({})).unwrap()["running"], 0);
+    let child = request(&h, "recover", json!({"id":2,"key":"restart"})).unwrap()["id"].clone();
+    wait_gate(&h, child.as_i64().unwrap(), "plan");
+    assert_eq!(
+        request(&h, "quota", json!({"id":child})).unwrap()["max_wait_seconds"],
+        0
+    );
+    request(&h, "cancel", json!({"id":child})).unwrap();
+}

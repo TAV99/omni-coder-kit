@@ -38,6 +38,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| quota | id | Policy, normalized observations and historical waits |
+| set_quota_policy | id, key, max_wait_seconds | Keyed policy receipt, zero disables |
 | reply_preview | id, message_id | Transient Lead text or committed final reply |
 | steer | id, key, task_id, text | Keyed queued instruction-change request |
 | decide_steering | id, key, request_id, version, decision | Keyed accept or reject receipt |
@@ -551,3 +553,40 @@ Return id, request_id, accepted true and replayed. Keys are scoped by run and op
 Core journals steer_requested, steer_proposed, steer_decided, steer_applied and steer_expired. Only a matching human acceptance permits apply. A replacement changes only one task instruction, bound to the exact graph and proposal digests. Existing grants, executors, dependencies and completed work remain enforced. Checkpoints for the affected task and descendants are invalidated before fresh validation. The graph query reports the effective instruction. P13 owns structural edits.
 
 Routine timeline and handoff omit request text and proposed instructions. A run with any recorded steering request returns retry_required for P6 recovery after interruption. Ordinary explicit retry replans with no inherited checkpoint reuse. See [P10](P10.md) for the terminal flow, verification and SwiftUI prompt.
+
+## P11 quota policy and automatic retry
+
+Discover v1.quota and v1.set_quota_policy. Both reject unknown parameters. There is no database migration. Policies and waits are per run. Every new run, including a retry or recovered child, starts with waiting disabled.
+
+v1.set_quota_policy accepts exactly id, key and max_wait_seconds. The key uses the existing label syntax. max_wait_seconds is an integer from zero to 86,400. Zero disables waiting. A positive value permits a bounded delay against a separately verified reset. It does not invent a reset.
+
+```json
+{"id":17,"key":"wait-1","max_wait_seconds":18000}
+```
+
+Return id, accepted true, replayed and max_wait_seconds. Identical key and value returns its original receipt after changes, settlement or restart. Another value under the same key fails. A replay does not reapply policy. A new mutation requires a running or paused CLI-only run with allow_paid false. Paused runs can disable or change policy.
+
+v1.quota accepts only id. It returns the persisted current policy, current run status, active flag, latest observations by provider and all waits. Example response
+
+```json
+{
+  "id":17,"status":"running","max_wait_seconds":18000,"active":true,
+  "observations":[
+    {"provider":"agy","role":"worker","task_id":null,"observed_at":1797178700,"reset_at":1797180500}
+  ],
+  "waits":[
+    {"wait_id":"w1","task_id":"b","role":"worker","provider":"agy",
+     "state":"waiting","observed_at":1797178700,"reset_at":1797180500,"remaining_retries":1}
+  ]
+}
+```
+
+active means the run has a positive policy and is running or paused. It does not authorize a dispatch while paused. A closed parent may retain a positive historical max_wait_seconds while active is false. Waits can be waiting, claimed, resumed, failed, aborted or interrupted. A claim consumes the one retry and reports remaining_retries zero. A closed unsuccessful wait also reports zero. A role wait has task_id null. A worker observation may initially have task_id null until a specific failed task is selected for its wait.
+
+Core accepts future resets_at Unix seconds or retry_after_seconds only from the allowlisted structured quota error envelopes documented in [P11](P11.md). Unknown or malformed deadlines remain null. Text-only quota detection suppresses exhausted routes without creating a timer. A quoted model response, authentication error or version probe cannot authorize waiting.
+
+Journal events are quota_policy_changed, quota_observed, quota_wait_started, quota_retry_claimed and quota_wait_ended. Persist a claim before clearing the applicable exhaustion marker or dispatching. Route and graph replay consume that claim. Complete siblings are retained. Only one pending required turn probes a provider. A failed probe restores exhaustion. Existing worker revision and correction budgets remain unchanged.
+
+Authorized alternatives take priority. Forced manual worker recovery stays manual. Worker waiting is supported in coordinated graphs. Required Lead and reviewer turns may wait on their final permitted route in either execution mode. Chat, tools, publishing and paid API calls are excluded. A second quota result returns to normal recovery. No earlier route is revisited automatically.
+
+Waits retain the project lock and active capacity. Check reset wall time and monotonic maximum duration on each wake. Pause holds dispatch, disable exits waiting, and cancel prevents a new call. Restart marks old waits interrupted and starts no provider or timer. Recover explicitly through P6 when eligible. Filtered timeline includes normalized identifiers and timestamps, while handoff omits raw quota event payloads. See [P11](P11.md) for CLI examples and the SwiftUI prompt.

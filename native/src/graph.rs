@@ -16,6 +16,7 @@ mod checkpoint;
 mod steering;
 use checkpoint::{Checkpoint, Submission};
 mod manager;
+mod quota;
 mod recovery;
 use manager::WorkspaceManager;
 use recovery::{MAX_REVISIONS, Revision, Routing};
@@ -388,6 +389,7 @@ impl Graph {
                 }
             }
             self.routing.exhausted.extend(exhausted);
+            self.retry_quota(r, &mut done, &mut failed, &mut manager, index)?;
             if !failed.is_empty()
                 && let Err(error) = self.recover(r, &done, &failed)
             {
