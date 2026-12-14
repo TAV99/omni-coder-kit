@@ -46,33 +46,56 @@ fn binary(provider: &str) -> Result<PathBuf> {
         .map_err(Into::into)
 }
 
+fn probe_one(provider: &str) -> ProviderInfo {
+    let result = binary(provider).and_then(|exe| {
+        let scratch = crate::private_scratch()?;
+        let mut cmd = sandbox(&exe, provider, scratch.path())?;
+        cmd.arg("--version");
+        let text = execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(4))?;
+        let version = text
+            .trim()
+            .lines()
+            .next()
+            .context("No CLI version returned")?;
+        crate::context::check_text(version)?;
+        ensure!(
+            !version.chars().any(char::is_control),
+            "Unexpected CLI version output"
+        );
+        Ok(version.chars().take(64).collect::<String>())
+    });
+    let (version, available, detail) = match result {
+        Ok(version) => (
+            version,
+            true,
+            "CLI detected. Login and quota unchecked.".into(),
+        ),
+        Err(err) => (String::new(), false, err.to_string()),
+    };
+    ProviderInfo {
+        provider: provider.into(),
+        version,
+        available,
+        detail,
+    }
+}
+
 pub fn probe() -> Vec<ProviderInfo> {
-    ["codex", "claude", "agy"]
-        .into_iter()
-        .map(|provider| {
-            let result = binary(provider).and_then(|exe| {
-                let scratch = crate::private_scratch()?;
-                let mut cmd = sandbox(&exe, provider, scratch.path())?;
-                cmd.arg("--version");
-                execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(4))
-            });
-            let (version, available, detail) = match result {
-                Ok(text) if !text.trim().is_empty() => (
-                    text.lines().next().unwrap().chars().take(64).collect(),
-                    true,
-                    "CLI detected. Login and quota unchecked.".into(),
-                ),
-                Ok(_) => (String::new(), false, "No CLI version returned".into()),
-                Err(err) => (String::new(), false, err.to_string()),
-            };
-            ProviderInfo {
-                provider: provider.into(),
-                version,
-                available,
-                detail,
-            }
-        })
-        .collect()
+    thread::scope(|scope| {
+        let workers = ["codex", "claude", "agy"]
+            .map(|provider| (provider, scope.spawn(move || probe_one(provider))));
+        workers
+            .into_iter()
+            .map(|(provider, worker)| {
+                worker.join().unwrap_or_else(|_| ProviderInfo {
+                    provider: provider.into(),
+                    version: String::new(),
+                    available: false,
+                    detail: "Version probe interrupted".into(),
+                })
+            })
+            .collect()
+    })
 }
 
 pub fn invoke(agent: &Agent, prompt: &str, cancelled: &AtomicBool) -> Result<String> {

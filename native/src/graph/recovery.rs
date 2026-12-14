@@ -140,6 +140,9 @@ impl Graph {
             .iter()
             .find(|a| a.role == "lead")
             .context("No Lead")?;
+        // A planning or review CLI may also execute workers. Exclude all known
+        // exhausted providers before asking the Lead to select a replacement.
+        self.routing.exhausted.extend(r.routes.exhausted());
         let mut eligible = BTreeMap::new();
         for t in self.tasks.iter().filter(|t| !done.contains(&t.id)) {
             let options = self.choices(t, r.team, failed.contains_key(&t.id));
@@ -169,15 +172,15 @@ Cover every failed ID and any pending task whose current executor is unavailable
             "replan_requested",
             json!({"revision":n,"failed":failed,"retries_remaining":MAX_REVISIONS-n}),
         );
-        let revise = |changes| -> Result<(Graph, Revision)> {
+        let revise = |graph: &Graph, changes| -> Result<(Graph, Revision)> {
             let rev = Revision {
                 revision: n + 1,
                 retries_remaining: MAX_REVISIONS - n - 1,
                 changes,
             };
-            Ok((self.revised(r.team, done, failed, &rev)?, rev))
+            Ok((graph.revised(r.team, done, failed, &rev)?, rev))
         };
-        let automatic = || -> Result<(Graph, Revision)> {
+        let automatic = || -> Result<Decision> {
             let raw = turn(
                 lead,
                 r.inputs
@@ -187,18 +190,19 @@ Cover every failed ID and any pending task whose current executor is unavailable
                 r.invoke,
                 r.cancel,
             )?;
-            let decision: Decision =
-                serde_json::from_str(&raw).context("Invalid Lead recovery decision")?;
-            revise(decision.changes)
+            serde_json::from_str(&raw).context("Invalid Lead recovery decision")
         };
         let manual = r
             .interactive
             .is_some_and(|ui| ui.manual_recovery || failed.values().any(|v| v == "stopped"));
-        let (author, (next, rev)) = match if manual {
+        let decision = if manual {
             Err(anyhow::anyhow!("Manual recovery"))
         } else {
             automatic()
-        } {
+        };
+        // Replanning can itself switch the Lead's CLI after a quota failure.
+        self.routing.exhausted.extend(r.routes.exhausted());
+        let (author, (next, rev)) = match decision.and_then(|d| revise(self, d.changes)) {
             Ok(next) => (lead.name.as_str(), next),
             Err(error) => {
                 let Some(ui) = r.interactive else {
@@ -206,7 +210,12 @@ Cover every failed ID and any pending task whose current executor is unavailable
                 };
                 let mut changes = Vec::new();
                 for t in self.tasks.iter().filter(|t| !done.contains(&t.id)) {
-                    let options = &eligible[&t.id];
+                    let options = self.choices(t, r.team, failed.contains_key(&t.id));
+                    ensure!(
+                        !options.is_empty(),
+                        "No authorized CLI worker available for {}",
+                        t.id
+                    );
                     if !failed.contains_key(&t.id) && options.iter().any(|a| a == self.executor(t))
                     {
                         continue;
@@ -223,7 +232,8 @@ Cover every failed ID and any pending task whose current executor is unavailable
                         depends_on: None,
                     });
                 }
-                ("Human", revise(changes)?)
+                self.routing.exhausted.extend(r.routes.exhausted());
+                ("Human", revise(self, changes)?)
             }
         };
         active(r.cancel)?;

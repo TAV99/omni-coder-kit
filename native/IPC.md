@@ -38,10 +38,13 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
-| history | before? | Up to 50 rows in descending ID order, exclusive cursor. Each has id, project, status, phase, started, rehearsal and a goal excerpt |
+| projects | before?, limit? | Canonical project paths grouped by latest run ID, newest first |
+| history | before?, project?, limit? | Runs in descending ID order. Each has id, project, status, phase, started, finished, rehearsal, mode, parent, through_seq and a goal excerpt |
+| timeline | id, after?, through?, limit? | Filtered run activity with a stable upper bound and cursor, including role and task recovery |
+| providers | id? | CLI versions plus observed outcomes from the selected run. Omit id for discovery only |
 | run | id | All job fields plus id, status, phase, started, finished, output and error. The last three may be null |
 | graph | id | Coordinated run status, current attempt, tasks, shared_files and workspace_digest |
-| snapshot | id | Consistent `{run, graph, through_seq}` as of one SQLite read transaction. Graph is null outside coordinate mode |
+| snapshot | id | Consistent `{run, graph, through_seq, roles}` as of one SQLite read transaction. Graph is null outside coordinate mode |
 | events | id, after?, through? | Up to eight rows ordered by seq in the interval `after < seq <= through`. Defaults are zero and the largest signed 64-bit integer |
 | pause, resume, cancel | id | id and current requested status. Cancellation is asynchronous |
 | handoff | id | Text excerpt from the last 12 events excluding task completions, up to 380 characters per message, bounded to 8 KiB |
@@ -167,6 +170,50 @@ Automatic recovery remains the default. Forced manual recovery, a stopped worker
 Interactive `structured_review` carries verdict APPROVE, NEEDS_FIX or REJECT, notes and findings. Each finding includes id, task_id, severity (must_fix or suggestion), title, suggestion and nullable path and line. A supplied path must belong to the task. A legacy NEEDS_FIX without findings becomes a general finding on the first task. The correction gate version is the current workspace attempt. A terminal rejection or spent budget cannot be overridden. Always revalidate after corrections.
 
 Preview and decision methods replay the reviewed result and check original contents, absent destinations, immutable tests and build inputs. Discard stale previews on error. A manifest digest binds the run, job, evidence and reviewed output. Only tested development runs have a manifest. Integrated and rejected runs remain in history. There is no RPC for applying, committing, merging or publishing.
+
+## P1 additions for history, topology and recovery
+
+All changes are additive to v1. Check `health.methods` for supported reads. An older Core will reject the new preset field. Treat absent optional response fields as unknown. Project, history and timeline queries take a limit of 1–50 with default 50.
+
+### Project history
+
+- `v1.projects` returns rows with project, last_id, run_count, active_id, status and started. Status and started refer to the latest run. Active ID is nullable. Use the last row's last_id as exclusive before on the next page. Grouping precedes pagination to prevent duplicates from older runs of the same project.
+- `v1.history` accepts an exact absolute project path from projects. Omit it for all projects. Pass the last returned id as the exclusive before cursor. Mode is rehearse, live, develop or coordinate. Parent identifies an explicit retry. Finished is nullable. Each row has its own through_seq. Neither listing starts jobs or changes selection.
+- `v1.graph` and snapshot.graph now include edges as `[{ "from":"a", "to":"b" }]`, waves as `[{ "wave":1, "tasks":["a","b"] }]` and per-task blocked_by arrays. Edges point from prerequisite to dependent. Waves also account for executor serialization. A task with no unfinished prerequisites may still be queued. The current graph reflects revised dependencies. Before approval use gate.tasks and gate.waves. Historical graphs recorded without a workspace base retain the legacy shape.
+
+### Timeline
+
+Request `v1.timeline` with `{"id":3,"after":0,"limit":20}`. The response includes id, parent, through_seq, next_after, has_more and items. Pin through to the returned through_seq on later pages and use next_after as after. The upper bound cannot exceed this run's latest sequence. At the end, next_after equals through_seq even if the last event was filtered out. The next refresh can omit through. Keep this cursor separate from the complete event stream.
+
+Each item has seq, at, phase, agent, kind, plan_version, attempt, revision and data. Plan version is nullable without a human plan. Attempt counts workspace openings. Revision counts graph replans. Task attempts are scoped to a node and count starts including validated reuse. The service reconstructs preceding assignments before producing a later page.
+
+- `graph_revised.data.changes[]` contains id, from_worker, worker, from_depends_on and depends_on. Actor identifies the Lead or the human decision. The item also includes retries_remaining in data.
+- Task events include id, owner, executor and task_attempt, plus wave or reason where applicable. Corrections, reuse, file overlap, merge, validation, approval, cancellation and terminal events are represented by selected fields.
+- Role changes and CLI outcomes carry the fields described below. Raw prompts, chat text, proposal bytes, summaries, checkpoints and diagnostics are omitted. Names, relative paths and skill identifiers can still be sensitive. Use bounded `v1.events` when the full local record is necessary.
+
+### Lead and reviewer recovery
+
+Only a CLI-only team may include the optional `fallback_clis` array on the lead or reviewer. Each entry accepts only provider and optional model. Empty model means the selected CLI's default. Example inside one agent object follows.
+
+```json
+{
+  "name": "Review",
+  "role": "reviewer",
+  "permission": "prompt",
+  "connection": "cli",
+  "provider": "codex",
+  "fallback_clis": [{"provider":"claude","model":"sonnet"},{"provider":"agy"}]
+}
+```
+
+Saving this field explicitly authorizes each listed CLI to receive this role's prompt and scoped material, including the tested candidate for a reviewer. Providers must be distinct across the primary and fallback list. The role, agent name, instructions, grants and inputs remain frozen. Keep this field intact when saving teams or submitting and retrying jobs. A client unable to preserve the field should avoid overwriting such presets.
+
+A failed CLI call can advance to the next listed provider for quota, timeout, authentication, missing binary, unavailable model, incomplete transport or provider failure. A successful route stays selected across later turns. The order never wraps. A known exhausted CLI is skipped across roles and workers in this run. Calls already in flight can finish. An explicit new run starts with fresh observations. Policy violations, cancellation, malformed plan/review content and negative review verdicts do not trigger provider selection. Worker delegation still requires the worker recovery policy. Switching a role consumes no graph revision or correction attempt.
+
+- `snapshot.roles.lead` and `snapshot.roles.reviewer` include name, connection, provider, model, switches, remaining and nullable last_outcome. The original submitted team remains available in run.team.
+- `cli_observation` carries role, provider, model, index, outcome, skipped and elapsed_ms. Index 0 is the primary. A skipped exhausted route has no provider call. A response records transport success only. Review evidence remains separate.
+- `role_switched` records role, from_provider, provider, model, index, reason and remaining. Replay validates the failed attempt, target and order against the stored job. A reviewer with configured fallback routes must have a fresh response for each verdict.
+- `v1.providers` maps codex, claude and agy to available, version, observations, last_outcome, last_model, requested_models, auth and quota. Version probes run concurrently outside the database lock. Availability means a current version probe succeeded. All other evidence comes from the optional run ID. Observations exclude skips. Requested models are explicit IDs tried in the run, not a catalog. Empty last_model means CLI default. Null means unobserved. Auth is unknown, sign_in_required or response_observed. Quota is unknown or exhausted for this run. No login check, quota balance or reset time is inferred from a version or a successful response.
 
 ## Cross-language verification
 

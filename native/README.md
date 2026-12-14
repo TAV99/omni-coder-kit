@@ -44,6 +44,7 @@ Edit the array printed by `template` and save it with `save NAME FILE`. Saving a
 | `scope` | A project-relative source file or directory. Empty selects no files. Up to 32 eligible files, 32 KiB combined, 256 entries visited |
 | `skills` | Up to 10 explicit names under `.agents/skills/NAME/SKILL.md`, up to 48 KiB combined. Selected skills are included even with `prompt` |
 | `instructions` | Role-specific text up to 4096 bytes |
+| `fallback_clis` | Ordered provider and optional model entries for one Lead or reviewer. This grants access to that role’s full prompt. See [P1](P1.md). |
 | `fallback_workers` | Optional list of CLI workers authorized to execute this owner's tasks in coordinate mode. See [recovery](#dynamic-replanning-and-agent-recovery) before enabling it. |
 
 A scope limits the source snapshot supplied to an agent. The Lead can relay information through assignments. The reviewer receives all proposals and workers receive shared review notes on correction. Treat the whole team as a data-sharing boundary. Sensitive filename and text checks are heuristic. Review the selected files, skills and providers before using live mode.
@@ -57,6 +58,8 @@ The command `live PROJECT KEY GOAL PRESET` sends prompts and selected material t
 The CLI adapter uses macOS `sandbox-exec`, restricted process execution and a temporary working directory. It permits provider configuration and scratch writes and requires compatible native executables. AGY and Claude Code also have access to the macOS security helper and read access to the login keychain database for their signed-in sessions. Keychain access controls still apply. Use only trusted binaries in the lookup path. It is a defense in depth measure with network and some filesystem access. Use trusted clients. API mode uses system curl. Turns have a 180-second timeout and a 2 MiB capture limit per output stream. The engine accepts up to 16 KiB of response text per turn, or 36 KiB for editors with file lists.
 
 ## Control and recovery
+
+See the [P1 terminal guide](P1.md) for interactive approvals, manual task recovery, provider observations, project history and timeline pagination. The [wire contract](IPC.md#p1-additions-for-history-topology-and-recovery) covers the new read methods and optional role routes.
 
 - Use `history`, `run ID` and `events ID [AFTER]` to reconnect. `watch ID` polls until the run settles. Closing the client leaves Core running.
 - Use `pause ID` and `resume ID` to hold execution at activity boundaries. In-flight requests can finish and incur charges. `cancel ID` requests cancellation. It cannot recall data already sent.
@@ -89,7 +92,7 @@ To share an existing file, exactly two editors must each list its identical path
 
 ### Dynamic replanning and agent recovery
 
-`coordinate` uses the signed-in CLI team. If a worker fails, Core keeps successful siblings and asks the Lead for changes to pending executors and dependency edges. IDs, task descriptions, file owners and write sets stay fixed. Core checks authorization, full coverage and cycles, then schedules the remaining tasks with one turn per executor per wave. The Lead and reviewer stay fixed. If either cannot respond, the run stops.
+`coordinate` uses the signed-in CLI team. If a worker fails, Core keeps successful siblings and asks the Lead for changes to pending executors and dependency edges. IDs, task descriptions, file owners and write sets stay fixed. Core checks authorization, full coverage and cycles, then schedules the remaining tasks with one turn per executor per wave. The Lead and reviewer keep their roles. Each may use a separate ordered list of authorized fallback CLIs. Without that list an unavailable role cannot switch providers.
 
 To authorize Delivery to handle Pricing tasks, add `"fallback_workers": ["Delivery"]` to Pricing in the team JSON. This permits Delivery's CLI and model to receive Pricing's scoped snapshot, selected skills, prerequisite summaries and task history during recovery. The executor uses its own instructions. Its own source grants are excluded from the delegated snapshot. The frozen team preset is the only source of fallback grants for scoped tasks. A fallback must be another CLI worker with matching permission. Prompt-only tasks without skills can move between prompt workers automatically. The [recovery preset](examples/coordinate/recovery-team.json) opts the checkout editors into **mutual delegation**. The [recorded preset](examples/coordinate/team.json) retains its original grants.
 

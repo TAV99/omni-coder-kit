@@ -219,6 +219,7 @@ impl TaskOutput {
 }
 
 pub struct Round<'a> {
+    pub routes: &'a crate::routes::Routes,
     pub correction_target: Option<String>,
     pub answer: &'a (dyn Fn(Value) + Sync),
     pub interactive: Option<&'a crate::interaction::Interaction>,
@@ -481,6 +482,7 @@ mod tests {
         let events = Mutex::new(Vec::new());
         let result = graph
             .execute(&Round {
+                routes: &Default::default(),
                 correction_target: None,
                 answer: &|_| {},
                 interactive: None,
@@ -582,6 +584,7 @@ mod tests {
             let events = Mutex::new(Vec::new());
             let base = json!({"source":{"shared.py":"original"}}).to_string();
             let result = graph.execute(&Round {
+                routes: &Default::default(),
                 correction_target: None,
                 answer: &|_| {},
                 interactive: None,

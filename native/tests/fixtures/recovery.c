@@ -14,6 +14,10 @@ static void reply(const char *json, int codex) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        puts("offline 1.0");
+        return 0;
+    }
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
@@ -21,6 +25,10 @@ int main(int argc, char **argv) {
     if (strstr(argv[0], "agy")) {
         puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED PRIVATE\"}}");
     } else if (strstr(argv[0], "claude")) {
+        if (strstr(prompt, "reviewer-login") && strstr(prompt, "Judge this candidate")) {
+            puts("{\"is_error\":true,\"result\":\"Not logged in PRIVATE\"}");
+            return 1;
+        }
         if (strstr(prompt, "\"id\":\"a\"")) {
             if (strstr(prompt, "BASE_B")) return 3;
             reply("{\"summary\":\"first\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}", 0);

@@ -1,5 +1,7 @@
 # Omni Native Core handoff · 2026-12-14
 
+**P1 update.** Read the [terminal guide](P1.md) and [IPC additions](IPC.md#p1-additions-for-history-topology-and-recovery). N6 exposes project history, graph topology and a filtered recovery timeline. N7 adds run-local CLI observations and opt-in fallback routes for the Lead and reviewer. The Swift worktree is maintained separately. Its adapter must preserve fallback_clis on preset and job round trips before using the new role routes.
+
 **Resume here.** The Rust Core and macOS CLI can coordinate a multi-module feature through independent review. The latest checkout demo stopped at `awaiting_human`. Dynamic replanning and agent recovery are implemented for CLI-only coordinated jobs. The recovery exercises used offline CLI doubles. No integration has been authorized.
 
 **Preserve the checkout.** Work on branch `3.2.0`. The Native Core was added after `9d43cdb`. Keep generated builds and local service state out of Git. Avoid cleaning unrelated untracked files. Commit or push only when the user requests it. Integration approval belongs to the user.
@@ -53,7 +55,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 71 passing tests across 55 library, 12 lifecycle and 4 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 80 passing tests across 61 library, 14 lifecycle and 5 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 
@@ -74,4 +76,4 @@ Run `cargo test --locked --test lifecycle coordinate_cli_recovers` for an offlin
 
 The Rust correction regression combines a simulated quota error and real Cargo E0308 diagnostics. Only the affected branch and its dependent task are regenerated. The explicit retry test reopens SQLite and checks changed grants, changed source and unchanged inputs. The earlier checkout artifacts still replay with their original shape.
 
-The [opt-in checkout preset](examples/coordinate/recovery-team.json) permits both editors to act for one another. Real subscription limits and live model decisions during recovery remain unverified. A Lead or reviewer outage still stops the run. No automatic restart or API fallback is enabled.
+The [opt-in checkout preset](examples/coordinate/recovery-team.json) permits both editors to act for one another. Real subscription limits and live model decisions during recovery remain unverified. A Lead or reviewer outage can switch to an explicitly authorized CLI in the same run. No backup is implicit. No automatic restart or API fallback is enabled.

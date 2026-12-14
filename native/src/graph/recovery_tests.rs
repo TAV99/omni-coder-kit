@@ -26,6 +26,7 @@ fn exercise(team: &[Agent], cancel: &AtomicBool, invoke: &Invoke<'_>) -> (Result
         .map(|a| (a.name.as_str(), "{}".into()))
         .collect();
     let result = graph.execute(&Round {
+        routes: &Default::default(),
         correction_target: None,
         answer: &|_| {},
         interactive: None,
@@ -255,6 +256,7 @@ fn a_restart_preserves_the_validated_executor_of_a_completed_fallback() {
         .collect();
     graph
         .execute(&Round {
+            routes: &Default::default(),
             correction_target: None,
             answer: &|_| {},
             interactive: None,
@@ -326,4 +328,50 @@ fn invalid_worker_json_gets_a_clean_retry_and_cannot_forge_replay() {
         event.3 = v.to_string();
         assert!(replay(&team, &forged).is_err(), "{field}");
     }
+}
+
+#[test]
+fn graph_exposes_serialized_waves_and_only_unfinished_prerequisites() {
+    let team = crate::default_team();
+    let mut tracker = Replay::default();
+    tracker
+        .record(&team, "plan", "Lead", "task_graph", &plan())
+        .unwrap();
+    let view = tracker.view(1, "running");
+    assert_eq!(view["tasks"][2]["blocked_by"], json!(["a", "b"]));
+    assert_eq!(
+        view["waves"],
+        json!([{"wave":1,"tasks":["a","b"]},{"wave":2,"tasks":["c"]}])
+    );
+    tracker
+        .record(
+            &team,
+            "cook",
+            "Core",
+            "workspace_opened",
+            &json!({"attempt":1,"base":"snapshot"}).to_string(),
+        )
+        .unwrap();
+    tracker
+        .record(
+            &team,
+            "cook",
+            "Backend",
+            "task_started",
+            &json!({"id":"a","wave":1}).to_string(),
+        )
+        .unwrap();
+    tracker
+        .record(
+            &team,
+            "cook",
+            "Backend",
+            "task_completed",
+            &json!({"id":"a","summary":"ok","files":{}}).to_string(),
+        )
+        .unwrap();
+    assert_eq!(
+        tracker.view(1, "running")["tasks"][2]["blocked_by"],
+        json!(["b"])
+    );
 }

@@ -94,3 +94,35 @@ fn a_shared_file_requires_all_writers_to_opt_in_and_cannot_be_created_twice() {
     t[1]["create_files"] = serde_json::json!(["src/lib.rs"]);
     assert!(!valid(t));
 }
+
+#[test]
+fn role_routes_only_authorize_distinct_cli_providers_and_fixed_grants() {
+    let mut preset = serde_json::json!(default_team());
+    let valid = |v: &serde_json::Value| {
+        serde_json::from_value::<Vec<omni_native::Agent>>(v.clone())
+            .is_ok_and(|team| validate_team(&team).is_ok())
+    };
+    for ix in [0, 3] {
+        preset[ix]["fallback_clis"] =
+            serde_json::json!([{"provider":"claude","model":"sonnet"},{"provider":"agy"}]);
+    }
+    assert!(valid(&preset));
+    for invalid in [
+        serde_json::json!([{"provider":"codex"}]),
+        serde_json::json!([{"provider":"unknown"}]),
+        serde_json::json!([{"provider":"agy","model":"--unsafe"}]),
+        serde_json::json!([{"provider":"agy","scope":"private"}]),
+        serde_json::json!([{"provider":"agy","connection":"api"}]),
+        serde_json::json!([{"provider":"agy"},{"provider":"agy","model":"other"}]),
+    ] {
+        let mut copy = preset.clone();
+        copy[0]["fallback_clis"] = invalid;
+        assert!(!valid(&copy), "{copy}");
+    }
+    let mut worker = preset.clone();
+    worker[1]["fallback_clis"] = serde_json::json!([{"provider":"agy"}]);
+    assert!(!valid(&worker));
+    preset[0]["connection"] = serde_json::json!("api");
+    preset[0]["model"] = serde_json::json!("test");
+    assert!(!valid(&preset));
+}

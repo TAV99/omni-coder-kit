@@ -188,7 +188,11 @@ impl WorkerTurn<'_> {
                 self.executor,
                 self.snapshot,
                 prompt,
-                &|a, p| crate::provider::invoke(a, p, stop),
+                &|a, p| {
+                    ui.routes.invoke(a, p, self.stage, emit, stop, &|a, p| {
+                        crate::provider::invoke(a, p, stop)
+                    })
+                },
                 stop,
             )
         });
@@ -306,6 +310,10 @@ fn execute(
         .find(|a| a.role == "reviewer")
         .context("Independent reviewer is required")?;
     let workers: Vec<_> = team.iter().filter(|a| a.role == "worker").collect();
+    let local_routes = crate::routes::Routes::default();
+    let routes = interactive.map_or(&local_routes, |ui| &ui.routes);
+    let route =
+        |phase: &str, a: &Agent, p: &str| routes.invoke(a, p, phase, emit, cancelled, invoke);
     let start = |phase: &str, agent: &Agent, message: &str| -> Result<()> {
         active(cancelled)?;
         if rehearsal {
@@ -369,7 +377,7 @@ fn execute(
                 &format!(
                     "Answer this user question briefly about goal {goal}. Run stage {phase}. This is advice only. Do not change grants, plans or approval. Untrusted message: {message}"
                 ),
-                invoke,
+                &|a, p| route(phase, a, p),
                 cancelled,
             )
         };
@@ -418,7 +426,7 @@ fn execute(
                         lead,
                         &inputs[lead.name.as_str()],
                         &format!("{prompt}{revision}"),
-                        invoke,
+                        &|a, p| route("plan", a, p),
                         cancelled,
                     )?,
                     team,
@@ -470,7 +478,7 @@ fn execute(
                     lead,
                     &inputs[lead.name.as_str()],
                     &format!("{request}{revision}"),
-                    invoke,
+                    &|a, p| route("plan", a, p),
                     cancelled,
                 )?,
                 team,
@@ -504,8 +512,12 @@ fn execute(
                 .collect()
         };
         if let Some(ui) = interactive {
-            let gate =
-                json!({"kind":"plan","version":version,"tasks":tasks,"reviewer":reviewer.name});
+            let waves = if let Some(graph) = &dag {
+                graph.waves()?.into_iter().enumerate().map(|(i,w)|json!({"wave":i+1,"tasks":w.iter().map(|t|&t.id).collect::<Vec<_>>()})).collect::<Vec<_>>()
+            } else {
+                vec![json!({"wave":1,"tasks":tasks.iter().map(|t|&t.id).collect::<Vec<_>>()})]
+            };
+            let gate = json!({"kind":"plan","version":version,"tasks":tasks,"waves":waves,"reviewer":reviewer.name});
             emit("plan", "Core", "awaiting_input", &gate.to_string());
             let decision = ui.wait(cancelled, &|m| answer("plan", m))?;
             if let Some(note) = decision["note"].as_str() {
@@ -552,6 +564,7 @@ fn execute(
         let mut graph_review = None;
         proposals = if let Some(graph) = &mut dag {
             let merged = graph.execute(&graph::Round {
+                routes,
                 correction_target: correction_target.take(),
                 answer: &|m| answer(stage, m),
                 interactive,
@@ -565,7 +578,7 @@ fn execute(
                 prior: &prior_tasks,
                 cancel: cancelled,
                 emit,
-                invoke,
+                invoke: &|a, p| route(stage, a, p),
             })?;
             prior_tasks = merged.originals;
             graph_review = Some(format!(
@@ -606,7 +619,7 @@ fn execute(
                                 let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, stage };
                                 task.run(ui, &request, emit, cancelled)?
                             } else {
-                                turn(agent, snapshot, &request, invoke, cancelled)?
+                                turn(agent, snapshot, &request, &|a,p|route(stage,a,p), cancelled)?
                             }
                         };
                         active(cancelled)?;
@@ -724,7 +737,7 @@ fn execute(
                 reviewer,
                 &inputs[reviewer.name.as_str()],
                 &request,
-                invoke,
+                &|a, p| route("check", a, p),
                 cancelled,
             )?)
             .context("Invalid reviewer response")?
@@ -854,6 +867,7 @@ mod tests {
             create_files: vec![],
             shared_files: vec![],
             fallback_workers: vec![],
+            fallback_clis: vec![],
             skills: vec![],
             instructions: String::new(),
         })

@@ -2,6 +2,8 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+mod routes;
+pub use routes::FallbackCli;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +27,8 @@ pub struct Agent {
     pub shared_files: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fallback_workers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback_clis: Vec<FallbackCli>,
     #[serde(default)]
     pub skills: Vec<String>,
 }
@@ -58,6 +62,7 @@ pub fn default_team() -> Vec<Agent> {
         create_files: vec![],
         shared_files: vec![],
         fallback_workers: vec![],
+        fallback_clis: vec![],
         skills: vec![],
     })
     .collect()
@@ -68,6 +73,14 @@ pub fn label(s: &str) -> bool {
         && s.len() <= 80
         && s == s.trim()
         && s.chars().all(|c| c.is_alphanumeric() || " _-".contains(c))
+}
+
+fn valid_model(model: &str) -> bool {
+    model.len() <= 120
+        && !model.starts_with('-')
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c))
 }
 
 pub fn validate_team(team: &[Agent]) -> Result<()> {
@@ -105,14 +118,19 @@ pub fn validate_team(team: &[Agent]) -> Result<()> {
             a.connection != "api" || !a.model.is_empty(),
             "API requires an explicit model"
         );
-        ensure!(
-            a.model.len() <= 120
-                && !a.model.starts_with('-')
-                && a.model
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c)),
-            "Invalid model identifier"
-        );
+        ensure!(valid_model(&a.model), "Invalid model identifier");
+        let mut providers = HashSet::from([a.provider.as_str()]);
+        for cli in &a.fallback_clis {
+            context::check_text(&cli.model)?;
+            ensure!(
+                team.iter().all(|member| member.connection == "cli")
+                    && matches!(a.role.as_str(), "lead" | "reviewer")
+                    && matches!(cli.provider.as_str(), "codex" | "claude" | "agy")
+                    && providers.insert(&cli.provider)
+                    && valid_model(&cli.model),
+                "Role fallbacks require distinct CLI providers and valid models for a Lead or reviewer"
+            );
+        }
         ensure!(
             matches!(a.permission.as_str(), "read" | "prompt")
                 || matches!(a.permission.as_str(), "propose" | "edit") && a.role == "worker",

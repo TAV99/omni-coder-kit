@@ -1,5 +1,6 @@
 //! The UI never opens the database. Core serializes mutations and event appends.
 use crate::{Agent, label, validate_team, workspace};
+mod activity;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -72,6 +73,7 @@ pub(crate) fn reviewed_output(
         .filter(|a| a.role == "worker")
         .map(|a| a.name.as_str())
         .collect::<Vec<_>>();
+    let mut routes = crate::routes::RouteReplay::default();
     let mut awaiting = None;
     let mut approved = None;
     let mut assignments = Vec::new();
@@ -91,6 +93,7 @@ pub(crate) fn reviewed_output(
         let agent: String = row.get(1)?;
         let kind: String = row.get(2)?;
         let message: String = row.get(3)?;
+        routes.record(&job.team, &agent, &kind, &message)?;
         if job.interactive && phase == "plan" {
             match kind.as_str() {
                 "awaiting_input" => {
@@ -219,6 +222,9 @@ pub(crate) fn reviewed_output(
                 }
             }
             "review_approved" | "needs_fix" | "review_rejected" => {
+                if !job.rehearsal {
+                    routes.verify_review(&job.team)?;
+                }
                 ensure!(
                     job.test.is_none() || proof.is_some(),
                     "No passing tests for this candidate"
@@ -283,6 +289,7 @@ impl Store {
     CREATE TABLE IF NOT EXISTS events(
        seq INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), phase TEXT NOT NULL, agent TEXT NOT NULL,
        message TEXT NOT NULL, at INTEGER NOT NULL DEFAULT(unixepoch()));
+    CREATE INDEX IF NOT EXISTS project_history ON runs(project,id);
     CREATE INDEX IF NOT EXISTS run_events ON events(run_id,seq);
     PRAGMA user_version=2;")?;
         if version < 2 {
@@ -322,6 +329,10 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
+        ensure!(
+            !job.allow_paid || job.team.iter().all(|a| a.fallback_clis.is_empty()),
+            "Role recovery requires CLI-only execution"
+        );
         ensure!(
             !job.interactive || (!job.allow_paid && job.team.iter().all(|a| a.connection == "cli")),
             "Interactive runs require CLI only"
@@ -599,30 +610,13 @@ impl Store {
         }
         Ok(value)
     }
-    pub fn history(&self, before: Option<i64>) -> Result<Value> {
-        let mut stmt = self.0.prepare(
-            "SELECT id, project, status, phase, started, json_extract(job,'$.rehearsal'),
-                    substr(json_extract(job,'$.goal'),1,120)
-             FROM runs WHERE id<?1 ORDER BY id DESC LIMIT 50",
-        )?;
-        let rows = stmt.query_map([before.unwrap_or(i64::MAX)], |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?,
-                "project": r.get::<_, String>(1)?,
-                "status": r.get::<_, String>(2)?,
-                "phase": r.get::<_, String>(3)?,
-                "started": r.get::<_, i64>(4)?,
-                "rehearsal": r.get::<_, bool>(5)?,
-                "goal": r.get::<_, String>(6)?,
-            }))
-        })?;
-        Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
-    }
     // Integration can commit on a separate connection. The cursor, graph and
     // job status must all come from one SQLite read snapshot.
     pub fn snapshot(&self, id: i64) -> Result<Value> {
         let tx = self.0.unchecked_transaction()?;
         let run = self.run(id)?;
+        let team: Vec<Agent> = serde_json::from_value(run["team"].clone())?;
+        let roles = self.routes(id, &team)?.roles(&team)?;
         let graph = if run["coordinated"] == true {
             self.graph(id)?
         } else {
@@ -634,7 +628,7 @@ impl Store {
             |row| row.get(0),
         )?;
         tx.commit()?;
-        Ok(json!({"run":run,"graph":graph,"through_seq":through}))
+        Ok(json!({"run":run,"graph":graph,"through_seq":through,"roles":roles}))
     }
 
     pub fn graph(&self, id: i64) -> Result<Value> {

@@ -20,6 +20,7 @@ pub(crate) struct Replay {
     restored: Files,
     correction: bool,
     recovery_enabled: bool,
+    quota: std::collections::BTreeSet<String>,
 }
 impl Replay {
     pub fn record(
@@ -30,6 +31,18 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        if kind == "cli_observation" {
+            let observation: Value = serde_json::from_str(text)?;
+            if observation["outcome"] == "quota" {
+                self.quota.insert(
+                    observation["provider"]
+                        .as_str()
+                        .context("Missing provider")?
+                        .into(),
+                );
+            }
+            return Ok(());
+        }
         if kind == "recovery_selected" {
             let choice: Value = serde_json::from_str(text)?;
             ensure!(worker == "Human", "Invalid selection author");
@@ -251,6 +264,7 @@ impl Replay {
                 "Incomplete wave"
             );
             let rev: Revision = serde_json::from_value(value)?;
+            graph.routing.exhausted.extend(self.quota.iter().cloned());
             *graph = graph.revised(team, &done, &failed, &rev)?;
             for (n, wave) in graph.remaining(&done)?.iter().enumerate() {
                 for t in wave {
@@ -471,6 +485,8 @@ impl Replay {
         Ok(())
     }
     pub fn view(&self, id: i64, status: &str) -> Value {
+        // Pre-recovery recordings have no workspace base. Preserve their wire shape.
+        let topology = self.attempt == 0 || self.recovery_enabled;
         let tasks = self
             .plan
             .iter()
@@ -491,6 +507,14 @@ impl Replay {
                     s
                 });
                 v["wave"] = json!(self.waves[&t.id]);
+                if topology {
+                    v["blocked_by"] = json!(
+                        t.depends_on
+                            .iter()
+                            .filter(|dep| self.state[*dep] != "completed")
+                            .collect::<Vec<_>>()
+                    );
+                }
                 v["summary"] = json!(self.handoffs.get(&t.id));
                 if let Some(reason) = self.reasons.get(&t.id) {
                     v["reason"] = json!(reason);
@@ -500,12 +524,36 @@ impl Replay {
             .collect::<Vec<_>>();
         let mut view = json!({"id":id,"status":status,"attempt":self.attempt,"tasks":tasks,
             "shared_files":self.shared,"workspace_digest":self.merged});
+        if topology {
+            let mut groups: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
+            for (task, wave) in &self.waves {
+                groups.entry(*wave).or_default().push(task);
+            }
+            let waves = groups
+                .into_iter()
+                .map(|(wave, tasks)| json!({"wave":wave,"tasks":tasks}))
+                .collect::<Vec<_>>();
+            let edges = self
+                .plan
+                .iter()
+                .flat_map(|g| g.tasks.iter())
+                .flat_map(|t| t.depends_on.iter().map(|dep| json!({"from":dep,"to":t.id})))
+                .collect::<Vec<_>>();
+            view["edges"] = json!(edges);
+            view["waves"] = json!(waves);
+        }
         if self.recovery_enabled
             && let Some(graph) = &self.plan
         {
             view["revision"] = json!(graph.routing.revision);
             view["retries_remaining"] = json!(MAX_REVISIONS - graph.routing.revision);
-            view["exhausted_providers"] = json!(graph.routing.exhausted);
+            view["exhausted_providers"] = json!(
+                graph
+                    .routing
+                    .exhausted
+                    .union(&self.quota)
+                    .collect::<Vec<_>>()
+            );
         }
         view
     }

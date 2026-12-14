@@ -49,6 +49,7 @@ rpc_methods! {
     DecideCandidate => "v1.decide_candidate",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
     Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
+    Providers => "v1.providers", Projects => "v1.projects", Timeline => "v1.timeline",
     History => "v1.history", Events => "v1.events", Graph => "v1.graph",
     Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
     Teams => "v1.teams", Team => "v1.team", SaveTeam => "v1.save_team",
@@ -176,7 +177,25 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
-        Method::History => state.db.history(params["before"].as_i64()),
+        Method::History => state.db.history(from_value(params)?),
+        Method::Projects => state.db.projects(from_value(params)?),
+        Method::Timeline => state.db.timeline(from_value(params)?),
+        Method::Providers => {
+            let routes = if params.get("id").is_some() {
+                state.db.provider_activity(id()?)?
+            } else {
+                Default::default()
+            };
+            drop(state);
+            let mut info = json!({});
+            for cli in provider::probe() {
+                let mut status = routes.provider(&cli.provider);
+                status["available"] = json!(cli.available);
+                status["version"] = json!(cli.version);
+                info[&cli.provider] = status;
+            }
+            Ok(info)
+        }
         Method::Events => {
             let page: EventPage = from_value(params)?;
             state

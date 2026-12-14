@@ -88,6 +88,22 @@ fn restart_and_retry_are_explicit_and_cancellable() {
     first["team"][0]["provider"] = json!("agy");
     let next = request(h, "start", first).unwrap()["id"].clone();
     assert_ne!(id, next);
+    let projects = request(h, "projects", json!({})).unwrap();
+    assert_eq!(projects[0]["active_id"], next);
+    assert_eq!(projects[0]["run_count"], 2);
+    assert_eq!(
+        request(h, "projects", json!({"before":next})).unwrap(),
+        json!([])
+    );
+    let page = request(h, "history", json!({"limit":1})).unwrap();
+    assert_eq!(page[0]["parent"], id);
+    assert_eq!(page[0]["mode"], "rehearse");
+    assert_eq!(
+        request(h, "timeline", json!({"id":next})).unwrap()["parent"],
+        id
+    );
+    assert!(request(h, "history", json!({"project":"relative"})).is_err());
+    assert!(request(h, "history", json!({"limit":51})).is_err());
     request(h, "cancel", json!({"id":next})).unwrap();
     let until = Instant::now() + Duration::from_secs(4);
     loop {
@@ -488,6 +504,59 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     assert_eq!(snapshot["run"]["status"], view["status"]);
     assert_eq!(snapshot["through_seq"], events.last().unwrap()["seq"]);
     assert_eq!(view["tasks"][1]["task_attempt"], 2);
+    assert_eq!(view["edges"], json!([{"from":"a","to":"b"}]));
+    assert_eq!(
+        view["waves"],
+        json!([{"wave":1,"tasks":["a"]},{"wave":2,"tasks":["b"]}])
+    );
+    assert_eq!(view["tasks"][1]["blocked_by"], json!([]));
+    let timeline: Value = serde_json::from_str(&cli(&["timeline", "1"])).unwrap();
+    let items = timeline["items"].as_array().unwrap();
+    let moved = items.iter().find(|e| e["kind"] == "graph_revised").unwrap();
+    let change = &moved["data"]["changes"][0];
+    assert_eq!(change["from_worker"], "Frontend");
+    assert_eq!(change["worker"], "Backend");
+    assert_eq!(change["depends_on"], json!(["a"]));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|e| e["kind"] == "task_completed" && e["data"]["id"] == "a")
+            .count(),
+        1
+    );
+    for secret in [
+        "checkpoint",
+        "PRIVATE",
+        "module.exports",
+        "BASE_A",
+        "Sum checked",
+    ] {
+        assert!(!timeline.to_string().contains(secret), "{secret}");
+    }
+    let first = request(&state, "timeline", json!({"id":1,"limit":2})).unwrap();
+    assert_eq!(first["items"].as_array().unwrap().len(), 2);
+    assert_eq!(first["has_more"], true);
+    let next = request(
+        &state,
+        "timeline",
+        json!({"id":1,"after":first["next_after"],"through":first["through_seq"]}),
+    )
+    .unwrap();
+    assert_eq!(next["items"].as_array().unwrap(), &items[2..]);
+    assert!(request(&state, "timeline", json!({"id":1,"after":2,"through":1})).is_err());
+    assert!(request(&state, "timeline", json!({"id":1,"limit":0})).is_err());
+    let history: Value =
+        serde_json::from_str(&cli(&["history", "--project", project.to_str().unwrap()])).unwrap();
+    assert_eq!(history[0]["mode"], "coordinate");
+    assert_eq!(history[0]["id"], 1);
+    assert_eq!(
+        request(&state, "history", json!({"project":home})).unwrap(),
+        json!([])
+    );
+    assert_eq!(
+        request(&state, "projects", json!({})).unwrap()[0]["last_id"],
+        1
+    );
     let diff = cli(&["changes", "1"]);
     assert!(diff.contains("module.exports=1") && diff.contains("module.exports=2"));
     let manifest = request(&state, "changes", json!({"id":1})).unwrap();
@@ -517,10 +586,21 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
         )
         .is_err()
     );
-    let launch = json!({"key":"manual","project":project,"goal":"manual-check","test":"test.js","coordinated":true,"team":team,"rehearsal":false,"interactive":true,"manual_recovery":true});
-    assert_eq!(request(&state, "start", launch).unwrap()["id"], 2);
-    wait_gate(&state, 2, "plan");
-    request(&state, "approve_plan", json!({"id":2,"version":1})).unwrap();
+    let submitted: Value = serde_json::from_str(&cli(&[
+        "interactive",
+        "--manual-recovery",
+        "coordinate",
+        "project",
+        "manual",
+        "manual-check",
+        "Recovery",
+        "test.js",
+    ]))
+    .unwrap();
+    assert_eq!(submitted["id"], 2);
+    let plan = wait_gate(&state, 2, "plan");
+    assert_eq!(plan["waves"], json!([{"wave":1,"tasks":["a","b"]}]));
+    cli(&["approve-plan", "2", "1"]);
     let gate = wait_gate(&state, 2, "recovery");
     assert_eq!(gate["options"], json!(["Backend"]));
     assert_eq!(
@@ -535,22 +615,17 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
         )
         .is_err()
     );
-    request(
-        &state,
-        "reassign_task",
-        json!({"id":2,"version":1,"task_id":"b","worker":"Backend"}),
-    )
-    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&cli(&["recovery-options", "2", "b"])).unwrap(),
+        gate
+    );
+    cli(&["reassign-task", "2", "1", "b", "Backend"]);
     let gate = wait_gate(&state, 2, "correction");
     assert_eq!(gate["findings"][0]["id"], "F1");
-    for task in ["a", "b"] {
-        let decision =
-            json!({"id":2,"version":1,"task_id":task,"finding_ids":["F1"],"note":"Please verify"});
-        assert_eq!(
-            request(&state, "send_correction", decision).is_ok(),
-            task == "b"
-        );
-    }
+    let decision =
+        json!({"id":2,"version":1,"task_id":"a","finding_ids":["F1"],"note":"Please verify"});
+    assert!(request(&state, "send_correction", decision).is_err());
+    cli(&["send-correction", "2", "1", "b", "Please verify", "F1"]);
     let log = cli(&["watch", "2"]);
     assert!(log.contains("task_reused"));
     let view = request(&state, "snapshot", json!({"id":2})).unwrap();
@@ -563,9 +638,123 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     )
     .unwrap();
     assert!(request(&state, "changes", json!({"id":2})).is_err());
+    let mut routed = team.clone();
+    routed[0].provider = "agy".into();
+    routed[3].provider = "agy".into();
+    let mut routed = json!(routed);
+    for ix in [0, 3] {
+        routed[ix]["fallback_clis"] = json!([{"provider":"codex"}]);
+    }
+    request(&state, "save_team", json!({"name":"Routed","team":routed})).unwrap();
+    cli(&[
+        "coordinate",
+        "project",
+        "routed",
+        "sum",
+        "Routed",
+        "test.js",
+    ]);
+    let log = cli(&["watch", "3"]);
+    assert!(!log.contains("PRIVATE"));
+    let recovered = request(&state, "snapshot", json!({"id":3})).unwrap();
+    assert_eq!(recovered["run"]["status"], "awaiting_human");
+    assert_eq!(recovered["run"]["team"][0]["provider"], "agy");
+    assert_eq!(recovered["graph"]["revision"], 1);
+    for role in ["lead", "reviewer"] {
+        assert_eq!(recovered["roles"][role]["provider"], "codex");
+        assert_eq!(recovered["roles"][role]["switches"], 1);
+    }
+    let routes = request(&state, "timeline", json!({"id":3})).unwrap();
+    assert_eq!(
+        routes["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["kind"] == "role_switched")
+            .count(),
+        2
+    );
+    let providers = request(&state, "providers", json!({"id":3})).unwrap();
+    assert_eq!(providers["agy"]["quota"], "exhausted");
+    assert_eq!(providers["agy"]["observations"], 1);
+    assert_eq!(providers["agy"]["version"], "offline 1.0");
+    assert_eq!(providers["codex"]["available"], true);
+    assert_eq!(
+        request(&state, "providers", json!({})).unwrap()["agy"]["quota"],
+        "unknown"
+    );
+    assert_eq!(providers["codex"]["quota"], "unknown");
+    assert!(providers["codex"]["observations"].as_u64().unwrap() >= 3);
+    assert!(!providers.to_string().contains("PRIVATE"));
+    let projects: Value = serde_json::from_str(&cli(&["projects"])).unwrap();
+    assert_eq!(projects[0]["run_count"], 3);
+    let prior = request(
+        &state,
+        "history",
+        json!({"project":project,"before":3,"limit":1}),
+    )
+    .unwrap();
+    assert_eq!(prior[0]["id"], 2);
+    assert_eq!(prior.as_array().unwrap().len(), 1);
+    // An actual failed reviewer process retries only the review with the same candidate.
+    let mut reviewers = json!(team);
+    reviewers[3]["provider"] = json!("claude");
+    reviewers[3]["fallback_clis"] = json!([{"provider":"codex","model":"test-model"}]);
+    request(
+        &state,
+        "save_team",
+        json!({"name":"ReviewBackup","team":reviewers}),
+    )
+    .unwrap();
+    cli(&[
+        "coordinate",
+        "project",
+        "reviewer",
+        "reviewer-login",
+        "ReviewBackup",
+        "test.js",
+    ]);
+    let review_log = cli(&["watch", "4"]);
+    assert!(!review_log.contains("PRIVATE"));
+    let history: Vec<Value> = review_log
+        .lines()
+        .map(|e| serde_json::from_str(e).unwrap())
+        .collect();
+    for event in [
+        "role_switched",
+        "tests_passed",
+        "review_approved",
+        "workspace_opened",
+    ] {
+        assert_eq!(history.iter().filter(|e| e["kind"] == event).count(), 1);
+    }
+    let info: Value = serde_json::from_str(&cli(&["providers", "4"])).unwrap();
+    assert_eq!(info["claude"]["auth"], "sign_in_required");
+    assert_eq!(info["codex"]["last_model"], "test-model");
+    assert_eq!(info["codex"]["requested_models"], json!(["test-model"]));
+    let reviewed: Value = serde_json::from_str(&cli(&["snapshot", "4"])).unwrap();
+    assert_eq!(reviewed["roles"]["reviewer"]["model"], "test-model");
+    assert_eq!(reviewed["roles"]["lead"]["switches"], 0);
+    assert_eq!(reviewed["graph"]["attempt"], 1);
     drop(daemon);
     let _next = start();
     assert_eq!(cli(&["graph", "1"]), graph);
+    assert_eq!(
+        request(&state, "changes", json!({"id":4})).unwrap()["files"],
+        manifest["files"]
+    );
+    assert_eq!(
+        request(&state, "timeline", json!({"id":3})).unwrap(),
+        routes
+    );
+    assert_eq!(
+        request(&state, "snapshot", json!({"id":3})).unwrap(),
+        recovered
+    );
+    assert_eq!(
+        request(&state, "changes", json!({"id":3})).unwrap()["files"],
+        manifest["files"]
+    );
     assert_eq!(cli(&["changes", "1"]), diff);
     assert_eq!(
         serde_json::from_str::<Value>(&cli(&job)).unwrap()["replayed"],
@@ -697,4 +886,49 @@ fn desktop_gates_are_versioned_and_cancellable() {
     }
     assert!(kinds.contains(&json!("lead_answer")));
     assert!(!kinds.contains(&json!("assignment")));
+}
+
+#[test]
+fn project_pages_group_retries_before_applying_the_cursor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let home = root.join("svc");
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let _daemon = spawn(&home);
+    let mut first = start(&home, "project-a");
+    let mut second = start(&home, "project-b");
+    second["project"] = json!(other);
+    let id = request(&home, "start", first.clone()).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let second_id = request(&home, "start", second).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    request(&home, "cancel", json!({"id":id})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while request(&home, "run", json!({"id":id})).unwrap()["status"] != "cancelled" {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(25));
+    }
+    first["key"] = json!("retry-a");
+    first["parent"] = json!(id);
+    let latest = request(&home, "start", first).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let projects = |params| request(&home, "projects", params).unwrap();
+    let page = projects(json!({"limit":1}));
+    assert_eq!(page[0]["last_id"], latest);
+    assert_eq!(page[0]["run_count"], 2);
+    let rest = projects(json!({"before":latest}));
+    assert_eq!(rest.as_array().unwrap().len(), 1);
+    assert_eq!(rest[0]["last_id"], second_id);
+    assert_eq!(rest[0]["project"], json!(other));
+    assert_eq!(projects(json!({"before":second_id})), json!([]));
+    let previous = request(&home, "history", json!({"project":root,"before":latest})).unwrap();
+    assert_eq!(previous.as_array().unwrap().len(), 1);
+    assert_eq!(previous[0]["id"], id);
+    for id in [latest, second_id] {
+        request(&home, "cancel", json!({"id":id})).unwrap();
+    }
 }

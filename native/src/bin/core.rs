@@ -21,6 +21,11 @@ const HELP: &str = r#"Omni Core · native workspace service
   serve                                      own the local socket in the foreground
   up | health | stop                         manage a background Core
   probe                                      check installed provider binaries
+  providers [ID]                             CLI discovery and observed run outcomes
+  projects [BEFORE]                          projects by most recent run ID
+  history [--project PATH] [--before ID]     runs by project and exclusive cursor
+  snapshot ID                                run, graph, role routes and active gate
+  timeline ID [AFTER [THROUGH]]              recovery and progress without raw source
   template                                   print an editable default team
   save NAME FILE | teams | team NAME         store and inspect team presets
   rehearse PROJECT KEY GOAL [PRESET]         local simulation, no providers
@@ -29,8 +34,18 @@ const HELP: &str = r#"Omni Core · native workspace service
   coordinate PROJECT KEY GOAL PRESET TEST_FILE   CLI-only task graph and merged tests
   graph ID                                    inspect revisions, executors and file conflicts
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
-  history | run ID | handoff ID | pause ID | resume ID | cancel ID
+  run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
+  interactive [--manual-recovery] START...   require approval for a new run or retry
+  approve-plan ID VERSION | request-plan-change ID VERSION NOTE
+  send-lead-message ID TEXT
+  recovery-options ID TASK
+  retry-task ID VERSION TASK WORKER | reassign-task ID VERSION TASK WORKER
+  send-correction ID VERSION TASK NOTE FINDING [FINDING ...]
+  pause-task | resume-task | stop-turn | cancel-task  ID TASK TURN_ID
+
+START is rehearse, live, develop, coordinate or retry with its usual arguments.
+Use snapshot ID for the current gate version, task and turn IDs.
 
 Each KEY identifies one submission. Reuse it only for identical input.
 Live calls send the goal, scoped inputs, selected skills and team handoffs to providers.
@@ -85,10 +100,32 @@ fn watch(home: &Path, id: i64) -> Result<()> {
     }
 }
 fn main() -> Result<()> {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    let interactive = args.first().is_some_and(|s| s == "interactive");
+    let mut manual = false;
+    if interactive {
+        args.remove(0);
+        if args.first().is_some_and(|s| s == "--manual-recovery") {
+            args.remove(0);
+            manual = true;
+        }
+        ensure!(
+            args.first().is_some_and(|s| matches!(
+                s.as_str(),
+                "rehearse" | "live" | "develop" | "coordinate" | "retry"
+            )),
+            "Expected an interactive start command"
+        );
+    }
     let command = args.first().map(String::as_str).unwrap_or("help");
     let h = home()?;
-    let call = |method: &str, params| request(&h, method, params);
+    let call = |method: &str, mut params: Value| {
+        if method == "start" && interactive {
+            params["interactive"] = json!(true);
+            params["manual_recovery"] = json!(manual);
+        }
+        request(&h, method, params)
+    };
     let arg = |i: usize| {
         args.get(i)
             .context("Missing argument. See omni-core --help")
@@ -103,8 +140,48 @@ fn main() -> Result<()> {
         "serve" if args.len() == 1 => return serve(&h),
         "up" if args.len() == 1 => up(&h)?,
         "template" => json!(default_team()),
-        "health" | "probe" | "teams" | "history" | "stop" if args.len() == 1 => {
-            call(command, json!({}))?
+        "health" | "probe" | "teams" | "stop" if args.len() == 1 => call(command, json!({}))?,
+        "projects" | "providers" if args.len() <= 2 => {
+            let mut q = json!({});
+            if args.len() == 2 {
+                q[if command == "projects" {
+                    "before"
+                } else {
+                    "id"
+                }] = json!(number(1)?);
+            }
+            call(command, q)?
+        }
+        "history" => {
+            let mut q = json!({});
+            for pair in args[1..].chunks(2) {
+                let value = pair.get(1).context("Missing history option value")?;
+                match pair[0].as_str() {
+                    "--before" if q["before"].is_null() => {
+                        q["before"] = json!(value.parse::<i64>()?)
+                    }
+                    "--project" if q["project"].is_null() => {
+                        let path = Path::new(value);
+                        q["project"] = json!(if path.is_absolute() && !path.exists() {
+                            path.to_owned()
+                        } else {
+                            path.canonicalize()?
+                        });
+                    }
+                    _ => bail!("Unknown or duplicate history option"),
+                }
+            }
+            call(command, q)?
+        }
+        "timeline" if (2..=4).contains(&args.len()) => {
+            let mut q = json!({"id":number(1)?});
+            if args.len() > 2 {
+                q["after"] = json!(number(2)?);
+            }
+            if args.len() > 3 {
+                q["through"] = json!(number(3)?);
+            }
+            call(command, q)?
         }
         "team" if args.len() == 2 => team(arg(1)?)?,
         "save" if args.len() == 3 => {
@@ -117,9 +194,38 @@ fn main() -> Result<()> {
             validate_team(&roster)?;
             call("save_team", json!({"name":arg(1)?,"team":roster}))?
         }
-        "run" | "graph" | "handoff" | "pause" | "resume" | "cancel" if args.len() == 2 => {
+        "snapshot" | "run" | "graph" | "handoff" | "pause" | "resume" | "cancel"
+            if args.len() == 2 =>
+        {
             call(command, json!({"id":number(1)?}))?
         }
+        "approve-plan" if args.len() == 3 => call(
+            "approve_plan",
+            json!({"id":number(1)?,"version":number(2)?}),
+        )?,
+        "request-plan-change" if args.len() == 4 => call(
+            "request_plan_change",
+            json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "send-lead-message" if args.len() == 3 => {
+            call("send_lead_message", json!({"id":number(1)?,"text":arg(2)?}))?
+        }
+        "recovery-options" if args.len() == 3 => call(
+            "recovery_options",
+            json!({"id":number(1)?,"task_id":arg(2)?}),
+        )?,
+        "retry-task" | "reassign-task" if args.len() == 5 => call(
+            &command.replace('-', "_"),
+            json!({"id":number(1)?,"version":number(2)?,"task_id":arg(3)?,"worker":arg(4)?}),
+        )?,
+        "send-correction" if args.len() >= 6 => call(
+            "send_correction",
+            json!({"id":number(1)?,"version":number(2)?,"task_id":arg(3)?,"note":arg(4)?,"finding_ids":&args[5..]}),
+        )?,
+        "pause-task" | "resume-task" | "stop-turn" | "cancel-task" if args.len() == 4 => call(
+            &command.replace('-', "_"),
+            json!({"id":number(1)?,"task_id":arg(2)?,"turn_id":number(3)?}),
+        )?,
         "events" if (2..=3).contains(&args.len()) => call(
             "events",
             json!({"id":number(1)?,"after":if args.len()==3{number(2)?}else{0}}),

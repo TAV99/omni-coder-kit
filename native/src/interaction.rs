@@ -12,6 +12,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Interaction {
+    pub routes: crate::routes::Routes,
     state: Mutex<State>,
     wake: Condvar,
     pub manual_recovery: bool,
