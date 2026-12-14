@@ -1,6 +1,6 @@
 # Offline Rust Core reliability audit · 2026-12-15
 
-**Two high-priority faults and one medium-priority contention risk remain open.** Keep the [P15C desktop run](../../native/plans/P15C-full-application.md) on its existing build. Address the two high-priority cases before exercising signed-in workers. This is a recommendation for live testing. The offline findings do not change the P15A or P15B results.
+**Baseline at commit `1237abe`.** The offline audit identified two high-priority faults and one medium-priority contention risk. [Follow-up measurements](FIX.md) cover the isolated Rust candidate. Keep the [P15C desktop run](../../native/plans/P15C-full-application.md) on its existing build until the desktop owner is ready to revalidate the changed Core.
 
 ## Scope and reproduction
 
@@ -27,7 +27,7 @@ cd native
 
 The scripted worker for task A sleeps for two seconds. Normal cancellation stopped the process before the run reached `cancelled` and left zero scratch directories. Killing the disposable daemon during the same worker left the provider alive, then one scratch directory remained even after restart. The worker exited on its own. The experiment does not bound the lifetime or quota usage of a real CLI.
 
-[Provider execution](../../native/src/provider.rs#L553) creates a process group and relies on the [parent's error path](../../native/src/provider.rs#L587) to terminate it. SIGKILL bypasses that path and the [temporary directory destructor](../../native/src/lib.rs#L231).
+The original [provider execution](../../native/src/provider.rs#L547) created a process group and relied on the [parent's error path](../../native/src/provider.rs#L588) to terminate it. SIGKILL bypassed that path and the [temporary directory destructor](../../native/src/lib.rs#L231).
 
 **Proposed fix.** Supervise provider groups with a process that detects loss of its parent through a private pipe. Clean only verified per-run scratch directories after the group has exited. Avoid terminating a process based on a persisted PID alone. Test a long-running double, a descendant holding open pipes and a simultaneous unrelated project. Require bounded teardown and zero residue across restart, while leaving the other project intact.
 
@@ -35,7 +35,7 @@ The scripted worker for task A sleeps for two seconds. Normal cancellation stopp
 
 An audit-only SQLite trigger aborted the transition from `cancelling` to `cancelled`. After removing the trigger, `health.running` was zero while the journal still read `cancelling`, the project listed an active ID and another start failed. A clean restart marked the row `interrupted` and a new job succeeded. This simulates a write failure. Disk exhaustion and power loss were not exercised.
 
-[Settlement](../../native/src/service.rs#L182) logs the failed transaction and removes the in-memory control. [Health](../../native/src/service.rs#L213) counts controls, while the [unique project index](../../native/src/store.rs#L333) still covers the unsettled row. [Startup](../../native/src/store.rs#L339) reconciles it.
+The original [settlement path](../../native/src/service.rs#L193) logged the failed transaction and removed the in-memory control. [Health](../../native/src/service.rs#L232) counted controls, while the [unique project index](../../native/src/store.rs#L333) still covers the unsettled row. [Startup](../../native/src/store.rs#L339) reconciles it.
 
 **Proposed fix.** Keep explicit pending settlement state. Retry transient failures with bounded backoff outside the service mutex. Recheck the journal before retrying and commit the terminal state and event exactly once. Surface persistent failure as degraded service with a recovery action. Test both a single rejected write and a persistent failure. Require a truthful active count and project availability after a successful retry.
 
@@ -43,7 +43,7 @@ An audit-only SQLite trigger aborted the transition from `cancelling` to `cancel
 
 A disposable second SQLite connection held a write reservation for about 350 ms. A start request waited for it. A health request sent 50 ms after the start was still pending 300 ms later. Both calls completed after release. This is contention with an external writer, an artificial case outside the normal single-writer design. No permanent deadlock was observed.
 
-[Dispatch](../../native/src/service.rs#L199) holds shared state across database work. The [projects query](../../native/src/store/activity.rs#L65) also groups the entire history before limiting results. The measurements below show how read latency changes with history size.
+[Dispatch](../../native/src/service.rs#L221) holds shared state across database work. The [projects query](../../native/src/store/activity.rs#L72) also groups the entire history before limiting results. The measurements below show how read latency changes with history size.
 
 **Proposed fix.** Keep health responsive with a small, consistent state snapshot. Bound SQLite waits and measure lock hold time before restructuring reads. Profile the project summary and the optional project filter separately. Retest with the same lock duration and verify that a committed start remains replay-safe, with no second writer or stale active count.
 

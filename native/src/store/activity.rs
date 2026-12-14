@@ -39,7 +39,14 @@ impl Store {
                 "Supply an absolute project path"
             );
         }
-        let mut stmt = self.0.prepare(
+        // Separate query shapes let SQLite seek project_history when filtered.
+        // The project value itself is always bound.
+        let filter = if q.project.is_some() {
+            "AND project=?2"
+        } else {
+            ""
+        };
+        let mut stmt = self.0.prepare_cached(&format!(
             "SELECT id,project,status,phase,started,json_extract(job,'$.rehearsal'),
              substr(json_extract(job,'$.goal'),1,120),parent,finished,
              CASE WHEN json_extract(job,'$.rehearsal') THEN 'rehearse'
@@ -47,8 +54,8 @@ impl Store {
                   WHEN json_extract(job,'$.test') IS NOT NULL THEN 'develop'
                   ELSE 'live' END,
              (SELECT max(seq) FROM events WHERE run_id=runs.id)
-             FROM runs WHERE id<?1 AND (?2 IS NULL OR project=?2) ORDER BY id DESC LIMIT ?3",
-        )?;
+             FROM runs WHERE id<?1 {filter} ORDER BY id DESC LIMIT ?3",
+        ))?;
         let rows = stmt.query_map(params![before, q.project, limit as i64], |r| {
             Ok(json!({
                 "id":r.get::<_,i64>(0)?,"project":r.get::<_,String>(1)?,
@@ -66,14 +73,20 @@ impl Store {
         let limit = page_size(q.limit)?;
         let before = q.before.unwrap_or(i64::MAX);
         ensure!(before > 0 && q.project.is_none(), "Invalid project query");
-        let mut stmt=self.0.prepare(
+        // Count from the covering project_history index. Probe the partial
+        // active_project index only for groups on the requested page.
+        let mut stmt = self.0.prepare_cached(
             "WITH summary AS (
-                SELECT project,max(id) AS last_id,count(*) AS total,
-                       max(CASE WHEN status IN ('running','paused','cancelling') THEN id END) AS active
+                SELECT project,max(id) AS last_id,count(*) AS total
                 FROM runs GROUP BY project HAVING max(id)<?1
+                ORDER BY last_id DESC LIMIT ?2
             )
-            SELECT s.project,s.last_id,s.total,s.active,r.status,r.started
-            FROM summary s JOIN runs r ON r.id=s.last_id ORDER BY s.last_id DESC LIMIT ?2")?;
+            SELECT s.project,s.last_id,s.total,
+                (SELECT id FROM runs WHERE project=s.project
+                    AND status IN ('running','paused','cancelling')),
+                r.status,r.started
+            FROM summary s JOIN runs r ON r.id=s.last_id ORDER BY s.last_id DESC",
+        )?;
         let rows = stmt.query_map(params![before, limit as i64], |r| {
             Ok(json!({
                 "project":r.get::<_,String>(0)?,"last_id":r.get::<_,i64>(1)?,

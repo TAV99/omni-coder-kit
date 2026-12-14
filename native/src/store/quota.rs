@@ -12,7 +12,7 @@ pub(crate) struct Policy {
     pub max_wait_seconds: u64,
 }
 impl Store {
-    pub fn quota_policy(&mut self, p: &Policy) -> Result<Value> {
+    pub fn quota_policy(&mut self, p: &Policy, active: bool) -> Result<Value> {
         ensure!(
             label(&p.key) && p.max_wait_seconds <= 86400,
             "Invalid quota policy"
@@ -27,6 +27,9 @@ impl Store {
             );
             return Ok(json!({"id":p.id,"accepted":true,"replayed":true,"max_wait_seconds":limit}));
         }
+        // Existing receipts replay after settlement, but a new policy
+        // requires a live controller even if SQLite still says running.
+        ensure!(active, "Inactive run");
         let (raw, status, phase): (String, String, String) = tx
             .query_row(
                 "SELECT job,status,phase FROM runs WHERE id=?1",

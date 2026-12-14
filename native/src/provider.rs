@@ -1,5 +1,7 @@
+mod guard;
 use crate::{Agent, ProviderInfo};
 use anyhow::{Context, Result, bail, ensure};
+pub use guard::provider_owner;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -47,11 +49,15 @@ fn binary(provider: &str) -> Result<PathBuf> {
 }
 
 fn probe_one(provider: &str) -> ProviderInfo {
-    let result = binary(provider).and_then(|exe| {
-        let scratch = crate::private_scratch()?;
-        let mut cmd = sandbox(&exe, provider, scratch.path())?;
-        cmd.arg("--version");
-        let text = execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(4))?;
+    let result = guard::command(provider, "", "probe").and_then(|(cmd, owner)| {
+        let text = execute_observed(
+            cmd,
+            "",
+            &AtomicBool::new(false),
+            Duration::from_secs(4),
+            None,
+            Some(owner),
+        )?;
         let version = text
             .trim()
             .lines()
@@ -115,27 +121,13 @@ pub(crate) fn invoke_observed(
     );
     let provider = agent.provider.as_str();
     let model = &agent.model;
-    ensure!(
-        model.len() <= 120
-            && !model.starts_with('-')
-            && model
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.:[]".contains(c)),
-        "Invalid model ID"
-    );
-    let scratch = crate::private_scratch()?;
+    ensure!(crate::valid_model(model), "Invalid model ID");
     let text = match agent.connection.as_str() {
         "cli" => {
-            let mut cmd = sandbox(&binary(provider)?, provider, scratch.path())?;
-            let input = cli_request_mode(
-                &mut cmd,
-                provider,
-                model,
-                prompt,
-                scratch.path(),
-                preview.is_some(),
-            )?;
-            let output = execute_observed(cmd, &input, cancelled, TIMEOUT, preview)?;
+            let mode = if preview.is_some() { "stream" } else { "turn" };
+            let (cmd, owner) = guard::command(provider, model, mode)?;
+            let input = cli_input(provider, prompt);
+            let output = execute_observed(cmd, &input, cancelled, TIMEOUT, preview, Some(owner))?;
             let output = if preview.is_some() && provider == "claude" {
                 output
                     .lines()
@@ -158,6 +150,7 @@ pub(crate) fn invoke_observed(
             let key = env::var(name)
                 .with_context(|| format!("Set {name} in the Core environment to use this API"))?;
             let (mut cmd, config) = api_request(provider, model, prompt, &key)?;
+            let scratch = crate::private_scratch()?;
             cmd.current_dir(scratch.path());
             let reply = execute(cmd, &config, cancelled, TIMEOUT)?;
             let (body, status) = reply
@@ -263,16 +256,16 @@ fn cli_request(
     prompt: &str,
     cwd: &Path,
 ) -> Result<String> {
-    cli_request_mode(cmd, provider, model, prompt, cwd, false)
+    cli_request_mode(cmd, provider, model, cwd, false)?;
+    Ok(cli_input(provider, prompt))
 }
 fn cli_request_mode(
     cmd: &mut Command,
     provider: &str,
     model: &str,
-    prompt: &str,
     cwd: &Path,
     preview: bool,
-) -> Result<String> {
+) -> Result<()> {
     match provider {
         "codex" => {
             cmd.args([
@@ -329,7 +322,7 @@ fn cli_request_mode(
     if provider == "codex" {
         cmd.arg("-");
     }
-    Ok(cli_input(provider, prompt))
+    Ok(())
 }
 
 pub(crate) fn cli_input(provider: &str, prompt: &str) -> String {
@@ -535,7 +528,7 @@ pub(crate) fn capture_process(
     cancelled: &AtomicBool,
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
-    capture_observed(cmd, input, cancelled, timeout, None)
+    capture_observed(cmd, input, cancelled, timeout, None, None)
 }
 fn capture_observed(
     mut cmd: Command,
@@ -543,6 +536,7 @@ fn capture_observed(
     cancelled: &AtomicBool,
     timeout: Duration,
     preview: Option<&Bytes<'_>>,
+    owner: Option<std::io::PipeWriter>,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
     thread::scope(|scope| {
         ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
@@ -584,10 +578,15 @@ fn capture_observed(
             thread::sleep(Duration::from_millis(20));
         };
         let status = result.map_err(|message| {
-            // SAFETY: process_group(0) established a fresh group with this ID.
-            // The child has not been reaped and cannot have its PID reused here.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            if let Some(pipe) = owner {
+                // Let the owner terminate its child group and remove scratch.
+                drop(pipe);
+            } else {
+                // SAFETY: process_group(0) established a fresh group with this ID.
+                // The child has not been reaped and cannot have its PID reused here.
+                unsafe {
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
             }
             let _ = child.wait();
             anyhow::anyhow!(message)
@@ -632,7 +631,7 @@ fn capture_live(
 }
 
 fn execute(cmd: Command, input: &str, cancelled: &AtomicBool, timeout: Duration) -> Result<String> {
-    execute_observed(cmd, input, cancelled, timeout, None)
+    execute_observed(cmd, input, cancelled, timeout, None, None)
 }
 fn execute_observed(
     cmd: Command,
@@ -640,8 +639,10 @@ fn execute_observed(
     cancelled: &AtomicBool,
     timeout: Duration,
     preview: Option<&Bytes<'_>>,
+    owner: Option<std::io::PipeWriter>,
 ) -> Result<String> {
-    let (status, stdout, stderr) = capture_observed(cmd, input, cancelled, timeout, preview)?;
+    let (status, stdout, stderr) =
+        capture_observed(cmd, input, cancelled, timeout, preview, owner)?;
     if !status.success() {
         if let Ok(text) = std::str::from_utf8(&stdout) {
             for provider in ["codex", "claude", "agy"] {
@@ -906,14 +907,29 @@ mod tests {
             );
         }
     }
+}
 
-    #[cfg(target_os = "macos")]
+#[cfg(all(test, target_os = "macos"))]
+mod supervision_tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
     #[test]
-    #[ignore = "opt in to checking installed CLI versions"]
-    fn local_version_report() {
-        for p in probe() {
-            println!("{} {} {}", p.provider, p.version, p.detail);
-            assert!(p.available);
-        }
+    fn owner_loss_stops_the_entire_group_even_with_inherited_pipes() {
+        let (read, write) = std::io::pipe().unwrap();
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "sleep 5 & echo ready; wait"])
+            .stdout(Stdio::piped());
+        let mut child = command.process_group(0).spawn().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut ready = [0; 6];
+        stdout.read_exact(&mut ready).unwrap();
+        let start = Instant::now();
+        drop(write);
+        let status = guard::supervise(&mut child, read.as_raw_fd()).unwrap();
+        assert!(!status.success());
+        assert_eq!(stdout.read(&mut ready).unwrap(), 0);
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 }

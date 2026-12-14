@@ -3563,3 +3563,23 @@ fn p14_memory_blocks_note_echo_into_tool_arguments() {
             .contains("private-tool-value")
     );
 }
+
+// Run from the real executable so the private CLI owner can re-enter it.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opt in to checking installed CLI versions"]
+fn local_version_report() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("state");
+    let _daemon = spawn(&home);
+    let providers = request(&home, "probe", json!({})).unwrap();
+    let list = providers.as_array().unwrap();
+    assert_eq!(list.len(), 3);
+    for provider in list {
+        println!(
+            "{} {} {}",
+            provider["provider"], provider["version"], provider["detail"]
+        );
+        assert_eq!(provider["available"], true);
+    }
+}

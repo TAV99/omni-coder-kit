@@ -138,6 +138,10 @@ fn watch(home: &Path, id: i64) -> Result<()> {
 }
 fn main() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|s| s == "__provider_owner") {
+        let status = omni_native::provider_owner(&args[1..])?;
+        std::process::exit(status);
+    }
     let interactive = args.first().is_some_and(|s| s == "interactive");
     let mut notes = None;
     let mut manual = false;

@@ -341,6 +341,9 @@ impl Store {
             tx.pragma_update(None, "user_version", 3)?;
         }
         tx.commit()?;
+        // Bound steady-state writer contention. Startup migrations retain
+        // SQLite's longer default wait before clients can connect.
+        db.busy_timeout(std::time::Duration::from_millis(500))?;
         Ok(Self(db))
     }
 
@@ -614,6 +617,29 @@ impl Store {
             "Run is not running"
         );
         tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','cancelling','Cancellation requested' FROM runs WHERE id=?1",[id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // A COMMIT error may have an uncertain outcome. Never replace an
+    // already terminal run or emit a second terminal event.
+    pub fn interrupt_unsettled(&mut self, id: i64) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let message = "Could not persist the final result. Review activity before recovery.";
+        if tx.execute(
+            "UPDATE runs SET status='interrupted',error=?2,finished=unixepoch()
+            WHERE id=?1 AND status IN ('running','paused','cancelling')",
+            params![id, message],
+        )? == 1
+        {
+            tx.execute(
+                "INSERT INTO events(run_id,phase,agent,kind,message)
+                SELECT id,phase,'Core','interrupted',?2 FROM runs WHERE id=?1",
+                params![id, message],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }

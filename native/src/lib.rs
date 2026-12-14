@@ -222,6 +222,8 @@ mod context;
 mod conversation;
 mod engine;
 mod provider;
+#[doc(hidden)]
+pub use provider::provider_owner;
 pub mod service;
 mod store;
 

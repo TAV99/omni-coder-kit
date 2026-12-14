@@ -12,6 +12,12 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 - New fields and event kinds are additive. Ignore unknown result fields, preserve unfamiliar phase/status strings and display unknown event kinds without inferring success. Breaking changes require a new protocol major and method prefix.
 - Only Core and the local human integration CLI open SQLite. Detaching a client does not stop a run. The desktop client exposes CLI-only submissions and no remote service shutdown, integration or publishing operation.
 
+### Service health and final writes
+
+`v1.health` reads service counters independently of the SQLite writer. Treat `running` as occupied execution slots, including slots reserved for final database retries. A run can temporarily retain its last journal status while its execution controls are closed. Refresh the snapshot after a rejected control. The final status and its event commit together. A failed final write can leave the run `interrupted` even when the daemon stays up.
+
+If neither the final write nor the interruption record can commit, health adds `"restart_required":true`. Missing means no such signal. Core refuses new execution slots, including recovery children. Existing receipts can still replay. Allow outstanding work to drain, resolve the storage issue and restart the service from the terminal. Recheck history and recovery eligibility. Never automatically retry a prompt or infer completion from a zero running count.
+
 ## Wire format
 
 One JSON-RPC 2.0 request per connection to `<home>/core.sock`. Send a UTF-8 JSON object on one line with a final LF. Read one response line. Limits including LF are 256 KiB inbound and 4 MiB outbound. Always send object params and a signed integer ID or a string ID up to 128 bytes. Batch requests and notifications are unsupported.
@@ -34,7 +40,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| health | {} | protocol, version, pid, running count and an array of supported wire names in `methods` |
+| health | {} | protocol, version, pid, running count, supported wire names in `methods` and optional `restart_required` |
 | probe | {} | Array of provider, version, available and detail. Availability means the CLI printed a version |
 | teams | {} | Up to 500 preset names sorted by name |
 | team | name | Agent array |

@@ -19,7 +19,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -100,11 +100,18 @@ struct Control {
 
 struct State {
     home: std::path::PathBuf,
-    stopping: bool,
     db: Store,
     active: HashMap<i64, Control>,
 }
-type Shared = Arc<Mutex<State>>;
+// The accept loop and health readers must not queue behind a SQLite writer.
+struct Service {
+    state: Mutex<State>,
+    stopping: AtomicBool,
+    // Includes reserved slots for runs retrying a terminal transaction.
+    running: AtomicUsize,
+    restart_required: AtomicBool,
+}
+type Shared = Arc<Service>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
@@ -123,13 +130,13 @@ struct Preset {
 fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
     let id = launch.id;
     let (home, interactive, quota) = {
-        let state = shared.lock().unwrap();
+        let state = shared.state.lock().unwrap();
         let c = &state.active[&id];
         (state.home.clone(), c.interactive.clone(), c.quota.clone())
     };
     let event_failed = AtomicBool::new(false);
     let emit = |phase: &str, name: &str, kind: &str, message: &str| {
-        let mut state = shared.lock().unwrap();
+        let mut state = shared.state.lock().unwrap();
         // Never suspend a provider in the middle of a call. Its next event waits
         // here until the user resumes or cancels the run.
         while state.active[&id].paused && !cancel.load(Ordering::SeqCst) {
@@ -173,16 +180,42 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
         )
     }))
     .unwrap_or_else(|_| Err(anyhow::anyhow!("Execution interrupted by a runtime error")));
-    let mut state = shared.lock().unwrap();
     let result = if event_failed.load(Ordering::SeqCst) {
         Err(anyhow::anyhow!("Activity persistence failed"))
     } else {
         result
     };
-    if let Err(err) = state.db.finish(id, result) {
-        eprintln!("Failed to settle run {id}: {err}. Restart required for recovery.");
-    }
+    settle(&shared, id, result);
+}
+
+// Keep the project and its capacity slot until settlement is durable. Retry only
+// the transaction, never the provider calls. Sleep outside the service lock.
+fn settle(shared: &Service, id: i64, result: Result<String>) {
+    let mut state = shared.state.lock().unwrap();
+    // End user control immediately. The execution slot remains reserved so
+    // a concurrent stop cannot strand an in-progress terminal transaction.
     state.active.remove(&id);
+    for delay in [25, 50, 100, 200, 400, 0] {
+        let attempt = result
+            .as_ref()
+            .cloned()
+            .map_err(|e| anyhow::anyhow!("{e:#}"));
+        let Err(error) = state.db.finish(id, attempt) else {
+            break;
+        };
+        if delay == 0 {
+            eprintln!("Run {id} settlement failed: {error}");
+            if let Err(error) = state.db.interrupt_unsettled(id) {
+                eprintln!("Run {id} cannot be reconciled: {error}. Restart required.");
+                shared.restart_required.store(true, Ordering::Release);
+            }
+            break;
+        }
+        drop(state);
+        thread::sleep(Duration::from_millis(delay));
+        state = shared.state.lock().unwrap();
+    }
+    shared.running.fetch_sub(1, Ordering::Release);
 }
 
 fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
@@ -196,22 +229,37 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     if matches!(method, Method::Extensions) {
         return crate::extensions::inspect(from_value(params)?);
     }
+    if matches!(method, Method::Health) {
+        ensure!(!shared.state.is_poisoned(), "Service requires restart");
+        ensure!(
+            !shared.stopping.load(Ordering::Acquire),
+            "Service is shutting down"
+        );
+        let mut health = json!({"protocol":1, "methods":Method::NAMES,
+            "pid":std::process::id(), "running":shared.running.load(Ordering::Acquire),
+            "version":env!("CARGO_PKG_VERSION")});
+        if shared.restart_required.load(Ordering::Acquire) {
+            health["restart_required"] = json!(true);
+        }
+        return Ok(health);
+    }
     let mut state = shared
+        .state
         .lock()
         .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
-    ensure!(!state.stopping, "Service is shutting down");
+    ensure!(
+        !shared.stopping.load(Ordering::Acquire),
+        "Service is shutting down"
+    );
     match method {
         Method::Stop => {
             ensure!(
-                state.active.is_empty(),
+                shared.running.load(Ordering::Acquire) == 0,
                 "Wait for active runs or cancel them first"
             );
-            state.stopping = true;
+            shared.stopping.store(true, Ordering::Release);
             Ok(json!({"stopping":true}))
         }
-        Method::Health => Ok(
-            json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
-        ),
         Method::ContextBudget => state.db.context_budget(from_value::<RunQuery>(params)?.id),
         Method::Memory => state.db.memory(from_value(params)?),
         Method::SaveNote => state
@@ -271,6 +319,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 )
                 .is_err();
                 state = shared
+                    .state
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
                 if let Some(r) = state.db.tool_replay(id, &params)? {
@@ -300,7 +349,8 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         }
         Method::SetQuotaPolicy => {
             let p: crate::store::quota::Policy = from_value(params)?;
-            let result = state.db.quota_policy(&p)?;
+            let active = state.active.contains_key(&p.id);
+            let result = state.db.quota_policy(&p, active)?;
             if result["replayed"] == false {
                 state
                     .active
@@ -559,13 +609,19 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 drop(state);
                 recovery.preflight();
                 state = shared
+                    .state
                     .lock()
                     .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
-                ensure!(!state.stopping, "Service is shutting down");
-                let capacity = state.active.len() < 4;
+                ensure!(
+                    !shared.stopping.load(Ordering::Acquire),
+                    "Service is shutting down"
+                );
+                let capacity = shared.running.load(Ordering::Acquire) < 4
+                    && !shared.restart_required.load(Ordering::Acquire);
                 state.db.recover(recovery, query.key, capacity)?
             } else {
-                let capacity = state.active.len() < 4;
+                let capacity = shared.running.load(Ordering::Acquire) < 4
+                    && !shared.restart_required.load(Ordering::Acquire);
                 state.db.start(from_value(params)?, capacity)?
             };
             let launch = match started {
@@ -595,18 +651,19 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                     ..Control::default()
                 },
             );
+            shared.running.fetch_add(1, Ordering::Release);
             let service = shared.clone();
             if let Err(err) = thread::Builder::new()
                 .name(format!("run-{id}"))
                 .spawn(move || execute(service, launch, flag))
             {
-                state.active.remove(&id);
-                state.db.finish(id, Err(err.into()))?;
+                drop(state);
+                settle(shared, id, Err(err.into()));
                 bail!("Could not launch run {id}");
             }
             Ok(json!({"id":id,"replayed":false}))
         }
-        Method::Probe | Method::Extensions => {
+        Method::Probe | Method::Extensions | Method::Health => {
             unreachable!("discovery runs outside the service lock")
         }
     }
@@ -679,12 +736,16 @@ pub fn serve(home: &Path) -> Result<()> {
     let db = Store::open(home)?;
     let listener = UnixListener::bind(&path)
         .context("Could not bind local socket. Choose a shorter OMNI_NATIVE_HOME")?;
-    let shared = Arc::new(Mutex::new(State {
-        home: home.canonicalize()?,
-        stopping: false,
-        db,
-        active: HashMap::new(),
-    }));
+    let shared = Arc::new(Service {
+        running: AtomicUsize::new(0),
+        stopping: AtomicBool::new(false),
+        restart_required: AtomicBool::new(false),
+        state: Mutex::new(State {
+            home: home.canonicalize()?,
+            db,
+            active: HashMap::new(),
+        }),
+    });
     // A bounded queue prevents clients that stall mid-frame from creating unbounded threads.
     let (send, recv) = std::sync::mpsc::sync_channel::<UnixStream>(12);
     let recv = Arc::new(Mutex::new(recv));
@@ -698,7 +759,7 @@ pub fn serve(home: &Path) -> Result<()> {
                 let next = recv.lock().unwrap().recv();
                 let Ok(stream) = next else { break };
                 let _ = respond(stream, &shared);
-                if shared.lock().unwrap().stopping {
+                if shared.stopping.load(Ordering::Acquire) {
                     // Wake the blocking accept loop without polling while idle.
                     let _ = UnixStream::connect(&path);
                     break;
@@ -709,7 +770,7 @@ pub fn serve(home: &Path) -> Result<()> {
     for connection in listener.incoming() {
         match connection {
             Ok(stream) => {
-                if shared.lock().unwrap().stopping {
+                if shared.stopping.load(Ordering::Acquire) {
                     break;
                 }
                 let _ = send.try_send(stream);
