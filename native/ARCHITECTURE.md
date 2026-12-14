@@ -1,0 +1,118 @@
+# Omni Native architecture
+
+[Roadmap](ROADMAP.md) · [Working handoff](HANDOFF.md) · [Current wire contract](IPC.md) · [Desktop runbook](DESKTOP.md)
+
+**Scope · 2026-12-14.** This describes the macOS Rust service through P7, including the P7 working tree. The Node CLI and Squad daemon have their own state and roadmap. The last sections record design proposals for P8–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
+
+## Follow a request through the system
+
+```text
+Terminal user ── omni-core ───────────────────────────────┐
+SwiftUI ── RustWindow / AppModel / RustSession / client ──┤
+                                                         ▼
+                                         private Unix socket, JSON-RPC v1
+                                                         │
+                                              service::dispatch
+                                             /                 \
+                               Store + SQLite journal       live Control
+                                    ▲                        Interaction
+                                    │                             │
+                           persist before publish ◀── execute ── engine
+                                                                  │
+                          Lead plan → worker waves → validation → review
+                              ▲          │                        │
+                              └──────────┴──── correction ────────┘
+```
+
+1. [The terminal](src/bin/core.rs) and the Swift adapter use [the client protocol](src/client.rs). Negotiate capabilities for every connection lifecycle. One newline-terminated request and response per connection, capped at 256 KiB and 4 MiB respectively. A transport request ID only correlates a response.
+2. [Service](src/service.rs) serializes state changes. [Store](src/store.rs) validates a frozen Job, deduplicates its submission key and acquires the active project slot. The default ceiling is four active runs per service and one per canonical project. A paused or cancelling run retains its slot.
+3. [Engine](src/engine.rs) prepares the team, scoped inputs, verified skills and optional test workspace. An interactive run publishes its plan gate before workers start. [Interaction](src/interaction.rs) tracks one decision gate, a Lead queue and active worker turns in memory. Persist an accepted decision before waking its waiter.
+4. [Graph](src/graph.rs) validates the DAG, dispatches waves and records owner and executor separately. A successful coordinated round merges submissions in [WorkspaceManager](src/graph/manager.rs). [Workspace](src/workspace.rs) and [build](src/build.rs) validate the candidate in isolation before independent review. Rehearsal produces simulated text and no test evidence.
+5. Settlement replays assignments, proposals, approval and review via `reviewed_output` and [graph replay](src/graph/replay.rs). A successful run reaches `awaiting_human`. Candidate selection, export, local integration, a Git branch commit and remote draft creation remain separate actions. The [integration code](src/integration.rs) rechecks the relevant evidence and current files.
+
+## State and identity
+
+| Identity | Owner and lifetime | Client rule |
+| --- | --- | --- |
+| Canonical project, preset, job key | Store freezes a team and goal at submission. Presets can change independently. | Retain the exact initial payload for an uncertain submission. A new goal needs a new key. |
+| Run ID and parent ID | One attempt per run. P6 recovery creates a distinct child. | Reset selection, message IDs, cursors and controls on a run switch. Never mutate an old run to look active. |
+| Event `seq` and `through_seq` | Global increasing SQLite event sequence, observed within a run. | Pin the upper bound during paging. Gaps may belong to other runs. Apply before advancing the cursor. |
+| Message ID and message key | Per-run message order and deduplication. P7 stores a key digest. | Reuse the key only for the same run and exact text. A receipt precedes a possible answer. |
+| Gate kind and version | Human decision in an active interaction. Plan, recovery and correction have distinct counters. | Read the live gate again on conflict. A phase label cannot authorize a decision. |
+| Task ID, attempt, turn ID | A task may execute repeatedly under different workers. A turn ID expires when its process ends. | Match the displayed task and turn before controls. Never infer execution from a cached result. |
+| Plan version, graph revision, workspace attempt | Proposal edits, recovery decisions and correction rounds are separate. | Retain all three. Never increment one on behalf of another. |
+| Checkpoint key, tested digest, review digest | Task reuse, candidate validation and human delivery decisions cover different inputs. | Recheck all evidence after a changed decision or candidate. Only the appropriate digest can authorize an action. |
+
+### Persistence and restart
+
+The daemon owns the socket and opens `core.sqlite3` under the private `OMNI_NATIVE_HOME` or `~/.omni-native`. The current schema uses `user_version=2`, WAL, foreign keys and full synchronous writes. The `teams` table stores presets, `runs` stores immutable job JSON plus lifecycle fields, and `events` stores ordered phase, agent, kind, message and timestamp records. Authorized local delivery commands can open their own connection. SwiftUI never opens the database.
+
+The snapshot is a consistent SQLite read plus live interaction state. [Activity](src/store/activity.rs) exposes filtered projections. Raw events and SQLite can contain plaintext source, questions and diagnostics. Use explicit field allowlists for activity and support exports. Keep raw data out of ordinary logs, handoffs and clipboard actions.
+
+| Situation | Correct action |
+| --- | --- |
+| Client window closes or response is lost | Reconnect, negotiate, fetch snapshot and history. An open gate survives client loss. Retry only a documented idempotent request with its original key. |
+| Running task is paused | Resume the existing run or turn. An in-flight CLI can finish while publication waits. |
+| Daemon exits | Store startup marks unfinished runs interrupted. [P6](P6.md) checks cancellation, frozen inputs and available checkpoints. Only an explicit recover request starts a child. |
+| Same project, changed inputs | Do not reuse the saved session. Inspect the drift and choose an explicit new attempt. |
+| Failed worker or unavailable CLI | [Role routing](src/routes.rs) and [task recovery](src/graph/recovery.rs) check permitted alternatives. Exhausted providers stay excluded in the current run. Two recovery revisions and two development corrections are distinct budgets. |
+| Submitted delivery operation has an uncertain outcome | Inspect the recorded attempt and current target before any further action. Never use a model response as authorization. |
+
+### Conversation and permissions
+
+The user talks to the Lead. [P7](P7.md) stores complete exchanges in the journal. [Memory](src/conversation.rs) includes at most 12 recent successful exchanges within 32 KiB, alongside the current question, goal, stage and most recent proposed plan. [Conversation history](src/store/conversation.rs) supports paging after settlement. A recovered child links to the parent, starts empty and never resubmits its messages. Free text cannot approve work.
+
+A CLI-only interactive team has one Lead, one to four workers and an independent reviewer. [Context loading](src/context.rs) and [skill pin verification](src/extensions.rs) bound each role's inputs. A fallback receives the owner's approved task scope. [Checkpoint validation](src/graph/checkpoint.rs) binds actual inputs and dependencies. [P3](P3.md), [P4](P4.md) and [P5](P5.md) keep terminal confirmation, local observations and explicit remote operations separate.
+
+## Proposed decisions for P8–P16
+
+**Status · proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+
+| Phase and decision | Reason and trade-off | Proof required |
+| --- | --- | --- |
+| [P8 · one typed clarification gate](plans/P08-interactive-questions.md) | A question is a blocking request for input. Treating ordinary chat as an answer would lose validation and version checks. Serial gates defer unrelated decisions. | Duplicate or stale submissions cannot approve the plan or dispatch work. |
+| [P9 · derive agent cards from the journal](plans/P09-subagent-experience.md) | Another scheduler would duplicate task state. Replay costs increase with history, so page the results and measure it. | A reassignment retains the owner's history and shows the new executor exactly once. |
+| [P10 · separate transient text and durable steering](plans/P10-live-conversation-steering.md) | Polling preserves v1 framing. A disconnected client may miss previews, so the committed answer replaces them. | Partial streams cannot become approvals or enter context. A proposed change waits for review. |
+| [P11 · opt-in quota waiting](plans/P11-quota-auto-resume.md) | A known deadline can justify one retry. Unknown limits cannot justify a timer. Waiting holds the project slot. | No early, duplicate, paid or unattended post-crash dispatch. |
+| [P12 · exact local tool grants](plans/P12-mcp-plugin-execution.md) | Discovery alone cannot establish trust. The first increment restricts tools to verified local read-only operations. | A changed binary or argument invalidates approval. Uncertain calls never replay automatically. |
+| [P13 · versioned graph replacement](plans/P13-advanced-replanning.md) | An approved immutable revision leaves a replayable audit trail. New grants require an explicit new job. | Live and replayed graphs agree, including invalidation of descendants. |
+| [P14 · explicit project memory](plans/P14-memory-context.md) | Users choose what crosses sessions. Durable entries require a migration and deletion policy. | No cross-project input. Deleted entries leave future prompts and changed inputs invalidate recovery. |
+| [P15 · offline contract scenarios](plans/P15-e2e-testing.md) | CLI doubles yield repeatable failures. Real account behavior still needs distinct evidence. | Correlated Rust and desktop traces agree after failures and reconnects. |
+| [P16 · staged release gates](plans/P16-production-readiness.md) | Separating candidate verification from publishing makes rollback rehearsable. | Restore a private backup, verify a clean install and record any outstanding release blocker. |
+
+## How the proposed phases fit together
+
+| User action | Data path | Authority and conflicts |
+| --- | --- | --- |
+| Ask or follow up | P7 keyed message → P10 optional preview → one durable answer | A preview never enters P7 history. P14 selects additional Lead context before the call. |
+| Respond to the Lead | P8 group → validated human answer → next planning turn | A response answers one version. Approval remains a separate gate. |
+| Watch an agent | P9 event projection → current snapshot for controls | Every action targets the live turn. P11 wait state and P13 replacements are annotations on the same work. |
+| Change work | P10 pending instruction or P13 graph proposal → reviewed decision → next wave | Only one pending change. Revalidate its base after every competing transition. |
+| Authorize a tool | P12 read-only request → scoped grant → isolated invocation | One exact call. Never resume an uncertain invocation from P6 or P11. |
+| Recover after interruption | P6 source checks → explicit child → new plan approval | Compare every phase's effective inputs. Unverifiable changes force a new attempt. |
+| Qualify a build | P15 correlated traces → P16 candidate and restore evidence | Keep verification, distribution approval and external publication independent. |
+
+For P8 onward, route planning responses through one strict decoder. A normal assignment plan or task graph retains its original shape. A supported question or tool request must match exactly one opt-in variant. Reject unknown, ambiguous or mixed plan and action objects. Persist only one blocking gate at a time. Cancellation invalidates all pending operations. Pause holds dispatch. A required worker recovery takes precedence over a queued edit and triggers a base check before the edit is shown again.
+
+## Shared implementation rules for the plans
+
+- **Opt in.** A new blocking feature requires explicit support from the submitting client. Use optional Job fields omitted at their defaults. Preserve the old serialized job when absent. Feature discovery goes through `rpc_methods!` in [service](src/service.rs). Register a capability only with its implementation, validation and tests.
+- **Concurrency.** Validate inputs under the existing state lock, perform slow work outside it, then recheck run, cancellation, gate and revision before committing. Do not call providers while holding the interaction mutex. For new keyed decisions, store a receipt with the event in one transaction. Compare a canonical typed payload digest on replay. Identical retries return the original result and conflicting payloads fail.
+- **Events.** Keep each persisted payload within 65,536 bytes. Include run-scoped identity, reject invalid transitions during replay and never publish uncommitted state. Separate private data from allowlisted public projections. Never use a UI sequence as an event cursor.
+- **Compatibility.** P8–P13 propose additive events and optional fields on schema v2. P14 proposes a transactional v3 migration. Recheck the actual version before implementation. Reject unknown future schemas before writes. Include a pre-feature fixture and an interrupted-run fixture in migration tests.
+- **Boundaries.** Keep model calls on signed-in CLIs. Never widen scope, select an API, publish or silently re-dispatch on restart. Protect the active project lock through waits. A new feature that changes worker inputs must extend the workspace or task fingerprint before enabling reuse.
+
+## Verification and handoff
+
+From `native/` on macOS, use a disposable project and private service home. Run the focused test in each plan first. A filter that selects zero tests provides no evidence. Then run the shared checks.
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --release
+cargo test --locked --all-features -- --include-ignored
+git diff --check -- .
+```
+
+The P7 baseline is 83 library, 24 lifecycle and 7 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.

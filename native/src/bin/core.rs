@@ -54,7 +54,9 @@ const HELP: &str = r#"Omni Core · native workspace service
   events ID [AFTER] | watch ID               read durable activity
   interactive [--manual-recovery] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
-  send-lead-message ID TEXT
+  chat ID KEY TEXT                           queue one Lead message, safe to replay
+  conversation ID [BEFORE [THROUGH]]         read the latest Lead exchanges
+  send-lead-message ID TEXT                  legacy inbox, no replay protection
   recovery-options ID TASK
   retry-task ID VERSION TASK WORKER | reassign-task ID VERSION TASK WORKER
   send-correction ID VERSION TASK NOTE FINDING [FINDING ...]
@@ -256,10 +258,14 @@ fn main() -> Result<()> {
             }
             call(command, q)?
         }
-        "timeline" if (2..=4).contains(&args.len()) => {
+        "conversation" | "timeline" if (2..=4).contains(&args.len()) => {
             let mut q = json!({"id":number(1)?});
             if args.len() > 2 {
-                q["after"] = json!(number(2)?);
+                q[if command == "conversation" {
+                    "before"
+                } else {
+                    "after"
+                }] = json!(number(2)?);
             }
             if args.len() > 3 {
                 q["through"] = json!(number(3)?);
@@ -291,6 +297,10 @@ fn main() -> Result<()> {
         "request-plan-change" if args.len() == 4 => call(
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "chat" if args.len() == 4 => call(
+            "chat",
+            json!({"id":number(1)?,"key":arg(2)?,"text":arg(3)?}),
         )?,
         "send-lead-message" if args.len() == 3 => {
             call("send_lead_message", json!({"id":number(1)?,"text":arg(2)?}))?

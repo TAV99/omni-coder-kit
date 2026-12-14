@@ -218,6 +218,7 @@ fn validate_recorded_team(team: &[Agent]) -> Result<()> {
 }
 pub mod client;
 mod context;
+mod conversation;
 mod engine;
 mod provider;
 pub mod service;

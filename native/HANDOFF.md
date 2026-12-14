@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-Read the [native roadmap](ROADMAP.md) for the agreed P7–P16 sequence. P7 starts with multi-turn AI Lead conversations. Interactive questions, subagent presentation and live steering follow in P8–P10.
+**Next native milestone · P8.** Read [architecture and decisions](ARCHITECTURE.md), the [roadmap and phase index](ROADMAP.md#remaining-sequence-after-p7) and the [Interactive Questions implementation plan](plans/P08-interactive-questions.md). P7 supplies multi-turn advisory chat. Begin P8 with the question validator and the existing plan gate. Each plan contains a separate SwiftUI prompt. The proposed contracts and CLI examples in `plans/` are design work only. Verify shipped behavior against [IPC.md](IPC.md) and the running service before connecting a client.
+
+**P7 update.** Read the [conversation guide and SwiftUI prompt](P7.md) and [IPC contract](IPC.md#p7-ai-lead-conversations). Interactive runs support multi-turn Lead advice, keyed sends and paged history. The CLI fixture checks context, delivery and isolation without live model prompts. P8 adds Lead-initiated questions. Chat cannot approve work or steer active tasks.
 
 **P6 update.** Read [crash recovery](P6.md) and the [IPC contract](IPC.md#p6-crash-recovery). Use `recovery-status ID` before `recover ID NEW_KEY`. A single explicit child preserves session settings and rechecks saved work. No automatic provider calls occur on daemon restart. Rehearsal and offline CLI doubles cover repeated crashes, approvals and corrections. The SwiftUI prompt is in P6.md.
 
@@ -32,6 +34,7 @@ Read the [native roadmap](ROADMAP.md) for the agreed P7–P16 sequence. P7 start
 | CLI and IPC | [core.rs](src/bin/core.rs), [service.rs](src/service.rs), [IPC contract](IPC.md). One writer owns a private Unix socket and SQLite database under `OMNI_NATIVE_HOME`, defaulting to `~/.omni-native`. |
 | Teams and execution | [lib.rs](src/lib.rs), [context.rs](src/context.rs), [provider.rs](src/provider.rs), [engine.rs](src/engine.rs). The Lead, 1–4 workers and an independent reviewer use a frozen team snapshot. |
 | Scheduling | [graph.rs](src/graph.rs). `coordinate` validates 1–16 tasks, unique IDs, complete write grants and acyclic dependencies. Ready tasks run in waves, one per worker at a time. `develop` retains one assignment per worker. |
+| AI Lead chat | [conversation.rs](src/conversation.rs) bounds prompt history and [store/conversation.rs](src/store/conversation.rs) reads receipts and paged exchanges from SQLite. |
 | Crash recovery | [session.rs](src/store/session.rs) reconstructs interrupted work and [engine_session.rs](src/engine_session.rs) checks the current inputs before reuse. |
 | Recovery | [recovery.rs](src/graph/recovery.rs), [checkpoint.rs](src/graph/checkpoint.rs). The Lead adjusts pending dependencies and executors. Core checks the frozen grants, exclusions, revision budget and checkpoint fingerprints. |
 | Workspace | [manager.rs](src/graph/manager.rs), [workspace.rs](src/workspace.rs), [build.rs](src/build.rs). Each task receives a scoped in-memory snapshot and direct dependency summaries. Rust validates whole-file JSON, stages the merged candidate and runs the selected suite in a disposable workspace. |
@@ -71,7 +74,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 109 passing tests across 80 library, 22 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 114 passing tests across 83 library, 24 lifecycle and 7 policy tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

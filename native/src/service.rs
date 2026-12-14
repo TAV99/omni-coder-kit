@@ -42,6 +42,7 @@ macro_rules! rpc_methods {
 }
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
+    Conversation => "v1.conversation", Chat => "v1.chat",
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
     PauseTask => "v1.pause_task", ResumeTask => "v1.resume_task", StopTurn => "v1.stop_turn",
     CancelTask => "v1.cancel_task", RetryTask => "v1.retry_task", ReassignTask => "v1.reassign_task",
@@ -197,6 +198,14 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Health => Ok(
             json!({"protocol":1,"methods":Method::NAMES,"pid":std::process::id(),"running":state.active.len(),"version":env!("CARGO_PKG_VERSION")}),
         ),
+        Method::Conversation => {
+            let can_send = state.active.get(&id()?).is_some_and(|control| {
+                !control.paused
+                    && !control.cancelled.load(Ordering::SeqCst)
+                    && control.interactive.as_ref().is_some_and(|ui| ui.can_chat())
+            });
+            state.db.conversation(from_value(params)?, can_send)
+        }
         Method::History => state.db.history(from_value(params)?),
         Method::Projects => state.db.projects(from_value(params)?),
         Method::Timeline => state.db.timeline(from_value(params)?),
@@ -252,6 +261,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::IntegrationStatus => state.db.inspect(id()?, wire, &params),
         Method::ApprovePlan
         | Method::RequestPlanChange
+        | Method::Chat
         | Method::SendLeadMessage
         | Method::SendCorrection
         | Method::PauseTask
@@ -262,6 +272,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::ReassignTask
         | Method::RecoveryOptions => {
             let id = id()?;
+            if matches!(method, Method::Chat)
+                && let Some(receipt) = state.db.chat_replay(id, &params)?
+            {
+                return Ok(receipt);
+            }
             let c = state.active.get(&id).context("Inactive run")?;
             ensure!(
                 !c.paused && !c.cancelled.load(Ordering::SeqCst),

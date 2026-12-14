@@ -1,6 +1,6 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. See the [native roadmap](ROADMAP.md) for the conversation-first desktop plan.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p7) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
@@ -36,6 +36,8 @@ See [P2 CLI commands](P2.md) for the project extension inventory, per-agent skil
 For an already selected candidate, see [P3 local Git and drafts](P3.md). Inspect with `git-status ID` and preview PR and release text with `ship-draft ID DIGEST`. Only a person in a terminal can authorize a new local branch and commit. This leaves the current checkout and staging untouched.
 
 [P4 GitHub drafts](P4.md) adds local receipt inspection with `github-status ID`. The separate `github-check` and `github-draft` terminal commands contact GitHub. The latter requires human confirmation for each draft and existing matching remote refs. No push, merge or release publication is performed.
+
+[P7 AI Lead conversations](P7.md) adds `chat ID KEY TEXT` and `conversation ID` for interactive runs. Ask follow-ups, reconnect to saved history and retry a lost acknowledgment using the same key. Use explicit plan commands to authorize changes.
 
 [P6 crash recovery](P6.md) adds `recovery-status ID` and `recover ID NEW_KEY`. Recover a frozen CLI session in a new child with validated checkpoints, fresh evidence and fresh interactive approvals. Restart alone makes no model calls.
 

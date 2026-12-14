@@ -22,6 +22,19 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
     if (!strstr(prompt, "Omni SDLC") || getenv("OPENAI_API_KEY")) return 2;
+    if (strstr(prompt, "key-never-forward")) return 8;
+    if (strstr(prompt, "remember-lotus") || strstr(prompt, "recall-it") || strstr(prompt, "bad-answer")) {
+        if (!strstr(argv[0], "codex") || !strstr(prompt, "advice only") || !strstr(prompt, "Frontend")) return 9;
+        if (strstr(prompt, "recall-it")) {
+            if (!strstr(prompt, "remember-lotus") || !strstr(prompt, "blue-42") || strstr(prompt, "bad-answer")) return 10;
+            reply("remembered-blue-42", 1);
+        } else if (strstr(prompt, "bad-answer")) {
+            reply("password=private", 1);
+        } else {
+            reply("blue-42", 1);
+        }
+        return 0;
+    }
     if (strstr(argv[0], "agy")) {
         puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED PRIVATE\"}}");
     } else if (strstr(argv[0], "claude")) {

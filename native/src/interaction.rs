@@ -22,11 +22,18 @@ struct State {
     gate: Value,
     decision: Option<Value>,
     messages: VecDeque<Value>,
+    memory: crate::conversation::Memory,
     count: u32,
     closed: bool,
     turn_id: u64,
     turns: BTreeMap<String, Turn>,
 }
+impl State {
+    fn can_chat(&self) -> bool {
+        !self.closed && self.count < crate::conversation::MAX_MESSAGES && self.messages.len() < 32
+    }
+}
+
 #[derive(Default)]
 struct Turn {
     id: u64,
@@ -59,7 +66,23 @@ impl Interaction {
         snapshot["turns"]=json!(state.turns.iter().map(|(id,t)|json!({"task_id":id,"turn_id":t.id,"paused":t.paused,"stopping":t.stop.load(Ordering::SeqCst)})).collect::<Vec<_>>());
     }
     pub fn publish(&self, message: &str) {
-        self.state.lock().unwrap().gate = serde_json::from_str(message).expect("Core gate");
+        let mut state = self.state.lock().unwrap();
+        let gate = serde_json::from_str(message).expect("Core gate");
+        state.memory.observe(&gate);
+        state.gate = gate;
+    }
+    pub fn can_chat(&self) -> bool {
+        self.state.lock().unwrap().can_chat()
+    }
+    pub fn prompt(&self, goal: &str, phase: &str, message: &Value) -> (String, Vec<Value>) {
+        self.state
+            .lock()
+            .unwrap()
+            .memory
+            .prompt(goal, phase, message)
+    }
+    pub fn remember(&self, message: &Value, reply: &str) {
+        self.state.lock().unwrap().memory.remember(message, reply);
     }
     pub fn abort(&self) {
         let mut state = self.state.lock().unwrap();
@@ -91,16 +114,30 @@ impl Interaction {
         let id = &p["id"];
         let ack = json!({"id":id,"accepted":true});
         match name {
-            "v1.send_lead_message" => {
-                fields(&["text"])?;
-                ensure!(!state.closed && state.count < 32, "Lead inbox closed");
-                note(&p["text"], false)?;
-                let msg = json!({"message_id":state.count+1,"text":p["text"]});
+            "v1.chat" | "v1.send_lead_message" => {
+                let keyed = name == "v1.chat";
+                let message_id = state.count + 1;
+                let mut msg = json!({"message_id":message_id,"text":p["text"]});
+                if keyed {
+                    // The service validates the key and text before checking for replays.
+                    fields(&["key", "text"])?;
+                    let key = p["key"].as_str().context("Missing key")?;
+                    msg["key_digest"] = json!(crate::workspace::hash(key));
+                } else {
+                    fields(&["text"])?;
+                    ensure!(state.count < 32, "Lead inbox closed");
+                    note(&p["text"], false)?;
+                }
+                ensure!(state.can_chat(), "Lead inbox closed or queue full");
                 save("lead_message", &msg)?;
-                state.count += 1;
+                state.count = message_id;
                 state.messages.push_back(msg);
                 self.wake.notify_all();
-                return Ok(ack);
+                return Ok(if keyed {
+                    json!({"id":id,"message_id":message_id,"accepted":true,"replayed":false})
+                } else {
+                    ack
+                });
             }
             "v1.pause_task" | "v1.resume_task" | "v1.stop_turn" | "v1.cancel_task" => {
                 fields(&["task_id", "turn_id"])?;
@@ -310,6 +347,36 @@ mod tests {
             assert_eq!(err.to_string(), reason);
         }
         assert!(!cancel.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn conversation_queue_remains_bounded_and_a_failed_save_consumes_no_slot() {
+        let ui = Interaction::default();
+        let msg = json!({"id":1,"key":"message","text":"hello"});
+        assert!(
+            ui.command("v1.chat", &msg, |_, _| bail!("disk full"))
+                .is_err()
+        );
+        for n in 1..=crate::conversation::MAX_MESSAGES {
+            let mut msg = msg.clone();
+            msg["key"] = json!(format!("message-{n}"));
+            let receipt = ui.command("v1.chat", &msg, |_, _| Ok(())).unwrap();
+            assert_eq!(receipt["message_id"], n);
+            if n % 32 == 0 {
+                assert!(!ui.can_chat());
+                ui.drain(false, &|_| {});
+                assert!(
+                    ui.command(
+                        "v1.send_lead_message",
+                        &json!({"id":1,"text":"legacy"}),
+                        |_, _| Ok(())
+                    )
+                    .is_err()
+                );
+            }
+        }
+        assert!(!ui.can_chat());
+        assert!(ui.command("v1.chat", &msg, |_, _| Ok(())).is_err());
     }
 
     #[test]

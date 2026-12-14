@@ -865,6 +865,8 @@ fn desktop_contract_snapshots_are_consistent_across_reconnects() {
         "v1.retry_task",
         "v1.recover",
         "v1.recovery_status",
+        "v1.chat",
+        "v1.conversation",
         "v1.save_team",
         "v1.extensions",
         "v1.ship",
@@ -1614,4 +1616,176 @@ fn crash_recovery_revalidates_graph_and_tests_after_multiple_interruptions() {
     assert_eq!(status["state"], "inputs_changed");
     assert!(request(&state, "recover", json!({"id":5,"key":"drift2"})).is_err());
     assert!(request(&state, "run", json!({"id":6})).is_err());
+}
+
+#[test]
+fn conversation_history_is_paged_and_keyed_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path().canonicalize().unwrap().join("svc");
+    let daemon = spawn(&h);
+    let mut job = start(&h, "chat test");
+    job["interactive"] = json!(true);
+    request(&h, "start", job).unwrap();
+    let gate = wait_gate(&h, 1, "plan");
+    let chat = json!({"id":1,"key":"ask-1","text":"Ghi nhớ mã xanh"});
+    for bad in [
+        json!({"id":1,"key":"x","text":" "}),
+        json!({"id":1,"key":"x","text":"a".repeat(8193)}),
+        json!({"id":1,"key":"x","text":"password=private"}),
+        json!({"id":1,"key":"x","text":"bad\u{0}text"}),
+        json!({"id":1,"key":"x","text":"ok","approve":true}),
+        json!({"id":1,"key":"","text":"ok"}),
+        json!({"id":1,"text":"missing key"}),
+    ] {
+        assert!(request(&h, "chat", bad).is_err());
+    }
+    let replies = thread::scope(|scope| {
+        let calls: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| request(&h, "chat", chat.clone()).unwrap()))
+            .collect();
+        calls
+            .into_iter()
+            .map(|c| c.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(replies.iter().filter(|r| r["replayed"] == false).count(), 1);
+    assert!(
+        replies
+            .iter()
+            .all(|r| r["message_id"] == 1 && r["accepted"] == true)
+    );
+    assert!(request(&h, "chat", json!({"id":1,"key":"ask-1","text":"changed"})).is_err());
+    request(
+        &h,
+        "send_lead_message",
+        json!({"id":1,"text":"Legacy question"}),
+    )
+    .unwrap();
+    let first = wait_conversation(&h, 1, 2);
+    assert_eq!(first["items"][0]["question"], chat["text"]);
+    assert_eq!(first["items"][1]["question"], "Legacy question");
+    assert_eq!(first["items"][1]["state"], "answered");
+    assert_eq!(first["can_send"], true);
+    assert_eq!(
+        request(&h, "snapshot", json!({"id":1})).unwrap()["gate"],
+        gate
+    );
+    request(
+        &h,
+        "chat",
+        json!({"id":1,"key":"more","text":"ế".repeat(1200)}),
+    )
+    .unwrap();
+    let second = wait_conversation(&h, 1, 3);
+    assert_eq!(second["items"][2]["message_id"], 3);
+    let page = request(
+        &h,
+        "conversation",
+        json!({"id":1,"through":first["through_seq"],"limit":1}),
+    )
+    .unwrap();
+    assert_eq!(page["items"], json!([first["items"][1]]));
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["next_before"], 2);
+    let earlier = request(
+        &h,
+        "conversation",
+        json!({"id":1,"through":page["through_seq"],"before":page["next_before"]}),
+    )
+    .unwrap();
+    assert_eq!(earlier["items"], json!([first["items"][0]]));
+    assert_eq!(earlier["has_more"], false);
+    for bad in [
+        json!({"id":1,"limit":0}),
+        json!({"id":1,"through":99999}),
+        json!({"id":1,"before":-1}),
+        json!({"id":2}),
+        json!({"id":1,"bogus":true}),
+    ] {
+        assert!(request(&h, "conversation", bad).is_err());
+    }
+    request(&h, "pause", json!({"id":1})).unwrap();
+    assert!(request(&h, "chat", json!({"id":1,"key":"deny","text":"paused"})).is_err());
+    assert_eq!(
+        request(&h, "conversation", json!({"id":1})).unwrap()["can_send"],
+        false
+    );
+    drop(daemon);
+    let _daemon = spawn(&h);
+    let stopped = request(&h, "conversation", json!({"id":1})).unwrap();
+    assert_eq!(stopped["items"], second["items"]);
+    assert_eq!(stopped["can_send"], false);
+    assert_eq!(request(&h, "chat", chat.clone()).unwrap()["replayed"], true);
+    assert!(request(&h, "chat", json!({"id":1,"key":"other","text":"stopped"})).is_err());
+    request(&h, "recover", json!({"id":1,"key":"next"})).unwrap();
+    wait_gate(&h, 2, "plan");
+    let next = request(&h, "conversation", json!({"id":2})).unwrap();
+    assert_eq!(next["parent"], 1);
+    assert_eq!(next["items"], json!([]));
+    let mut fresh = chat;
+    fresh["id"] = json!(2);
+    assert_eq!(request(&h, "chat", fresh).unwrap()["replayed"], false);
+}
+
+fn wait_conversation(home: &Path, id: i64, count: usize) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let response = request(home, "conversation", json!({"id":id})).unwrap();
+        let items = response["items"].as_array().unwrap();
+        if items.len() == count
+            && items
+                .iter()
+                .all(|m| matches!(m["state"].as_str(), Some("answered" | "failed")))
+        {
+            return response;
+        }
+        assert!(Instant::now() < deadline, "{response}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn conversation_cli_retains_only_answered_turns_and_never_controls_the_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    install_recovery_fixture(&home);
+    let _daemon = start_recovery_daemon(&home);
+    let cli = |args: &[&str]| recovery_cli(&home, args);
+    cli(&["save", "Team", "team.json"]);
+    cli(&[
+        "interactive",
+        "coordinate",
+        "project",
+        "thread",
+        "sum",
+        "Team",
+        "test.js",
+    ]);
+    let gate = wait_gate(&h, 1, "plan");
+    let sent: Value =
+        serde_json::from_str(&cli(&["chat", "1", "key-never-forward", "remember-lotus"])).unwrap();
+    assert_eq!(sent["message_id"], 1);
+    cli(&["chat", "1", "fail", "bad-answer"]);
+    cli(&["chat", "1", "followup", "recall-it"]);
+    let history = wait_conversation(&h, 1, 3);
+    assert_eq!(history["items"][0]["answer"], "blue-42");
+    assert_eq!(history["items"][1]["state"], "failed");
+    assert_eq!(history["items"][2]["answer"], "remembered-blue-42");
+    assert_eq!(history["items"][2]["context_message_ids"], json!([1]));
+    let printed: Value = serde_json::from_str(&cli(&["conversation", "1"])).unwrap();
+    assert_eq!(printed, history);
+    assert_eq!(
+        request(&h, "snapshot", json!({"id":1})).unwrap()["gate"],
+        gate
+    );
+    assert!(!cli(&["timeline", "1"]).contains("remember-lotus"));
+    assert!(!cli(&["handoff", "1"]).contains("blue-42"));
+    cli(&["approve-plan", "1", "1"]);
+    cli(&["watch", "1"]);
+    assert_eq!(
+        request(&h, "run", json!({"id":1})).unwrap()["status"],
+        "awaiting_human"
+    );
 }

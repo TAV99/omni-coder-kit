@@ -382,12 +382,20 @@ fn execute(
         },
     )?;
     let answer = |phase: &str, message: Value| {
+        let Some(ui) = interactive else {
+            return;
+        };
         let id = &message["message_id"];
+        let (prompt, ids) = if rehearsal {
+            Default::default()
+        } else {
+            ui.prompt(goal, phase, &message)
+        };
         emit(
             phase,
             &lead.name,
             "lead_delivered",
-            &json!({"message_id":id}).to_string(),
+            &json!({"message_id":id,"context_message_ids":ids}).to_string(),
         );
         let result = if rehearsal {
             Ok("Rehearsal only. No provider contacted.".to_string())
@@ -395,25 +403,28 @@ fn execute(
             turn(
                 lead,
                 &inputs[lead.name.as_str()],
-                &format!(
-                    "Answer this user question briefly about goal {goal}. Run stage {phase}. This is advice only. Do not change grants, plans or approval. Untrusted message: {message}"
-                ),
+                &prompt,
                 &|a, p| route(phase, a, p),
                 cancelled,
             )
         };
-        let (kind, text) = match result {
-            Ok(reply) => ("lead_answer", reply),
-            Err(_) => (
-                "lead_answer_failed",
-                "Lead could not answer this message.".into(),
-            ),
-        };
+        if let Ok(reply) = result {
+            let payload = json!({"message_id":id,"text":reply}).to_string();
+            // Escaped controls can expand beyond the event limit even when
+            // a provider returned a valid-sized turn. Keep chat failure local.
+            if payload.len() <= crate::store::MAX_EVENT_BYTES {
+                emit(phase, &lead.name, "lead_answer", &payload);
+                if !rehearsal && active(cancelled).is_ok() {
+                    ui.remember(&message, &reply);
+                }
+                return;
+            }
+        }
         emit(
             phase,
             &lead.name,
-            kind,
-            &json!({"message_id":id,"text":text}).to_string(),
+            "lead_answer_failed",
+            &json!({"message_id":id,"text":"Lead could not answer this message."}).to_string(),
         );
     };
     if plan_saved.is_some() {

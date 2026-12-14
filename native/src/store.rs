@@ -1,6 +1,7 @@
 //! The UI never opens the database. Core serializes mutations and event appends.
 use crate::{Agent, label, validate_team, workspace};
 mod activity;
+mod conversation;
 mod session;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -43,6 +44,7 @@ pub(crate) enum Started {
 }
 
 pub(crate) struct Store(Connection);
+pub(crate) const MAX_EVENT_BYTES: usize = 65536;
 const INTERRUPTED: &str =
     "Service stopped before the previous run finished. Review the activity before retrying.";
 
@@ -469,7 +471,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -499,7 +501,7 @@ impl Store {
         kind: &str,
         message: &str,
     ) -> Result<()> {
-        ensure!(message.len() <= 65536, "Event too large");
+        ensure!(message.len() <= MAX_EVENT_BYTES, "Event too large");
         let tx = self.0.transaction()?;
         ensure!(
             tx.execute(

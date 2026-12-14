@@ -38,6 +38,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| chat | id, key, text | [P7](#p7-ai-lead-conversations) durable, replay-safe message receipt |
+| conversation | id, before?, through?, limit? | Paged Lead exchanges and current send availability |
 | recovery_status | id | [P6](#p6-crash-recovery) local eligibility, checkpoint IDs and prior gate |
 | recover | id, key | Child id and replayed flag for an interrupted CLI session |
 | projects | before?, limit? | Canonical project paths grouped by latest run ID, newest first |
@@ -49,7 +51,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | snapshot | id | Consistent `{run, graph, through_seq, roles}` as of one SQLite read transaction. Graph is null outside coordinate mode |
 | events | id, after?, through? | Up to eight rows ordered by seq in the interval `after < seq <= through`. Defaults are zero and the largest signed 64-bit integer |
 | pause, resume, cancel | id | id and current requested status. Cancellation is asynchronous |
-| handoff | id | Text excerpt from the last 12 events excluding task completions, up to 380 characters per message, bounded to 8 KiB |
+| handoff | id | Text excerpt from the last 12 eligible events excluding chat, internal checkpoints and task completions, up to 380 characters per message, bounded to 8 KiB |
 | stop | {} | stopping flag. Refused during active work |
 
 ## Reconnecting and polling
@@ -163,7 +165,7 @@ A waiting run keeps its active project lock and status `running`. Interpret a no
 | decide_candidate | id, digest, accept | Record a single candidate_accepted or candidate_rejected event for the entire tested set. Acceptance selects export and keeps awaiting_human. Rejection settles as rejected and disables integration. |
 | integration_status | id | Return id, status, can_preview and requires_terminal. Only integrated means that Core applied changes. |
 
-Notes and messages are bounded to 2048 UTF-8 bytes. Messages use `lead_message`, `lead_delivered`, then `lead_answer` or `lead_answer_failed`, correlated by message_id. Delivery records an attempt. Messages are advisory. Plan edits use the dedicated change request. A cancelled or interrupted run can leave queued messages undelivered. Never forward queued messages on restart.
+Decision notes and legacy inbox messages are bounded to 2048 UTF-8 bytes. See [P7](#p7-ai-lead-conversations) for keyed messages. Messages use `lead_message`, `lead_delivered`, then `lead_answer` or `lead_answer_failed`, correlated by message_id. Delivery records an attempt. Messages are advisory. Plan edits use the dedicated change request. A cancelled or interrupted run can leave queued messages undelivered. Never forward queued messages on restart.
 
 Snapshot turns contain task_id, turn_id, paused and stopping. A worker turn can start or end between events. Refresh turns even when through_seq stays constant. The `turn_finished` event describes provider, configured model, supplied input_files, skills and elapsed_ms including any hold. This is no evidence of model reads or quota remaining.
 
@@ -383,3 +385,51 @@ The nullable pending_gate names the last unanswered gate when available. It gran
 `v1.recover` accepts only `{"id":17,"key":"recover-17-once"}`. It creates one child using the frozen job, records the parent and recovery reference atomically and returns `{"id":18,"replayed":false}`. A repeat with the same parent and key returns that child with replayed true even after restart. Another recovery key for that parent fails. Keys cannot alias ordinary start requests. Capacity and the single active run per project still apply.
 
 Start the child cursor from its own snapshot. Interactive children require fresh plan approval beginning at version 1. Do not replay parent messages, turn IDs, gate versions or approval actions. Provider observations, tests, reviewer verdicts and human decisions are per run. The filtered timeline exposes session_recovered with parent and source IDs and proposal_reused with the agent name. The internal session_plan event contains task text and a fingerprint. Keep it out of ordinary logs. See [P6](P6.md) for the terminal flow and SwiftUI prompt.
+
+## P7 AI Lead conversations
+
+Negotiate `v1.chat` and `v1.conversation` through health. Both require an interactive run and reject unknown parameters. Each run has one thread. The goal is its opening request. P7 reuses the SQLite event journal, including older interactive inbox messages.
+
+### Sending
+
+```json
+{"jsonrpc":"2.0","id":51,"method":"v1.chat","params":{"id":17,"key":"question-1","text":"Which worker covers validation?"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":51,"result":{"id":17,"accepted":true,"message_id":1,"replayed":false}}
+```
+
+The key is scoped to the run. Use 1–80 UTF-8 bytes of letters, numbers, internal spaces, underscores or hyphens. Use a new key for a new message. Repeating the exact key and text returns the same message_id with replayed true, including after settlement or restart. Changed text under that key fails. Only a digest of the key is journaled.
+
+Text must be nonblank, contain no NUL, pass the credential filter and fit 8192 UTF-8 bytes. Up to 256 messages can be accepted per run across both methods, with up to 32 in the pending queue. New submissions require an active, unpaused, non-cancelling run with an open inbox. The original send_lead_message method still requires fewer than 32 messages accepted so far, has a 2048-byte limit and returns the original acknowledgment. The snapshot's chat_open field applies to that legacy method.
+
+### History
+
+`v1.conversation` takes `id` and optional `before` (exclusive positive message ID), `through` (inclusive event sequence) and `limit` (1–32, default 16). The first page contains the newest exchanges in chronological order. For older pages send next_before as before and pass the same through_seq as through. An example result follows.
+
+```json
+{
+  "id":17,"parent":null,"goal":"Build a checkout form","lead":"Lead",
+  "status":"running","can_send":true,"max_messages":256,"max_text_bytes":8192,
+  "through_seq":23,"has_more":false,"next_before":null,
+  "items":[
+    {"message_id":1,"question":"Which worker covers validation?",
+     "answer":"The plan assigns validation to Frontend.","state":"answered",
+     "phase":"plan","sent_at":1797178700,"sent_seq":20,"delivered_at":1797178701,
+     "answered_at":1797178703,"updated_seq":23,"context_message_ids":[]}
+  ]
+}
+```
+
+The cursor freezes message state only. The run status and can_send reflect the current service. Refresh without through for new activity. Use the pair of run ID and message ID for identity. Each item's phase is the submission phase. Event sequences are integers and timestamps are Unix seconds. The answer and delivery or answer timestamps remain null until recorded.
+
+| State | Meaning |
+| --- | --- |
+| queued | Human message persisted, waiting for a safe boundary |
+| delivered | Lead handling started, reply pending |
+| answered | Reply saved |
+| failed | Safe error text saved, excluded from later context |
+| undelivered | Run ended or was interrupted without a reply. A non-null delivered_at records an earlier delivery attempt. |
+
+The lead_delivered event includes context_message_ids, the prior exchange IDs used for that prompt. Legacy or pending rows can have null. Rehearsal uses no model and reports an empty list. The Lead receives up to 12 recent successful exchanges within 32 KiB of encoded history, the goal, stage, latest proposed plan and current question. Only advisory Lead calls use this context. A new run starts empty. See the [P7 guide and SwiftUI prompt](P7.md).
