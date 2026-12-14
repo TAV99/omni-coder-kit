@@ -52,7 +52,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
-  interactive [--manual-recovery] [--questions] [--local-tools] START...   require approval for a new run or retry
+  interactive [--manual-recovery] [--questions] [--local-tools] [--structural-replans] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
   quota ID                                   inspect observed quota and waits
   quota-policy ID KEY MAX_WAIT_SECONDS        opt in, or use zero to disable
@@ -60,6 +60,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   steer ID KEY TASK TEXT                      request an instruction change
   decide-steering ID REQUEST VERSION accept|reject KEY
   agents ID [THROUGH]                        read delegated work and attempts
+  propose-replan ID KEY TEXT | replan ID REQUEST
+  decide-replan ID REQUEST VERSION accept|reject KEY
   tools ID | tool-request ID REQUEST
   decide-tool ID REQUEST VERSION allow_once|deny KEY
   questions ID [THROUGH]                     read private clarification history
@@ -134,14 +136,20 @@ fn main() -> Result<()> {
     let mut manual = false;
     let mut questions = false;
     let mut tools = false;
+    let mut structural = false;
     if interactive {
         args.remove(0);
         while args.first().is_some_and(|s| {
             matches!(
                 s.as_str(),
-                "--manual-recovery" | "--questions" | "--local-tools"
+                "--manual-recovery" | "--questions" | "--local-tools" | "--structural-replans"
             )
         }) {
+            if args[0] == "--structural-replans" {
+                args.remove(0);
+                structural = true;
+                continue;
+            }
             if args[0] == "--local-tools" {
                 args.remove(0);
                 tools = true;
@@ -168,6 +176,9 @@ fn main() -> Result<()> {
     let call = |method: &str, mut params: Value| {
         if method == "start" && interactive {
             params["interactive_questions"] = json!(questions);
+            if structural {
+                params["structural_replans"] = json!(true);
+            }
             if tools {
                 params["local_tools"] = json!(true);
             }
@@ -328,6 +339,17 @@ fn main() -> Result<()> {
         "request-plan-change" if args.len() == 4 => call(
             "request_plan_change",
             json!({"id":number(1)?,"version":number(2)?,"note":arg(3)?}),
+        )?,
+        "propose-replan" if args.len() == 4 => call(
+            "propose_replan",
+            json!({"id":number(1)?,"key":arg(2)?,"text":arg(3)?}),
+        )?,
+        "replan" if args.len() == 3 => {
+            call("replan", json!({"id":number(1)?,"request_id":arg(2)?}))?
+        }
+        "decide-replan" if args.len() == 6 => call(
+            "decide_replan",
+            json!({"id":number(1)?,"request_id":arg(2)?,"version":number(3)?,"decision":arg(4)?,"key":arg(5)?}),
         )?,
         "tools" if args.len() == 2 => call("tools", json!({"id":number(1)?}))?,
         "tool-request" if args.len() == 3 => call(

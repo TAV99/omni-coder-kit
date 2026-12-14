@@ -104,6 +104,9 @@ pub(crate) struct Ticket {
     pub provider: String,
 }
 impl Quota {
+    pub fn waiting(&self) -> bool {
+        !self.state.lock().unwrap().inflight.is_empty()
+    }
     pub fn policy(&self, limit: u64) {
         self.state.lock().unwrap().limit = limit;
         self.wake.notify_all();

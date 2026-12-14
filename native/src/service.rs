@@ -45,6 +45,7 @@ rpc_methods! {
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
+    ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
     Conversation => "v1.conversation", Chat => "v1.chat",
@@ -151,7 +152,11 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
         }
         if matches!(
             kind,
-            "awaiting_input" | "question_opened" | "steer_proposed" | "tool_requested"
+            "awaiting_input"
+                | "question_opened"
+                | "steer_proposed"
+                | "tool_requested"
+                | "replan_proposed"
         ) && !cancel.load(Ordering::SeqCst)
             && let Some(ui) = &interactive
         {
@@ -314,6 +319,42 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                         .map(|p| p.view())
                 });
             state.db.reply_preview(q, preview)
+        }
+        Method::Replan => state.db.replan(id()?, &params),
+        Method::ProposeReplan | Method::DecideReplan => {
+            let id = id()?;
+            let propose = matches!(method, Method::ProposeReplan);
+            if let Some(receipt) = state.db.replan_replay(id, &params, propose)? {
+                return Ok(receipt);
+            }
+            let c = state.active.get(&id).context("Inactive run")?;
+            ensure!(
+                !c.paused && !c.cancelled.load(Ordering::SeqCst),
+                "Run paused or cancelling"
+            );
+            let ui = c
+                .interactive
+                .clone()
+                .filter(|ui| ui.structural_replans)
+                .context("Structural replans disabled")?;
+            let run = state.db.run(id)?;
+            let phase = run["phase"].as_str().context("Missing phase")?;
+            ensure!(matches!(phase, "cook" | "fix"), "No open task workspace");
+            if propose {
+                ensure!(
+                    !ui.gate_open() && !ui.routes.quota.waiting(),
+                    "Another gate or wait is active"
+                );
+                ui.steering.lock().unwrap().propose(&params, |v| {
+                    state
+                        .db
+                        .update(id, phase, "Human", "replan_requested", &v.to_string())
+                })
+            } else {
+                ui.command(wire, &params, |kind, v| {
+                    state.db.commit_replan(id, phase, kind, v)
+                })
+            }
         }
         Method::Steer => {
             crate::steering::fields(&params, &["id", "key", "task_id", "text"])?;
@@ -530,6 +571,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             let interactive = launch.job.interactive.then(|| {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
                 ui.questions = launch.job.interactive_questions;
+                ui.structural_replans = launch.job.structural_replans;
                 if launch.job.local_tools {
                     ui.tools = Some((id, state.home.clone()));
                 }

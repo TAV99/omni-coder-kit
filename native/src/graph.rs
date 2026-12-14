@@ -18,10 +18,11 @@ use checkpoint::{Checkpoint, Submission};
 mod manager;
 mod quota;
 mod recovery;
+mod replan;
 use manager::WorkspaceManager;
 use recovery::{MAX_REVISIONS, Revision, Routing};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Task {
     pub id: String,
@@ -34,6 +35,8 @@ pub(crate) struct Task {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Graph {
     pub tasks: Vec<Task>,
+    #[serde(skip)]
+    structure: replan::Structure,
     #[serde(skip)]
     routing: Routing,
     #[serde(skip)]
@@ -321,7 +324,7 @@ impl Graph {
                 .iter()
                 .map(|t| t.id.clone())
                 .collect::<Vec<_>>();
-            if self.steer_wave(r, &done, &ready)? {
+            if self.steer_wave(r, &done, &ready, &manager)? {
                 continue;
             }
             index += 1;

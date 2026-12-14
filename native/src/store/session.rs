@@ -136,6 +136,7 @@ impl Store {
         let mut stmt = self.0.prepare(
             "SELECT kind,message FROM events WHERE run_id=?1 AND kind IN (
             'question_opened','session_recovered','session_plan','awaiting_input','plan_change_requested','plan_approved',
+            'replan_proposed','replan_expired','replan_applied','replan_rejected',
             'recovery_selected','correction_requested','workspace_opened','proposal','review_rejected')
             ORDER BY seq")?;
         let mut rows = stmt.query([id])?;
@@ -157,7 +158,7 @@ impl Store {
                 "session_plan" => {
                     result.resume.plan = Some(serde_json::from_str::<SessionPlan>(&text)?)
                 }
-                "awaiting_input" => {
+                "awaiting_input" | "replan_proposed" => {
                     result.status.pending_gate = serde_json::from_str::<Value>(&text)?["kind"]
                         .as_str()
                         .map(str::to_owned)
@@ -205,6 +206,11 @@ impl Store {
             {
                 graph.fill_restores(self.replay(prior, &result.job.team)?)?;
                 cursor = prior;
+            }
+            if let Some(effective) = graph.replacement_graph()
+                && let Some(plan) = &mut result.resume.plan
+            {
+                plan.tasks.clone_from(&effective.tasks);
             }
             result.resume.graph = graph.recover();
             if let Some(graph) = &result.resume.graph {

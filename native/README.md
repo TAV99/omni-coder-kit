@@ -1,8 +1,10 @@
 # Omni Native Core
 
-Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p12) for the P8–P16 implementation plans.
+Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the current scope, evidence and open work. Read the [architecture](ARCHITECTURE.md) for system boundaries and the [roadmap](ROADMAP.md#remaining-sequence-after-p13) for the P8–P16 implementation plans.
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
+
+[P13 Advanced Dynamic Replanning](P13.md) lets an interactive Lead propose splits, merges and replacements of unfinished tasks. Inspect each graph diff and approve or reject it from the CLI.
 
 [P12 Local tools](P12.md) adds opt-in, one-call approval for read-only MCP stdio and JSON plugins. The macOS CLI runs pinned adapters in a dedicated sandbox. Project discovery stays passive.
 
@@ -115,7 +117,9 @@ To share an existing file, exactly two editors must each list its identical path
 
 ### Dynamic replanning and agent recovery
 
-`coordinate` uses the signed-in CLI team. If a worker fails, Core keeps successful siblings and asks the Lead for changes to pending executors and dependency edges. IDs, task descriptions, file owners and write sets stay fixed. Core checks authorization, full coverage and cycles, then schedules the remaining tasks with one turn per executor per wave. The Lead and reviewer keep their roles. Each may use a separate ordered list of authorized fallback CLIs. Without that list an unavailable role cannot switch providers.
+`coordinate` uses the signed-in CLI team. If a worker fails, Core keeps successful siblings and asks the Lead for changes to pending executors and dependency edges. IDs, task descriptions, file owners and write sets stay fixed during ordinary worker recovery. Core checks authorization, full coverage and cycles, then schedules the remaining tasks with one turn per executor per wave. The Lead and reviewer keep their roles. Each may use a separate ordered list of authorized fallback CLIs. Without that list an unavailable role cannot switch providers.
+
+For structural changes, start with `interactive --structural-replans coordinate`. Use `propose-replan` to request a change, `replan` to read the preview and `decide-replan` for the exact version. Completed tasks stay intact. A separate limit of two approvals applies per run. Use [P6 recovery](P6.md) after an interruption to recheck the latest approved graph. An ordinary retry after structural approval starts fresh.
 
 To authorize Delivery to handle Pricing tasks, add `"fallback_workers": ["Delivery"]` to Pricing in the team JSON. This permits Delivery's CLI and model to receive Pricing's scoped snapshot, selected skills, prerequisite summaries and task history during recovery. The executor uses its own instructions. Its own source grants are excluded from the delegated snapshot. The frozen team preset is the only source of fallback grants for scoped tasks. A fallback must be another CLI worker with matching permission. Prompt-only tasks without skills can move between prompt workers automatically. The [recovery preset](examples/coordinate/recovery-team.json) opts the checkout editors into **mutual delegation**. The [recorded preset](examples/coordinate/team.json) retains its original grants.
 

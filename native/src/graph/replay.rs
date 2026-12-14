@@ -1,9 +1,17 @@
 //! The same reducer backs the live graph view and verifies persisted work at approval.
 use super::*;
+#[path = "replan_replay.rs"]
+mod structural;
 
 #[derive(Default)]
 pub(crate) struct Replay {
+    structural: bool,
+    requests: HashSet<String>,
+    change: Option<Value>,
+    preview: Option<(Value, Option<Graph>)>,
+    last_wave: usize,
     quota_probes: HashSet<String>,
+    quota_waits: HashSet<String>,
     steer_request: Option<Value>,
     steer_proposal: Option<Value>,
     steer_accepted: bool,
@@ -35,6 +43,39 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        if kind.starts_with("replan_") {
+            return self.structural_event(team, phase, worker, kind, serde_json::from_str(text)?);
+        }
+        if self.preview.is_some() {
+            ensure!(
+                !matches!(
+                    kind,
+                    "task_started"
+                        | "task_completed"
+                        | "graph_revised"
+                        | "workspace_merged"
+                        | "steer_requested"
+                        | "workspace_opened"
+                        | "quota_retry_claimed"
+                        | "quota_wait_started"
+                        | "cli_observation"
+                ),
+                "Pending structural proposal"
+            );
+        }
+        if self.structural && matches!(kind, "quota_wait_started" | "quota_wait_ended") {
+            let v: Value = serde_json::from_str(text)?;
+            let id = v["wait_id"].as_str().context("Missing quota wait ID")?;
+            ensure!(worker == "Core", "Invalid quota wait author");
+            if kind == "quota_wait_started" {
+                ensure!(
+                    self.quota_waits.insert(id.to_owned()),
+                    "Duplicate quota wait"
+                );
+            } else {
+                ensure!(self.quota_waits.remove(id), "Unknown quota wait");
+            }
+        }
         if kind == "quota_retry_claimed" {
             let v: Value = serde_json::from_str(text)?;
             ensure!(worker == "Core", "Invalid quota claim author");
@@ -73,6 +114,7 @@ impl Replay {
                     ensure!(
                         worker == "Human"
                             && self.steer_request.is_none()
+                            && self.change.is_none()
                             && self.state.get(id).is_some_and(|s| s == "queued")
                             && self.merged.is_none()
                             && self.task_attempts.get(id).copied().unwrap_or(0) == 0
@@ -290,6 +332,8 @@ impl Replay {
                     );
                 }
             }
+            self.last_wave = 0;
+            graph.routing.failures.clear();
             self.previous = std::mem::take(&mut graph.checkpoints);
             self.reused.clear();
             self.correction = false;
@@ -405,6 +449,7 @@ impl Replay {
         if kind == "workspace_merged" {
             ensure!(
                 worker == "Core"
+                    && self.change.is_none()
                     && self.state.values().all(|s| s == "completed")
                     && value["files"] == self.digests.len(),
                 "Incomplete workspace"
@@ -480,6 +525,7 @@ impl Replay {
         let state = match kind {
             "task_started" => {
                 let wave = self.waves[id];
+                self.last_wave = wave;
                 ensure!(
                     (old == "queued" || (old == "failed" && self.quota_probes.remove(id)))
                         && value["wave"] == wave
@@ -642,12 +688,15 @@ impl Replay {
             .retain(|id, _| graph.checkpoints.contains_key(id));
         graph.routing.revision = 0;
         graph.routing.exhausted.clear();
+        graph.structure = Default::default();
+        graph.routing.failures.clear();
         Box::new(graph)
     }
 
     pub fn verify(&self, changes: &Files) -> Result<()> {
         ensure!(
             !self.retry
+                && self.change.is_none()
                 && self.merged.as_deref() == Some(&hash(serde_json::to_vec(changes)?))
                 && self.digests.len() == changes.len()
                 && changes
@@ -697,6 +746,11 @@ impl Replay {
             .collect::<Vec<_>>();
         let mut view = json!({"id":id,"status":status,"attempt":self.attempt,"tasks":tasks,
             "shared_files":self.shared,"workspace_digest":self.merged});
+        if self.structural
+            && let Some(graph) = &self.plan
+        {
+            view["graph_version"] = json!(graph.graph_version());
+        }
         if topology {
             let mut groups: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
             for (task, wave) in &self.waves {

@@ -2,7 +2,7 @@
 
 [Roadmap](ROADMAP.md) · [Working handoff](HANDOFF.md) · [Current wire contract](IPC.md) · [Desktop runbook](DESKTOP.md)
 
-**Scope · 2026-12-14.** This describes the macOS Rust service through P12. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P12 design and proposals for P13–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
+**Scope · 2026-12-14.** This describes the macOS Rust service through P13. The Node CLI and Squad daemon have their own state and roadmap. The last sections record the delivered P8–P13 design and proposals for P14–P16. Only [IPC.md](IPC.md) and the running service's `v1.health.methods` describe callable methods.
 
 ## Follow a request through the system
 
@@ -30,6 +30,10 @@ SwiftUI ── RustWindow / AppModel / RustSession / client ──┤
 4. [Graph](src/graph.rs) validates the DAG, dispatches waves and records owner and executor separately. A successful coordinated round merges submissions in [WorkspaceManager](src/graph/manager.rs). [Workspace](src/workspace.rs) and [build](src/build.rs) validate the candidate in isolation before independent review. Rehearsal produces simulated text and no test evidence.
 5. Settlement replays assignments, proposals, approval and review via `reviewed_output` and [graph replay](src/graph/replay.rs). A successful run reaches `awaiting_human`. Candidate selection, export, local integration, a Git branch commit and remote draft creation remain separate actions. The [integration code](src/integration.rs) rechecks the relevant evidence and current files.
 
+### Structural replanning
+
+[Graph validation](src/graph/replan.rs) shares the wave reservation with P10. A user request or a Lead suggestion waits for worker completion, quota handling and required reassignment. The Lead supplies a complete graph and replacement map. Rust checks the frozen grants, completed identities, lineage and routing, computes invalidations and publishes a private preview. [Store](src/store/replan.rs) validates a matching human decision through [the replay reducer](src/graph/replan_replay.rs) before committing the change and all new task declarations in one transaction. Review and P6 recovery use the resulting graph. See [P13](P13.md).
+
 ### Local tool boundary
 
 [Planning](src/tools/planning.rs) combines an independent [registry](src/tools.rs) with only the Lead's frozen source map. The shared [JSON decoder](src/strict_json.rs) rejects duplicate keys. One exact interactive decision permits a single claimed invocation. [Runner](src/tools/runner.rs) executes a private copy of verified bytes in a dedicated macOS sandbox with bounded pipes and an empty environment. The [MCP](src/tools/mcp.rs) and [plugin](src/tools/plugin.rs) adapters validate the response before the Lead receives an untrusted excerpt. [Tool replay](src/store/tools.rs) checks the grant sequence and plan provenance. A started call without a durable finish after interruption is unknown. See [P12](P12.md) for the registry and unsupported cases.
@@ -44,6 +48,7 @@ SwiftUI ── RustWindow / AppModel / RustSession / client ──┤
 | Message ID and message key | Per-run message order and deduplication. P7 stores a key digest. | Reuse the key only for the same run and exact text. A receipt precedes a possible answer. |
 | Gate kind and version | Human decision in an active interaction. Plan, recovery and correction have distinct counters. | Read the live gate again on conflict. A phase label cannot authorize a decision. |
 | Task ID, attempt, turn ID | A task may execute repeatedly under different workers. A turn ID expires when its process ends. | Match the displayed task and turn before controls. Never infer execution from a cached result. |
+| Structural request ID and graph version | Each opt-in run starts at version 1. Each accepted replacement advances it once. | Pair the live version with the run and request IDs. Rejection keeps the same version. |
 | Plan version, graph revision, workspace attempt | Proposal edits, recovery decisions and correction rounds are separate. | Retain all three. Never increment one on behalf of another. |
 | Checkpoint key, tested digest, review digest | Task reuse, candidate validation and human delivery decisions cover different inputs. | Recheck all evidence after a changed decision or candidate. Only the appropriate digest can authorize an action. |
 
@@ -70,7 +75,7 @@ A CLI-only interactive team has one Lead, one to four workers and an independent
 
 ## Proposed decisions for P8–P16
 
-**Status · P8–P12 delivered, P13–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+**Status · P8–P13 delivered, P14–P16 proposed.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
 
 | Phase and decision | Reason and trade-off | Proof required |
 | --- | --- | --- |
@@ -103,7 +108,7 @@ For P8 onward, route planning responses through one strict decoder. A normal ass
 - **Opt in.** A new blocking feature requires explicit support from the submitting client. Use optional Job fields omitted at their defaults. Preserve the old serialized job when absent. Feature discovery goes through `rpc_methods!` in [service](src/service.rs). Register a capability only with its implementation, validation and tests.
 - **Concurrency.** Validate inputs under the existing state lock, perform slow work outside it, then recheck run, cancellation, gate and revision before committing. Do not call providers while holding the interaction mutex. For new keyed decisions, store a receipt with the event in one transaction. Compare a canonical typed payload digest on replay. Identical retries return the original result and conflicting payloads fail.
 - **Events.** Keep each persisted payload within 65,536 bytes. Include run-scoped identity, reject invalid transitions during replay and never publish uncommitted state. Separate private data from allowlisted public projections. Never use a UI sequence as an event cursor.
-- **Compatibility.** P8–P13 propose additive events and optional fields on schema v2. P14 proposes a transactional v3 migration. Recheck the actual version before implementation. Reject unknown future schemas before writes. Include a pre-feature fixture and an interrupted-run fixture in migration tests.
+- **Compatibility.** P8–P13 use additive events and optional fields on schema v2. P14 proposes a transactional v3 migration. Recheck the actual version before implementation. Reject unknown future schemas before writes. Include a pre-feature fixture and an interrupted-run fixture in migration tests.
 - **Boundaries.** Keep model calls on signed-in CLIs. Never widen scope, select an API, publish or silently re-dispatch on restart. Protect the active project lock through waits. A new feature that changes worker inputs must extend the workspace or task fingerprint before enabling reuse.
 
 ## Verification and handoff
@@ -119,4 +124,4 @@ cargo test --locked --all-features -- --include-ignored
 git diff --check -- .
 ```
 
-The P12 baseline is 111 library, 40 lifecycle and 8 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.
+The P13 baseline is 114 library, 45 lifecycle and 8 policy tests. Record the actual totals, new failure cases and offline versus live evidence. Update [IPC](IPC.md), [README](README.md), [roadmap](ROADMAP.md) and [handoff](HANDOFF.md) when behavior ships. The SwiftUI agent owns desktop edits and contract tests in its own worktree. Track Core completion and desktop verification separately. Commit or push only on user request.

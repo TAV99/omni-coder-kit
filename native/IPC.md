@@ -38,6 +38,9 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |
 | start | Job fields below | id and replayed flag |
+| propose_replan | id, key, text | [P13](#p13-structural-replans) keyed change request |
+| replan | id, request_id | Private proposal and current state |
+| decide_replan | id, request_id, version, decision, key | Keyed accept or reject receipt and effective graph version |
 | tools | id | [P12](#p12-local-tool-grants) registry, passive declarations and run requests |
 | tool_request | id, request_id | Private preview of a single scoped lookup |
 | decide_tool | id, request_id, version, key, decision | Keyed allow_once or deny receipt |
@@ -645,3 +648,41 @@ An identical retry on the same run returns replayed true, including after settle
 Core journals tool_requested, tool_decided, tool_started and tool_finished. A stale preview uses a Core expiry decision. A normal cancellation settles an outstanding claim as cancelled. A crash leaves an unfinished claim unknown. The tools request summaries, snapshot gate and tool event projections in events and timeline exclude argument values, input paths, stderr and raw output. The private SQLite journal contains the original request. Handoff excludes tool events.
 
 Only validated, bounded untrusted excerpts enter the next Lead planning turns. When results exist, the plan gate and session_plan include `tool_results`, an ordered array with request_id, adapter, request_digest and result_digest. Session and graph input digests bind these references. Approval and review remain separate. Interrupted runs with tool requests return retry_required unless cancellation already took precedence. An ordinary retry replans from scratch with no inherited checkpoint or grant. Quota waiting never repeats a tool. See [P12](P12.md) for registry, limits, protocol and desktop handoff.
+
+## P13 structural replans
+
+Negotiate all three methods before sending `structural_replans: true` on `v1.start`. This optional Job boolean defaults to false and is omitted when false. It requires a live interactive, coordinated, CLI-only development job with a test. The database stays at schema v2. A regular retry must opt in again.
+
+On an opted-in run, `graph.graph_version` starts at 1 once the graph exists. Up to two accepted structural changes advance it to 2 and 3. Keep this separate from plan version, provider recovery revision, task attempt, workspace attempt and correction budget. The version in a structural gate equals the base graph version. Multiple requests can share a version after rejection. Match run ID, request ID and version together.
+
+| Method | Contract |
+| --- | --- |
+| `v1.propose_replan` | Send `id,key,text` while `snapshot.can_propose_replan` is true. Text must be nonblank and at most 2048 UTF-8 bytes. Core reserves the next wave boundary and returns `id,accepted,request_id,replayed`. The Lead can also suggest a change after successful provider recovery. |
+| `v1.replan` | Send `id,request_id`. Returns `id,request_id,version,state` plus preview fields when available. States are `queued`, `pending`, `applied`, `rejected` and `expired`. An unknown request fails. |
+| `v1.decide_replan` | Send `id,request_id,version,decision,key` for the exact pending gate. Decisions are `accept` and `reject`. The receipt adds the effective `graph_version` to the request receipt shape. `accepted:true` acknowledges either command. |
+
+Use distinct label keys for the request and decision. Retry the exact payload after a lost reply. An identical committed command returns `replayed:true` even after restart. Conflicting reuse, extra fields, stale decisions, paused or closing runs and competing changes fail. A queued request can wait for running workers, quota recovery and reassignment. One pending change is shared with P10 steering. Advisory chat can queue during structural review. Its delivery waits until the gate closes.
+
+A snapshot announces the gate with a compact reference.
+
+```json
+{"kind":"replan","request_id":"r1","version":1}
+```
+
+Read the complete preview through `v1.replan`. The immutable proposal includes `kind`, `reason`, `base_graph_version`, `proposed_graph_version`, `base_digest`, `request_digest`, `proposal_digest`, `before`, `before_edges`, `before_executor_overrides`, `retained` and `requires_new_run`. The digests are opaque. If a proposal needs new grants, roles, tools or a different test, only rejection is permitted. A new job requires a separate human action.
+
+An applicable preview also includes the complete proposed `tasks`, `after_edges`, `executor_overrides`, `remaining_waves`, `added`, `changed`, `invalidated` and `replaced`. Tasks use the plan gate shape. Edges contain `from` prerequisite and `to` dependent. Executor maps default to the task owner. Waves are ordered arrays of pending task IDs. The replacement map links removed IDs to arrays of fresh IDs. Retained IDs are completed checkpoints. Changed IDs survive with revised instructions or dependencies. Invalidated IDs cover old tasks affected by either graph's downstream dependencies.
+
+```json
+{"jsonrpc":"2.0","id":47,"method":"v1.decide_replan","params":{"id":17,"request_id":"r1","version":1,"decision":"accept","key":"decision-17-1"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":47,"result":{"id":17,"accepted":true,"request_id":"r1","graph_version":2,"replayed":false}}
+```
+
+Core journals `replan_requested`, `replan_proposed`, `replan_applied`, `replan_rejected` and `replan_expired`. A provider-recovery `replan_requested` lacks a request ID and opens no structural gate. Structural events in `v1.events` expose IDs and versions. Timeline adds filtered change IDs and counts. The private journal stores the original instruction and proposal. Invalid or unavailable proposals expire. Unresolved requests on a closed run read as expired. A proposal cannot survive a daemon restart as an actionable gate.
+
+On approval, Core atomically writes the human decision, proposal and base digests, lineage, new version and new task declarations before dispatch. P9 keeps the original card IDs and records each worker card's first `graph_version`. A replaced card has `status:"replaced"` and `replaced_by`. Successor cards use IDs like `worker:b1:v2` with `replaces`. Refresh graph, snapshot and agents together. Start a new pinned page sequence to see the new version.
+
+P6 recovery rebuilds the effective graph, rechecks inputs and requires new plan approval in the child. An ordinary retry after an applied replan starts fresh. See [P13](P13.md) for the CLI flow, recovery constraints and SwiftUI prompt.

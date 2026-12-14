@@ -5,6 +5,7 @@ mod agents;
 mod conversation;
 mod questions;
 pub(crate) mod quota;
+mod replan;
 mod session;
 pub(crate) mod steering;
 pub(crate) mod tools;
@@ -30,6 +31,8 @@ pub(crate) struct Job {
     pub interactive_questions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_tools: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structural_replans: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub manual_recovery: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,7 +94,7 @@ pub(crate) fn reviewed_output(
     let mut approved = None;
     let mut assignments = Vec::new();
     let mut proposals = std::collections::HashMap::new();
-    let mut graph = crate::graph::Replay::default();
+    let mut graph = crate::graph::Replay::for_job(job.structural_replans);
     let mut verdict = None;
     let mut proof: Option<workspace::Evidence> = None;
     let mut changes = workspace::Files::new();
@@ -290,7 +293,10 @@ pub(crate) fn reviewed_output(
     } else {
         "Proposals".to_owned()
     }];
-    for (name, task) in assignments {
+    for (name, mut task) in assignments {
+        if let Some(effective) = graph.replacement_graph() {
+            task = effective.assignment(&name);
+        }
         let text = proposals.get(&name).context("Missing worker output")?;
         parts.push(format!("## {name} — {task}\n{text}"));
     }
@@ -385,6 +391,10 @@ impl Store {
             !job.local_tools || job.interactive && !job.rehearsal,
             "Local tools require live interactive CLI mode"
         );
+        ensure!(
+            !job.structural_replans || job.interactive && job.coordinated,
+            "Structural replans require interactive coordination"
+        );
         crate::context::check_text(&job.key)?;
         crate::context::check_text(&job.goal)?;
         ensure!(
@@ -463,7 +473,7 @@ impl Store {
                 && !prev.share_handoff
                 && !self
                     .0
-                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested')")?
+                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested','replan_applied')")?
                     .exists([parent])?
             {
                 resume = self.replay(parent, &job.team)?.resume().map(|graph| {
@@ -507,7 +517,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND kind NOT IN ('tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -726,7 +736,12 @@ impl Store {
         Ok(self.replay(id, &job.team)?.view(id, &status))
     }
     fn replay(&self, id: i64, team: &[Agent]) -> Result<crate::graph::Replay> {
-        let mut graph = crate::graph::Replay::default();
+        let enabled: bool = self.0.query_row(
+            "SELECT coalesce(json_extract(job,'$.structural_replans'),0) FROM runs WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        let mut graph = crate::graph::Replay::for_job(enabled);
         let mut stmt = self
             .0
             .prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
@@ -763,6 +778,9 @@ impl Store {
                 "agent": r.get::<_, String>(2)?,
                 "message": if r.get::<_,String>(5)?.starts_with("tool_") {
                     crate::tools::summary(&serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default()).to_string()
+                } else if r.get::<_,String>(5)?.starts_with("replan_") {
+                    let value: Value = serde_json::from_str(&r.get::<_,String>(3)?).unwrap_or_default();
+                    replan::summary(&value).to_string()
                 } else { r.get::<_, String>(3)? },
                 "at": r.get::<_, i64>(4)?,
             }))
@@ -782,6 +800,7 @@ mod tests {
                 Job {
                     interactive: false,
                     interactive_questions: false,
+                    structural_replans: false,
                     local_tools: false,
                     manual_recovery: false,
                     key: key.into(),

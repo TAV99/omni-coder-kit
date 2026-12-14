@@ -386,3 +386,221 @@ fn graph_exposes_serialized_waves_and_only_unfinished_prerequisites() {
         json!(["b"])
     );
 }
+
+fn p13_fixture() -> (Vec<Agent>, Graph, Files, Value) {
+    let mut team = crate::default_team();
+    team[2].permission = "edit".into();
+    team[2].scope = "one.js".into();
+    team[2].edit_files = vec!["two.js".into()];
+    let mut before: Value = serde_json::from_str(&plan()).unwrap();
+    before["tasks"][1]["writes"] = json!(["one.js", "two.js"]);
+    before["tasks"][1]["depends_on"] = json!(["a"]);
+    let graph = Graph::parse(&before.to_string(), &team).unwrap();
+    let done = Files::from([("a".into(), hash("checkpoint"))]);
+    let split = json!({"reason":"Separate the modules","tasks":[before["tasks"][0],
+        {"id":"b1","worker":"Frontend","task":"first module","depends_on":["a"],"writes":["one.js"]},
+        {"id":"b2","worker":"Frontend","task":"second module","depends_on":["b1"],"writes":["two.js"]},
+        {"id":"c","worker":"Backend","task":"compose","depends_on":["b2"],"writes":[]}
+    ],"replaced":{"b":["b1","b2"]}});
+    (team, graph, done, split)
+}
+
+#[test]
+fn p13_replan_split() -> Result<()> {
+    let (team, mut g, done, split) = p13_fixture();
+    g.routing.revision = 1;
+    let (next, preview) = g.replacement(&team, &done, &split)?;
+    assert_eq!(preview["retained"], json!(["a"]));
+    assert_eq!(preview["invalidated"], json!(["b", "c"]));
+    assert_eq!(preview["changed"], json!(["c"]));
+    let next = next.unwrap();
+    assert_eq!(next.graph_version(), 2);
+    assert_eq!(next.routing.revision, 1);
+    assert_eq!(next.waves()?.len(), 4);
+    assert_ne!(next.structural_base(&done), g.structural_base(&done));
+    assert_ne!(g.structural_base(&done), g.structural_base(&Files::new()));
+    let mut merge = json!({"tasks":g.tasks,"reason":"merge","replaced":{"b1":["b"],"b2":["b"]}});
+    assert!(next.replacement(&team, &done, &merge).is_err());
+    merge["tasks"][1]["id"] = json!("merged");
+    merge["tasks"][2]["depends_on"] = json!(["merged"]);
+    merge["replaced"] = json!({"b1":["merged"],"b2":["merged"]});
+    let merged = next.replacement(&team, &done, &merge)?.0.unwrap();
+    assert_eq!(merged.graph_version(), 3);
+    assert!(merged.replacement(&team, &done, &split).is_err());
+    Ok(())
+}
+
+#[test]
+fn p13_replan_invalid() {
+    let (team, g, done, split) = p13_fixture();
+    for (pointer, value) in [
+        ("/tasks/0/task", json!("edited completed output")),
+        ("/tasks/1/depends_on", json!(["c"])),
+        ("/tasks/2/writes", json!([])),
+        ("/tasks/2/id", json!("b1")),
+        ("/replaced", json!({})),
+        ("/replaced/b", json!(["b1"])),
+        ("/replaced/b", json!(["b2", "b2"])),
+    ] {
+        let mut bad = split.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(g.replacement(&team, &done, &bad).is_err(), "{bad}");
+    }
+    for field in ["roles", "tools", "test", "suite", "grants"] {
+        let mut bad = split.clone();
+        bad[field] = json!("new permission");
+        let (next, preview) = g.replacement(&team, &done, &bad).unwrap();
+        assert!(next.is_none());
+        assert_eq!(preview["requires_new_run"], true);
+    }
+    let mut expanded = split;
+    expanded["tasks"][1]["writes"] = json!(["one.js", "other.js"]);
+    let (next, preview) = g.replacement(&team, &done, &expanded).unwrap();
+    assert!(next.is_none());
+    assert_eq!(preview["requires_new_run"], true);
+    assert_eq!(g.graph_version(), 1);
+}
+
+#[test]
+fn p13_replan_replay_revalidates_evidence() -> Result<()> {
+    let (team, mut g, done, split) = p13_fixture();
+    g.bind_base("base".into());
+    let req = json!({"request_id":"r1","version":1,"text":"split","key_digest":hash("request")});
+    let (_, gate) = g.proposal(&team, &done, &req, &split)?;
+    let decision = json!({"request_id":"r1","version":1,"decision":"accept","graph_version":2,
+        "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
+        "replaced":gate["replaced"],"added":gate["added"],"key_digest":hash("decision")});
+    let replay = |key: &str, enabled: bool| -> Result<Replay> {
+        let mut log = Replay::for_job(enabled);
+        log.record(&team, "plan", "Lead", "task_graph", &json!(g).to_string())?;
+        log.record(
+            &team,
+            "cook",
+            "Core",
+            "workspace_opened",
+            r#"{"attempt":1,"base":"base"}"#,
+        )?;
+        log.record(
+            &team,
+            "cook",
+            "Backend",
+            "task_started",
+            r#"{"id":"a","wave":1}"#,
+        )?;
+        log.record(&team, "cook", "Human", "replan_requested", &req.to_string())?;
+        assert!(
+            log.record(&team, "cook", "Lead", "replan_proposed", &gate.to_string())
+                .is_err()
+        );
+        let completed = json!({"id":"a","files":{},"summary":"done","checkpoint":{"key":key,"output":{"summary":"done","files":[]}}});
+        log.record(
+            &team,
+            "cook",
+            "Backend",
+            "task_completed",
+            &completed.to_string(),
+        )?;
+        Ok(log)
+    };
+    assert!(replay(&done["a"], false).is_err());
+    assert!(
+        replay(&hash("changed"), true)?
+            .record(&team, "cook", "Lead", "replan_proposed", &gate.to_string())
+            .is_err()
+    );
+    let mut log = replay(&done["a"], true)?;
+    log.record(
+        &team,
+        "cook",
+        "Core",
+        "quota_wait_started",
+        r#"{"wait_id":"w1"}"#,
+    )?;
+    assert!(
+        log.record(&team, "cook", "Lead", "replan_proposed", &gate.to_string())
+            .is_err()
+    );
+    log.record(
+        &team,
+        "cook",
+        "Core",
+        "quota_wait_ended",
+        r#"{"wait_id":"w1","state":"resumed"}"#,
+    )?;
+    let mut altered = gate.clone();
+    altered["tasks"][1]["task"] = json!("changed");
+    assert!(
+        log.record(
+            &team,
+            "cook",
+            "Lead",
+            "replan_proposed",
+            &altered.to_string()
+        )
+        .is_err()
+    );
+    assert!(
+        log.record(
+            &team,
+            "cook",
+            "Backend",
+            "replan_proposed",
+            &gate.to_string()
+        )
+        .is_err()
+    );
+    log.record(&team, "cook", "Lead", "replan_proposed", &gate.to_string())?;
+    assert!(
+        log.record(
+            &team,
+            "cook",
+            "Frontend",
+            "task_started",
+            r#"{"id":"b","wave":2}"#
+        )
+        .is_err()
+    );
+    assert!(
+        log.record(
+            &team,
+            "cook",
+            "Lead",
+            "replan_applied",
+            &decision.to_string()
+        )
+        .is_err()
+    );
+    for field in [
+        "proposal_digest",
+        "base_digest",
+        "graph_version",
+        "replaced",
+    ] {
+        let mut bad = decision.clone();
+        bad[field] = json!("wrong");
+        assert!(
+            log.record(&team, "cook", "Human", "replan_applied", &bad.to_string())
+                .is_err()
+        );
+    }
+    log.record(
+        &team,
+        "cook",
+        "Human",
+        "replan_applied",
+        &decision.to_string(),
+    )?;
+    assert!(
+        log.record(
+            &team,
+            "cook",
+            "Human",
+            "replan_applied",
+            &decision.to_string()
+        )
+        .is_err()
+    );
+    assert!(log.verify(&Files::new()).is_err());
+    assert_eq!(log.view(1, "running")["graph_version"], 2);
+    Ok(())
+}

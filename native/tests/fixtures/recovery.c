@@ -15,6 +15,55 @@ static void reply(const char *json, int codex) {
     puts(codex==2 ? "\"}}" : codex ? "\"}}\n{\"type\":\"turn.completed\"}" : "\"}");
 }
 
+
+// One slow first wave lets a user queue a request before B is dispatched.
+static int structural(const char *prompt,const char *exe) {
+    const int merge=strstr(prompt,"p13-merge")!=NULL;
+    const int mode=strstr(exe,"agy") ? 2 : strstr(exe,"claude") ? 0 : 1;
+    #define A "{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"Implement a\",\"writes\":[\"a.js\"],\"depends_on\":[]},"
+    #define PAIR(ID) "{\"id\":\"" ID "\",\"worker\":\"Frontend\",\"task\":\"Pair\",\"writes\":[\"b.js\",\"d.js\"],\"depends_on\":[\"a\"]},"
+    #define SPLIT "{\"id\":\"b1\",\"worker\":\"Frontend\",\"task\":\"Implement b1\",\"writes\":[\"b.js\"],\"depends_on\":[\"a\"]}," \
+                  "{\"id\":\"b2\",\"worker\":\"Frontend\",\"task\":\"Implement b2\",\"writes\":[\"d.js\"],\"depends_on\":[\"b1\"]},"
+    #define C(DEP) "{\"id\":\"c\",\"worker\":\"Backend\",\"task\":\"Implement c\",\"writes\":[\"c.js\"],\"depends_on\":[\"" DEP "\"]}"
+    if (strstr(prompt,"Design the dependency graph")) {
+        reply(merge ? "{\"tasks\":[" A SPLIT C("b2") "]}" : "{\"tasks\":[" A PAIR("b") C("b") "]}",1);
+    } else if (strstr(prompt,"Replan the unfinished")) {
+        if (!strstr(prompt,"suggest_replan")) return 20;
+        reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}],\"suggest_replan\":\"Split the blocked dependency\"}",1);
+    } else if (strstr(prompt,"Propose a structural replan")) {
+        if (strstr(prompt,"new-file")) reply("{\"requires_new_run\":true,\"reason\":\"New file permission needed\"}",1);
+        else if (strstr(prompt,"invalid-plan")) reply("{}",1);
+        else if (strstr(prompt,"replace-last"))
+            reply("{\"tasks\":[" A SPLIT "{\"id\":\"c2\",\"worker\":\"Backend\",\"task\":\"Implement c\",\"writes\":[\"c.js\"],\"depends_on\":[\"b2\"]}],\"reason\":\"Replace final task\",\"replaced\":{\"c\":[\"c2\"]}}",1);
+        else reply(merge ? "{\"tasks\":[" A PAIR("both") C("both") "],\"reason\":\"Combine modules\",\"replaced\":{\"b1\":[\"both\"],\"b2\":[\"both\"]}}"
+                         : "{\"tasks\":[" A SPLIT C("b2") "],\"reason\":\"Separate modules\",\"replaced\":{\"b\":[\"b1\",\"b2\"]}}",1);
+    #undef A
+    #undef C
+    #undef PAIR
+    #undef SPLIT
+    } else if (strstr(prompt,"Judge this candidate")) {
+        const char *schema=strstr(prompt,"Use only these tasks");
+        if (!schema || !strstr(prompt,"passed count 1")) return 21;
+        if (strstr(prompt,"p13-split") || strstr(prompt,"p13-auto")) {
+            if (!strstr(schema,"\"id\":\"b2\"") || strstr(schema,"\"id\":\"b\"")) return 22;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"split checked\",\"findings\":[{\"id\":\"tip\",\"task_id\":\"b2\",\"severity\":\"suggestion\",\"title\":\"Tip\",\"suggestion\":\"OK\",\"path\":\"d.js\"}]}",1);
+        } else {
+            if (merge && !strstr(schema,"\"id\":\"both\"")) return 23;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"checked\"}",1);
+        }
+    } else if (strstr(prompt,"Implement a")) {
+        usleep(950000);
+        reply("{\"summary\":\"Done\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",mode);
+    } else if (strstr(prompt,"Implement b1")) {
+        if (strstr(prompt,"p13-restart"))sleep(2);
+        reply("{\"summary\":\"Done\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);
+    } else if (strstr(prompt,"Implement b2")) reply("{\"summary\":\"Done\",\"files\":[{\"path\":\"d.js\",\"content\":\"module.exports=4;\"}]}",mode);
+    else if (strstr(prompt,"Implement c")) reply("{\"summary\":\"Done\",\"files\":[{\"path\":\"c.js\",\"content\":\"module.exports=3;\"}]}",mode);
+    else if (mode==2 && strstr(prompt,"p13-auto")) puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED\"}}");
+    else reply("{\"summary\":\"Done\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"},{\"path\":\"d.js\",\"content\":\"module.exports=4;\"}]}",mode);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts("offline 1.0");
@@ -23,6 +72,7 @@ int main(int argc, char **argv) {
     char prompt[65536];
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
+    if (strstr(prompt,"p13-")) return structural(prompt,argv[0]);
     if (strstr(prompt,"p12-") && (strstr(prompt,"Assign one distinct") || strstr(prompt,"Design the dependency graph"))) {
         if (strstr(prompt,"p12-clarify") && !strstr(prompt,"\"answers\"")) {
             reply("{\"questions\":[{\"id\":\"topic\",\"type\":\"text\",\"label\":\"Topic?\",\"required\":true}]}",1);

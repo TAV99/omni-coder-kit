@@ -165,6 +165,7 @@ impl Store {
 
 #[derive(Default)]
 struct Timeline {
+    structural: Option<Value>,
     plan: Option<u64>,
     revision: u64,
     attempt: u64,
@@ -332,7 +333,67 @@ impl Timeline {
                 json!({"changes":changes,"retries_remaining":v["retries_remaining"]})
             }
             "correction_plan" => fields(&parse()?, &["redo"]),
-            "replan_requested" => fields(&parse()?, &["failed", "retries_remaining"]),
+            "replan_requested" => fields(
+                &parse()?,
+                &["request_id", "version", "failed", "retries_remaining"],
+            ),
+            "replan_proposed" => {
+                let v = parse()?;
+                let mut data = fields(
+                    &v,
+                    &[
+                        "request_id",
+                        "version",
+                        "base_graph_version",
+                        "proposed_graph_version",
+                        "added",
+                        "changed",
+                        "invalidated",
+                        "retained",
+                    ],
+                );
+                data["task_count"] = json!(v["tasks"].as_array().map_or(0, Vec::len));
+                self.structural = Some(v);
+                data
+            }
+            "replan_applied" => {
+                let v = parse()?;
+                let preview = self.structural.take().context("Missing proposal")?;
+                ensure!(
+                    preview["proposal_digest"] == v["proposal_digest"],
+                    "Changed structural proposal"
+                );
+                self.owners.clear();
+                self.executors.clear();
+                self.dependencies.clear();
+                let tasks: Vec<crate::graph::Task> =
+                    serde_json::from_value(preview["tasks"].clone())?;
+                for t in tasks {
+                    self.executors.insert(
+                        t.id.clone(),
+                        preview["executor_overrides"][&t.id]
+                            .as_str()
+                            .unwrap_or(&t.worker)
+                            .to_owned(),
+                    );
+                    self.owners.insert(t.id.clone(), t.worker);
+                    self.dependencies.insert(t.id, t.depends_on);
+                }
+                fields(
+                    &v,
+                    &[
+                        "request_id",
+                        "version",
+                        "graph_version",
+                        "replaced",
+                        "added",
+                    ],
+                )
+            }
+            "replan_expired" | "replan_rejected" => {
+                self.structural = None;
+                fields(&parse()?, &["request_id", "version", "graph_version"])
+            }
             "cli_observation" | "role_switched" => fields(
                 &parse()?,
                 &[

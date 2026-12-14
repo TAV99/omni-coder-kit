@@ -38,6 +38,7 @@ impl Graph {
         r: &Round<'_>,
         done: &HashSet<String>,
         ids: &[String],
+        manager: &WorkspaceManager,
     ) -> Result<bool> {
         let Some(ui) = r.interactive else {
             return Ok(false);
@@ -45,6 +46,10 @@ impl Graph {
         let request = {
             let mut state = ui.steering.lock().unwrap();
             state.base = self.steer_base();
+            state.graph_version = self.graph_version();
+            state.replan_open = ui.structural_replans
+                && self.graph_version() < 3
+                && done.len() + ids.len() < self.tasks.len();
             state.revision = self.routing.revision as u64;
             state.tasks = self
                 .tasks
@@ -62,6 +67,15 @@ impl Graph {
         let Some(request) = request else {
             return Ok(false);
         };
+        if request.get("task_id").is_none() {
+            self.replan_wave(r, manager, &request)?;
+            let mut state = ui.steering.lock().unwrap();
+            state.graph_version = self.graph_version();
+            state.replan_open = false;
+            state.tasks.clear();
+            state.busy = false;
+            return Ok(true);
+        }
         let id = request["task_id"].as_str().context("Missing target")?;
         let eligible = {
             let state = ui.steering.lock().unwrap();

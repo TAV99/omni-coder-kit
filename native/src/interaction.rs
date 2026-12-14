@@ -17,6 +17,7 @@ pub struct Interaction {
     wake: Condvar,
     pub manual_recovery: bool,
     pub questions: bool,
+    pub structural_replans: bool,
     pub tools: Option<(i64, std::path::PathBuf)>,
     pub tool_catalog: std::sync::OnceLock<Vec<Value>>,
     pub steering: Mutex<crate::steering::Steering>,
@@ -70,11 +71,22 @@ impl Interaction {
             let mut summary = crate::tools::summary(&state.gate);
             summary["kind"] = json!("tool");
             summary
+        } else if state.gate["kind"] == "replan" {
+            json!({"kind":"replan","request_id":state.gate["request_id"],"version":state.gate["version"]})
         } else {
             state.gate.clone()
         };
         let steering = self.steering.lock().unwrap();
         snapshot["steering_busy"] = json!(steering.busy);
+        if self.structural_replans {
+            snapshot["can_propose_replan"] = json!(
+                steering.replan_open
+                    && !self.routes.quota.waiting()
+                    && !steering.busy
+                    && !state.gate.is_object()
+                    && snapshot["run"]["status"] == "running"
+            );
+        }
         snapshot["steering_tasks"] = json!(
             steering
                 .tasks
@@ -239,6 +251,45 @@ impl Interaction {
             self.wake.notify_all();
             return Ok(crate::questions::receipt(id, p, false));
         }
+        if name == "v1.decide_replan" {
+            fields(&["request_id", "version", "decision", "key"])?;
+            ensure!(
+                self.structural_replans
+                    && gate["kind"] == "replan"
+                    && gate["request_id"] == p["request_id"],
+                "No matching replan"
+            );
+            let accept = match p["decision"].as_str() {
+                Some("accept") => true,
+                Some("reject") => false,
+                _ => bail!("Invalid decision"),
+            };
+            ensure!(
+                !accept || gate["requires_new_run"] == false,
+                "New job required"
+            );
+            let mut choice = json!({"request_id":p["request_id"],"version":p["version"],"decision":p["decision"],
+                "key_digest":crate::workspace::hash(p["key"].as_str().context("Missing key")?),
+                "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
+                "graph_version":if accept{&gate["proposed_graph_version"]}else{&gate["base_graph_version"]}});
+            if accept {
+                choice["replaced"] = gate["replaced"].clone();
+                choice["added"] = gate["added"].clone();
+            }
+            save(
+                if accept {
+                    "replan_applied"
+                } else {
+                    "replan_rejected"
+                },
+                &choice,
+            )?;
+            let receipt = json!({"id":id,"accepted":true,"request_id":choice["request_id"],"graph_version":choice["graph_version"],"replayed":false});
+            state.gate = Value::Null;
+            state.decision = Some(choice);
+            self.wake.notify_all();
+            return Ok(receipt);
+        }
         if name == "v1.decide_steering" {
             fields(&["request_id", "version", "decision", "key"])?;
             ensure!(
@@ -319,6 +370,19 @@ impl Interaction {
         state.decision = Some(p.clone());
         self.wake.notify_all();
         Ok(ack)
+    }
+
+    // An advisory call could exhaust a provider in the preview. Leave chat queued
+    // for the next drain so the executor choices remain frozen until decision.
+    pub fn wait_replan(&self, cancel: &AtomicBool) -> Result<Value> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            crate::engine::active(cancel)?;
+            if let Some(decision) = state.decision.take() {
+                return Ok(decision);
+            }
+            state = self.wake.wait(state).unwrap();
+        }
     }
 
     pub fn wait(&self, cancel: &AtomicBool, answer: &dyn Fn(Value)) -> Result<Value> {

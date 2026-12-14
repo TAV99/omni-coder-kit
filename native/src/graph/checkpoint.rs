@@ -128,3 +128,26 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
         })
     }
 }
+
+impl Graph {
+    // Follow the old edges as well as the replacement edges. Even a removed
+    // dependency can invalidate downstream work saved in a prior attempt.
+    pub(super) fn affected(&self, next: &Graph, roots: &[String]) -> Result<Vec<String>> {
+        let mut ids = self.invalidated(roots)?;
+        let changed: Vec<_> = next
+            .tasks
+            .iter()
+            .filter(|t| ids.contains(&t.id) || !self.tasks.iter().any(|old| old.id == t.id))
+            .map(|t| t.id.clone())
+            .collect();
+        if !changed.is_empty() {
+            ids.extend(next.invalidated(&changed)?);
+        }
+        Ok(self
+            .tasks
+            .iter()
+            .filter(|t| ids.contains(&t.id))
+            .map(|t| t.id.clone())
+            .collect())
+    }
+}

@@ -25,6 +25,7 @@ struct Dispatch {
 #[serde(deny_unknown_fields)]
 struct Decision {
     changes: Vec<Dispatch>,
+    suggest_replan: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -167,6 +168,12 @@ Return only JSON {{"changes":[{{"id":"failed ID","worker":"eligible name","depen
 Cover every failed ID and any pending task whose current executor is unavailable. Choose only eligible IDs and workers. The current executor defaults to the task worker unless overridden. Omit depends_on to keep existing dependencies. Change dependencies only if needed. Preserve required interfaces and avoid cycles. Completed tasks are frozen."#,
             r.goal, state
         );
+        let structural =
+            r.interactive.is_some_and(|ui| ui.structural_replans) && self.graph_version() < 3;
+        let mut prompt = prompt;
+        if structural {
+            prompt.push_str("\nIf a dependency blocks progress you may additionally return suggest_replan as a short text request to restructure unfinished work. First provide valid changes for all required recoveries. Structural proposals need a separate human decision.");
+        }
         r.event(
             "Core",
             "replan_requested",
@@ -202,7 +209,16 @@ Cover every failed ID and any pending task whose current executor is unavailable
         };
         // Replanning can itself switch the Lead's CLI after a quota failure.
         self.routing.exhausted.extend(r.routes.exhausted());
-        let (author, (next, rev)) = match decision.and_then(|d| revise(self, d.changes)) {
+        let mut suggestion = None;
+        let (author, (next, rev)) = match decision.and_then(|d| {
+            ensure!(
+                structural || d.suggest_replan.is_none(),
+                "Structural replans disabled"
+            );
+            let next = revise(self, d.changes)?;
+            suggestion = d.suggest_replan;
+            Ok(next)
+        }) {
             Ok(next) => (lead.name.as_str(), next),
             Err(error) => {
                 let Some(ui) = r.interactive else {
@@ -239,6 +255,22 @@ Cover every failed ID and any pending task whose current executor is unavailable
         active(r.cancel)?;
         r.event(author, "graph_revised", json!(rev));
         *self = next;
+        if let (Some(text), Some(ui)) = (suggestion, r.interactive) {
+            // Reserve under the same lock as explicit changes, emit outside it.
+            let proposal = {
+                let mut state = ui.steering.lock().unwrap();
+                if let Ok(request) = state.replan_request(&text, None) {
+                    state.busy = true;
+                    state.pending = Some(request.clone());
+                    Some(request)
+                } else {
+                    None
+                }
+            };
+            if let Some(request) = proposal {
+                r.event(&lead.name, "replan_requested", request);
+            }
+        }
         Ok(())
     }
 }

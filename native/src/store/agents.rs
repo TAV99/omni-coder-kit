@@ -40,6 +40,12 @@ struct Observation {
 #[derive(Serialize)]
 struct Card {
     card_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graph_version: Option<u64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    replaced_by: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    replaces: Vec<String>,
     role: String,
     task_id: Option<String>,
     owner: String,
@@ -55,6 +61,9 @@ impl Card {
     fn new(id: &str, role: &str, owner: &str, seq: i64) -> Self {
         Self {
             card_id: format!("{role}:{id}"),
+            graph_version: None,
+            replaced_by: vec![],
+            replaces: vec![],
             role: role.into(),
             task_id: (role == "worker").then(|| id.into()),
             owner: owner.into(),
@@ -156,9 +165,22 @@ impl Cards {
                     .as_u64()
                     .context("Missing workspace attempt")?;
             }
+            "replan_applied" if job.structural_replans => {
+                let change = parse()?;
+                for (id, targets) in change["replaced"].as_object().context("Missing lineage")? {
+                    let old = self
+                        .cards
+                        .get_mut(&format!("worker:{id}"))
+                        .context("Missing predecessor card")?;
+                    old.status = "replaced".into();
+                    old.replaced_by = serde_json::from_value(targets.clone())?;
+                }
+            }
             "task_declared" if job.coordinated => {
                 ensure!(
-                    actor == "Core" && phase == "plan",
+                    actor == "Core"
+                        && (phase == "plan"
+                            || job.structural_replans && matches!(phase, "cook" | "fix")),
                     "Invalid task declaration author"
                 );
                 let v = parse()?;
@@ -170,7 +192,27 @@ impl Cards {
                     .iter()
                     .find(|t| t["id"] == id)
                     .context("Unknown task")?;
-                self.worker(id, node["worker"].as_str().context("Missing owner")?, seq);
+                let predecessors: Vec<_> = self
+                    .cards
+                    .values()
+                    .filter(|c| c.replaced_by.iter().any(|n| n == id))
+                    .filter_map(|c| c.task_id.clone())
+                    .collect();
+                let c = self.worker(id, node["worker"].as_str().context("Missing owner")?, seq);
+                if job.structural_replans {
+                    let version = view["graph_version"]
+                        .as_u64()
+                        .context("Missing graph version")?;
+                    c.graph_version = Some(version);
+                    if phase != "plan" {
+                        ensure!(
+                            v["graph_version"] == version && !predecessors.is_empty(),
+                            "Invalid replacement card"
+                        );
+                        c.card_id = format!("worker:{id}:v{version}");
+                        c.replaces = predecessors;
+                    }
+                }
             }
             "assignment" if !job.coordinated && worker.is_some() => {
                 self.worker(actor, actor, seq);
@@ -410,7 +452,7 @@ impl Store {
             "Invalid agent cursor or limit"
         );
         let mut routes = crate::routes::RouteReplay::default();
-        let mut graph = crate::graph::Replay::default();
+        let mut graph = crate::graph::Replay::for_job(job.structural_replans);
         let mut cards = Cards::default();
         {
             let mut stmt=tx.prepare("SELECT seq,phase,agent,kind,message FROM events WHERE run_id=?1 AND seq<=?2 ORDER BY seq")?;

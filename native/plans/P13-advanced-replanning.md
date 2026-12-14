@@ -1,6 +1,6 @@
 # P13 · Advanced Dynamic Replanning Implementation Plan
 
-> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. This is a proposed plan. No new command or field below is available until shipped.
+> **For agentic workers** — Use the `executing-plans` skill to work through the checkboxes one task at a time. Rust Core and CLI implemented on 2026-12-14. See [the delivered contract](../IPC.md#p13-structural-replans). Desktop verification remains separate.
 
 **Goal** — Allow the Lead to split, merge or replace unfinished graph tasks while keeping valid completed work and explicit user control.
 
@@ -26,7 +26,7 @@ Create `src/graph/replan.rs` and register it in `src/graph.rs`. Keep ordinary `G
 
 Keep SQLite schema v2. No table migration is required. Add `replan_requested`, `replan_proposed`, `replan_rejected`, `replan_expired` and `replan_applied`. Commit the human decision, immutable candidate digest, new version and replacement map together before dispatch. A private proposal holds the candidate within the event limit. Store only IDs, counts and version in the filtered timeline. Extend the P9 card key for replacement nodes with their first graph version. Retained tasks keep their existing card ID. Rebuild from the original approved graph plus the ordered applied revisions. Interrupted drafts require a fresh proposal.
 
-## Proposed IPC and CLI
+## IPC and CLI
 
 Enable `structural_replans` at start with `--structural-replans`. A user can explicitly request a proposal or the Lead can suggest one when a dependency blocks progress. Require the same decision path in both cases.
 
@@ -36,7 +36,7 @@ omni-core replan 17 r1
 omni-core decide-replan 17 r1 1 accept r-key-2
 ```
 
-| Method | Proposed parameters and behavior |
+| Method | Parameters and behavior |
 | --- | --- |
 | `v1.propose_replan` | `id,key,text` → request ID. Queue at a safe boundary and reject a second pending change. |
 | `v1.replan` | `id,request_id` → immutable preview with complete tasks, before and after edges, owners, writes, reuse candidates, invalidations and reason. |
@@ -54,17 +54,17 @@ Reject new owners, file grants, roles, tools or suite changes in place. A reques
 
 ### 1. Validate a proposed graph
 
-- [ ] Add `p13_replan_split` and `p13_replan_invalid` in `src/graph/recovery_tests.rs` using a four-node result. Run `cargo test --locked --lib p13_replan` and confirm the missing replacement semantics.
-- [ ] Parse the whole candidate through `Graph::parse`. Enforce 1–16 tasks, unique stable IDs, exact write coverage, valid shared writers, one assignment per configured worker at minimum and an acyclic graph. Never reuse retired IDs for new work.
-- [ ] Compare completed task owner, executor, instruction, dependencies, file set and checkpoint key byte for byte. Reject an edit to completed or running work. Require replacement mappings to explain every removed pending ID. Preserve failed-task exclusions.
-- [ ] Compute invalidation from changed roots over both old and new descendant edges in `src/graph/checkpoint.rs`. A changed dependency or input prevents reuse. Recompute waves and inspect the targeted test results.
+- [x] Add `p13_replan_split` and `p13_replan_invalid` in `src/graph/recovery_tests.rs` using a four-node result. Run `cargo test --locked --lib p13_replan` and confirm the missing replacement semantics.
+- [x] Parse the whole candidate through `Graph::parse`. Enforce 1–16 tasks, unique stable IDs, exact write coverage, valid shared writers, one assignment per configured worker at minimum and an acyclic graph. Never reuse retired IDs for new work.
+- [x] Compare completed task owner, executor, instruction, dependencies, file set and checkpoint key byte for byte. Reject an edit to completed or running work. Require replacement mappings to explain every removed pending ID. Preserve failed-task exclusions.
+- [x] Compute invalidation from changed roots over both old and new descendant edges in `src/graph/checkpoint.rs`. A changed dependency or input prevents reuse. Recompute waves and inspect the targeted test results.
 
 ### 2. Persist approval and resume safely
 
-- [ ] Add `p13_replan_restart` in `tests/lifecycle.rs` and a scripted split response to `tests/fixtures/recovery.c`. Run `cargo test --locked --test lifecycle p13_replan_restart` before wiring.
-- [ ] In `src/engine.rs` and `src/graph.rs` allow one pending request between waves. Serialize with recovery, steering and quota waits. Reject stale base digests, bound structural approvals to two per run and never reset existing failure budgets.
-- [ ] Add typed methods and a versioned gate to `src/service.rs`, `src/interaction.rs` and `src/bin/core.rs`. Update live execution, reviewer material, task-linked findings and P9 cards together. Retain historical identities and lineage.
-- [ ] In `src/store.rs`, `src/graph/replay.rs` and `src/store/session.rs` verify author, proposal hash and base at every apply. Reconstruct the effective plan before P6 input checks. Discard superseded build or review evidence. Rerun the focused test and `cargo test --locked recovery`.
+- [x] Add `p13_replan_restart` in `tests/lifecycle.rs` and a scripted split response to `tests/fixtures/recovery.c`. Run `cargo test --locked --test lifecycle p13_replan_restart` before wiring.
+- [x] In `src/engine.rs` and `src/graph.rs` allow one pending request between waves. Serialize with recovery, steering and quota waits. Reject stale base digests, bound structural approvals to two per run and never reset existing failure budgets.
+- [x] Add typed methods and a versioned gate to `src/service.rs`, `src/interaction.rs` and `src/bin/core.rs`. Update live execution, reviewer material, task-linked findings and P9 cards together. Retain historical identities and lineage.
+- [x] In `src/store.rs`, `src/graph/replay.rs` and `src/store/session.rs` verify author, proposal hash and base at every apply. Reconstruct the effective plan before P6 input checks. Discard superseded build or review evidence. Rerun the focused test and `cargo test --locked recovery`.
 
 Example oracle for the split fixture with the response in `preview`
 
@@ -85,15 +85,21 @@ assert_eq!(preview["requires_new_run"],false);
 | Duplicate decision or crash during commit | Exactly one version increment or no change. Replay and the live graph agree. |
 | New file beyond scope | Separate user-reviewed run required. No permission expansion. |
 
+## Implementation evidence
+
+The initial graph tests lacked replacement support. The first CLI check lacked the structural methods. After implementation, `cargo test --locked p13_replan` passed 3 library and 5 lifecycle tests. The recovery filter passed 17 tests. Shared verification passed formatting, warning-free Clippy, release build and all 167 tests including ignored probes. Offline release runs for split and merge each produced one TypeScript build, Node test and scripted review. A modified second approval referencing the first proposal digest failed graph, card and candidate replay.
+
+Dispatch is frozen from proposal through decision. A worker finishing while the request is queued enters the new base. Replay rejects an intervening worker transition or changed checkpoint. Unresolved previews expire on interruption. The [guide](../P13.md) covers limits, the private event journal and recovery. Live providers and the separate SwiftUI worktree remain unverified.
+
 ## SwiftUI requirements and prompt
 
 > Work only in OmniKit. Render an inline proposed graph diff with before and after dependencies, file ownership, retained outputs, invalidated work and the reason. Use a keyboard-accessible list alongside Graph. Keep replaced agent cards as history with links to successors. Bind approval to request ID and version. Explain why additional grants need a new run. Never manufacture replacement tasks or merge a proposal locally. Test concurrent changes, recovery and an expired proposal. Leave Rust unchanged.
 
 ## Definition of Done
 
-- [ ] One approved split and one merge pass fresh build, test and review. Replayed evidence cannot authorize an older candidate.
-- [ ] Document graph versions, immutable grants, invalidation, rejection and recovery in `IPC.md` and `P13.md`.
+- [x] One approved split and one merge pass fresh build, test and review. Replayed evidence cannot authorize an older candidate.
+- [x] Document graph versions, immutable grants, invalidation, rejection and recovery in `IPC.md` and `P13.md`.
 
-- [ ] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
+- [x] Run the [shared checks](../ARCHITECTURE.md#verification-and-handoff), record the focused test count and residual risks, then update `HANDOFF.md` and `ROADMAP.md`. Track desktop verification separately.
 
 [P12](P12-mcp-plugin-execution.md) ← [Roadmap](../ROADMAP.md) → [P14](P14-memory-context.md)

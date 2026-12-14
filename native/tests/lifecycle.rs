@@ -2893,3 +2893,387 @@ fn p12_tool_questions_and_untrusted_output_cannot_grant_access() {
     assert!(!timeline.to_string().contains("task_started"));
     request(&h, "cancel", json!({"id":1})).unwrap();
 }
+
+#[cfg(target_os = "macos")]
+fn p13_setup(home: &Path) -> Daemon {
+    let mut team = install_recovery_fixture(home);
+    team[1].edit_files = vec!["c.js".into()];
+    team[2].edit_files = vec!["d.js".into()];
+    for path in ["c.js", "d.js"] {
+        std::fs::write(home.join("project").join(path), "// original").unwrap();
+    }
+    std::fs::write(home.join("project/test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js')+require('./c.js')+require('./d.js'),10));").unwrap();
+    std::fs::write(home.join("team.json"), serde_json::to_vec(&team).unwrap()).unwrap();
+    let daemon = start_recovery_daemon(home);
+    recovery_cli(home, &["save", "Replan", "team.json"]);
+    daemon
+}
+
+#[cfg(target_os = "macos")]
+fn p13_job(home: &Path, goal: &str, text: &str) -> Value {
+    let h = home.join("state");
+    let cli = |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(home, args)).unwrap() };
+    let methods = cli(&["health"]);
+    for name in ["v1.propose_replan", "v1.replan", "v1.decide_replan"] {
+        assert!(
+            methods["methods"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(name)),
+            "{name}"
+        );
+    }
+    cli(&[
+        "interactive",
+        "--structural-replans",
+        "coordinate",
+        "project",
+        "test",
+        goal,
+        "Replan",
+        "test.js",
+    ]);
+    wait_gate(&h, 1, "plan");
+    cli(&["approve-plan", "1", "1"]);
+    if goal != "p13-auto" {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let v = cli(&["snapshot", "1"]);
+            if v["can_propose_replan"] == true {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{v}");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let args = ["propose-replan", "1", "request", text];
+        assert_eq!(cli(&args)["replayed"], false);
+        assert_eq!(cli(&args)["replayed"], true);
+        for key in ["request", "another"] {
+            assert!(
+                request(
+                    &h,
+                    "propose_replan",
+                    json!({"id":1,"key":key,"text":"other"})
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            request(
+                &h,
+                "steer",
+                json!({"id":1,"key":"other","task_id":"c","text":"changed"})
+            )
+            .is_err()
+        );
+    }
+    if text != "invalid-plan" {
+        let gate = wait_gate(&h, 1, "replan");
+        assert_eq!(gate["request_id"], "r1");
+        assert!(gate.get("tasks").is_none());
+    } else {
+        p12_wait(&h, 1, "awaiting_human");
+    }
+    cli(&["replan", "1", "r1"])
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_replan_restart() {
+    for accept in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let h = home.join("state");
+        let daemon = p13_setup(&home);
+        p13_job(&home, "p13-restart", "split");
+        let p = json!({"id":1,"request_id":"r1","version":1,"key":"choice","decision":"accept"});
+        if accept {
+            assert_eq!(
+                request(&h, "decide_replan", p.clone()).unwrap()["graph_version"],
+                2
+            );
+        }
+        drop(daemon);
+        let _restart = start_recovery_daemon(&home);
+        let graph = request(&h, "graph", json!({"id":1})).unwrap();
+        assert_eq!(graph["graph_version"], if accept { 2 } else { 1 });
+        let decision = request(&h, "decide_replan", p);
+        if accept {
+            assert_eq!(decision.unwrap()["replayed"], true);
+        } else {
+            assert!(decision.is_err());
+            assert_eq!(
+                request(&h, "replan", json!({"id":1,"request_id":"r1"})).unwrap()["state"],
+                "expired"
+            );
+        }
+        let status = request(&h, "recovery_status", json!({"id":1})).unwrap();
+        assert_eq!(status["checkpoint_tasks"], json!(["a"]));
+        assert_eq!(
+            status["pending_gate"],
+            if accept { Value::Null } else { json!("replan") }
+        );
+        request(&h, "recover", json!({"id":1,"key":"child"})).unwrap();
+        let gate = wait_gate(&h, 2, "plan");
+        assert_eq!(gate["tasks"][1]["id"], if accept { "b1" } else { "b" });
+        request(&h, "approve_plan", json!({"id":2,"version":1})).unwrap();
+        p12_wait(&h, 2, "awaiting_human");
+        let graph = request(&h, "graph", json!({"id":2})).unwrap();
+        assert_eq!(graph["tasks"][0]["reused"], true);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_replan_split_merge_and_lead_recovery() {
+    for goal in ["p13-split", "p13-merge", "p13-auto"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let h = home.join("state");
+        let _daemon = p13_setup(&home);
+        let preview = p13_job(&home, goal, "private direction");
+        assert_eq!(preview["retained"], json!(["a"]));
+        assert_eq!(preview["requires_new_run"], false);
+        if goal != "p13-merge" {
+            assert_eq!(preview["replaced"]["b"], json!(["b1", "b2"]));
+            assert_eq!(preview["invalidated"], json!(["b", "c"]));
+        }
+        let p = json!({"id":1,"request_id":"r1","version":1,"key":"choice","decision":"accept"});
+        for (k, v) in [
+            ("version", json!(2)),
+            ("request_id", json!("r2")),
+            ("decision", json!("apply")),
+            ("extra", json!(false)),
+        ] {
+            let mut wrong = p.clone();
+            wrong[k] = v;
+            assert!(request(&h, "decide_replan", wrong).is_err());
+        }
+        let cli =
+            |args: &[&str]| -> Value { serde_json::from_str(&recovery_cli(&home, args)).unwrap() };
+        let before = cli(&["agents", "1"]);
+        let receipt = cli(&["decide-replan", "1", "r1", "1", "accept", "choice"]);
+        assert_eq!(receipt["graph_version"], 2);
+        assert_eq!(
+            request(&h, "decide_replan", p.clone()).unwrap()["replayed"],
+            true
+        );
+        let mut conflict = p;
+        conflict["decision"] = json!("reject");
+        assert!(request(&h, "decide_replan", conflict).is_err());
+        p12_wait(&h, 1, "awaiting_human");
+        let graph = cli(&["graph", "1"]);
+        assert_eq!(graph["graph_version"], 2);
+        assert_eq!(graph["tasks"][0]["task_attempt"], 1);
+        assert_eq!(graph["revision"], usize::from(goal == "p13-auto"));
+        let changes = request(&h, "changes", json!({"id":1})).unwrap();
+        assert_eq!(changes["files"].as_array().unwrap().len(), 4);
+        let output = cli(&["run", "1"])["output"].as_str().unwrap().to_owned();
+        assert!(output.contains(if goal == "p13-merge" {
+            "[both]"
+        } else {
+            "[b2]"
+        }));
+        let cards = cli(&["agents", "1"]);
+        let card = |id: &str| {
+            cards["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["task_id"] == id)
+                .unwrap()
+        };
+        assert_eq!(card("a")["card_id"], "worker:a");
+        if goal == "p13-merge" {
+            assert_eq!(card("both")["replaces"], json!(["b1", "b2"]));
+        } else {
+            assert_eq!(card("b")["status"], "replaced");
+            assert_eq!(card("b")["replaced_by"], json!(["b1", "b2"]));
+            assert_eq!(card("b1")["card_id"], "worker:b1:v2");
+            assert_eq!(card("c")["depends_on"], json!(["b2"]));
+            if goal == "p13-auto" {
+                assert_eq!(card("b2")["executor"], "Backend");
+            }
+        }
+        assert_eq!(
+            request(
+                &h,
+                "agents",
+                json!({"id":1,"through":before["through_seq"]})
+            )
+            .unwrap(),
+            before
+        );
+        let mut after = 0;
+        loop {
+            let events = request(&h, "events", json!({"id":1,"after":after})).unwrap();
+            let Some(last) = events.as_array().unwrap().last() else {
+                break;
+            };
+            after = last["seq"].as_i64().unwrap();
+            assert!(!events.to_string().contains("private direction"));
+            assert!(!events.to_string().contains("Separate modules"));
+        }
+        let timeline = cli(&["timeline", "1"]).to_string();
+        assert!(!timeline.contains("private direction") && !timeline.contains("Separate modules"));
+        assert!(
+            !cli(&["handoff", "1"])
+                .to_string()
+                .contains("private direction")
+        );
+        assert_eq!(
+            std::fs::read_to_string(home.join("project/d.js")).unwrap(),
+            "// original"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_replan_reject_expire_and_require_new_run() {
+    for text in ["split", "new-file", "invalid-plan"] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let h = home.join("state");
+        let _daemon = p13_setup(&home);
+        let preview = p13_job(&home, "p13-deny", text);
+        let mut choice =
+            json!({"id":1,"request_id":"r1","version":1,"key":"choice","decision":"reject"});
+        if text == "invalid-plan" {
+            assert_eq!(preview["state"], "expired");
+            assert!(request(&h, "decide_replan", choice).is_err());
+        } else {
+            assert_eq!(preview["state"], "pending");
+            if text == "new-file" {
+                assert_eq!(preview["requires_new_run"], true);
+                choice["decision"] = json!("accept");
+                assert!(request(&h, "decide_replan", choice.clone()).is_err());
+                choice["decision"] = json!("reject");
+            }
+            request(&h, "pause", json!({"id":1})).unwrap();
+            assert!(request(&h, "decide_replan", choice.clone()).is_err());
+            request(&h, "resume", json!({"id":1})).unwrap();
+            assert_eq!(
+                request(&h, "decide_replan", choice.clone()).unwrap()["graph_version"],
+                1
+            );
+            assert_eq!(
+                request(&h, "decide_replan", choice).unwrap()["replayed"],
+                true
+            );
+            assert_eq!(
+                request(&h, "replan", json!({"id":1,"request_id":"r1"})).unwrap()["state"],
+                "rejected"
+            );
+            p12_wait(&h, 1, "awaiting_human");
+        }
+        let graph = request(&h, "graph", json!({"id":1})).unwrap();
+        assert_eq!(graph["graph_version"], 1);
+        assert_eq!(graph["tasks"][1]["id"], "b");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_replan_requires_explicit_interactive_coordination() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let _daemon = p13_setup(&home);
+    let team: Value =
+        serde_json::from_slice(&std::fs::read(home.join("team.json")).unwrap()).unwrap();
+    let h = home.join("state");
+    let mut job = json!({"key":"disabled","goal":"p13-deny","project":home.join("project"),"team":team,
+        "rehearsal":false,"structural_replans":true,"interactive":true,"coordinated":true,"test":"test.js"});
+    for flag in ["interactive", "coordinated"] {
+        job[flag] = json!(false);
+        assert!(request(&h, "start", job.clone()).is_err());
+        job[flag] = json!(true);
+    }
+    job.as_object_mut().unwrap().remove("structural_replans");
+    request(&h, "start", job).unwrap();
+    wait_gate(&h, 1, "plan");
+    request(&h, "approve_plan", json!({"id":1,"version":1})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let view = request(&h, "snapshot", json!({"id":1})).unwrap();
+        if view["turns"].as_array().is_some_and(|v| !v.is_empty()) {
+            assert!(view.get("can_propose_replan").is_none());
+            break;
+        }
+        assert!(Instant::now() < deadline, "{view}");
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        request(
+            &h,
+            "propose_replan",
+            json!({"id":1,"key":"disabled","text":"split"})
+        )
+        .is_err()
+    );
+    request(&h, "cancel", json!({"id":1})).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn p13_replan_second_approval_rejects_older_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let h = home.join("state");
+    let daemon = p13_setup(&home);
+    let first = p13_job(&home, "p13-restart", "split");
+    let decision = |version, key| json!({"id":1,"request_id":format!("r{version}"),"version":version,"key":key,"decision":"accept"});
+    request(&h, "decide_replan", decision(1, "approve1")).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while request(&h, "snapshot", json!({"id":1})).unwrap()["can_propose_replan"] != true {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(20));
+    }
+    request(
+        &h,
+        "propose_replan",
+        json!({"id":1,"key":"second","text":"replace-last"}),
+    )
+    .unwrap();
+    let gate = wait_gate(&h, 1, "replan");
+    assert_eq!(gate["version"], 2);
+    let next = request(&h, "replan", json!({"id":1,"request_id":"r2"})).unwrap();
+    assert_eq!(next["retained"], json!(["a", "b1"]));
+    assert_ne!(next["base_digest"], first["base_digest"]);
+    assert!(request(&h, "decide_replan", decision(1, "stale")).is_err());
+    assert_eq!(
+        request(&h, "decide_replan", decision(2, "approve2")).unwrap()["graph_version"],
+        3
+    );
+    p12_wait(&h, 1, "awaiting_human");
+    assert_eq!(
+        request(&h, "graph", json!({"id":1})).unwrap()["tasks"][3]["id"],
+        "c2"
+    );
+    let cards = request(&h, "agents", json!({"id":1})).unwrap();
+    assert!(
+        cards["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["card_id"] == "worker:c2:v3" && c["replaces"] == json!(["c"]))
+    );
+    request(&h, "changes", json!({"id":1})).unwrap();
+    drop(daemon);
+    // Replace the second authorization with the earlier preview's digest in the disposable journal.
+    let db = rusqlite::Connection::open(h.join("core.sqlite3")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE events SET message=json_set(message,'$.proposal_digest',?1)
+        WHERE run_id=1 AND kind='replan_applied' AND json_extract(message,'$.version')=2",
+            [first["proposal_digest"].as_str().unwrap()]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let _restart = start_recovery_daemon(&home);
+    for method in ["graph", "agents", "changes"] {
+        assert!(request(&h, method, json!({"id":1})).is_err(), "{method}");
+    }
+}

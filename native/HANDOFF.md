@@ -1,6 +1,8 @@
 # Omni Native Core handoff · 2026-12-14
 
-**Next native milestone · P13.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Advanced Dynamic Replanning plan](plans/P13-advanced-replanning.md).
+**Next native milestone · P14.** Read [architecture](ARCHITECTURE.md), [roadmap](ROADMAP.md) and the [Memory and Context Optimization plan](plans/P14-memory-context.md).
+
+**P13 update.** Read [structural replanning and SwiftUI prompt](P13.md) and [IPC](IPC.md#p13-structural-replans). Interactive CLI coordination can opt into two human-approved structural changes per run. Keep the existing recovery and correction budgets. P6 replays approved changes and requests fresh child plan approval. A regular retry after structural approval needs fresh planning. Offline release checks for split and merge passed TypeScript compilation, Node tests, independent scripted review and source isolation. No live model prompts or SwiftUI checks were used. Desktop work remains separate.
 
 **P12 update.** Read [local tool setup and SwiftUI prompt](P12.md) and [IPC](IPC.md#p12-local-tool-grants). Interactive CLI jobs can opt into one-shot read-only lookups. Verify the owner registry, Lead scope and exact pending gate. A tool-dependent retry needs fresh planning. Never reuse a grant or replay an uncertain call. Release CLI smoke tests with offline doubles reached awaiting_human for MCP approval, plugin approval and denial. No live adapters, provider prompts or SwiftUI checks were used. A daemon crash can leave a private executable copy and the 11-second fallback alarm is best effort.
 
@@ -46,6 +48,7 @@
 | Scheduling | [graph.rs](src/graph.rs). `coordinate` validates 1–16 tasks, unique IDs, complete write grants and acyclic dependencies. Ready tasks run in waves, one per worker at a time. `develop` retains one assignment per worker. |
 | AI Lead chat | [conversation.rs](src/conversation.rs) bounds prompt history and [store/conversation.rs](src/store/conversation.rs) reads receipts and paged exchanges from SQLite. |
 | Crash recovery | [session.rs](src/store/session.rs) reconstructs interrupted work and [engine_session.rs](src/engine_session.rs) checks the current inputs before reuse. |
+| Structural changes | [replan.rs](src/graph/replan.rs), [replan_replay.rs](src/graph/replan_replay.rs) and [decision storage](src/store/replan.rs). Keep the live and replayed change sets identical. |
 | Recovery | [recovery.rs](src/graph/recovery.rs), [checkpoint.rs](src/graph/checkpoint.rs). The Lead adjusts pending dependencies and executors. Core checks the frozen grants, exclusions, revision budget and checkpoint fingerprints. |
 | Workspace | [manager.rs](src/graph/manager.rs), [workspace.rs](src/workspace.rs), [build.rs](src/build.rs). Each task receives a scoped in-memory snapshot and direct dependency summaries. Rust validates whole-file JSON, stages the merged candidate and runs the selected suite in a disposable workspace. |
 | GitHub tracking | [tracking.rs](src/integration/github/tracking.rs) checks a verified target, records a bounded summary and guards against superseded refreshes. |
@@ -84,7 +87,7 @@ cargo build --locked --release
 cargo test --locked --all-features -- --include-ignored
 ```
 
-Expected baseline is 159 passing tests across 111 library, 40 lifecycle and 8 policy tests. The p12_tool filter covers 23 tests. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
+Expected baseline is 167 passing tests across 114 library, 45 lifecycle and 8 policy tests. The `p13_replan` filter covers 8 tests and `recovery` covers 17 with some overlap. The suite includes a CLI version probe and rebuilds recorded candidates without live model prompts. For a focused replay use `cargo test --locked rebuild_recorded_cli_batches`.
 
 Optional read-only inspection from `native/` while the original temporary state still exists follows. If it has expired, use the portable evidence above.
 

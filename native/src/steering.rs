@@ -11,6 +11,9 @@ pub(crate) struct Steering {
     pub base: String,
     pub revision: u64,
     count: u32,
+    pub graph_version: u64,
+    pub replan_open: bool,
+    replans: u64,
 }
 impl Steering {
     pub fn queue(
@@ -47,4 +50,33 @@ pub(crate) fn instruction(text: &str, limit: usize) -> Result<()> {
         "Invalid instruction"
     );
     crate::context::check_text(text)
+}
+
+impl Steering {
+    pub fn replan_request(&mut self, text: &str, key: Option<&str>) -> Result<Value> {
+        ensure!(
+            !self.busy && self.graph_version > 0 && self.graph_version < 3,
+            "Structural change unavailable"
+        );
+        instruction(text, 2048)?;
+        self.replans += 1;
+        let mut request = json!({"request_id":format!("r{}",self.replans),"version":self.graph_version,"text":text});
+        if let Some(key) = key {
+            request["key_digest"] = json!(crate::workspace::hash(key));
+        }
+        Ok(request)
+    }
+
+    pub fn propose(&mut self, p: &Value, save: impl FnOnce(&Value) -> Result<()>) -> Result<Value> {
+        ensure!(self.replan_open, "No pending wave to change");
+        let request = self.replan_request(
+            p["text"].as_str().context("Expected text")?,
+            Some(p["key"].as_str().context("Missing key")?),
+        )?;
+        save(&request)?;
+        let receipt = json!({"id":p["id"],"request_id":request["request_id"],"accepted":true,"replayed":false});
+        self.pending = Some(request);
+        self.busy = true;
+        Ok(receipt)
+    }
 }
