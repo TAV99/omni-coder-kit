@@ -1198,6 +1198,9 @@ mod tests {
         agents[2].create_files = vec!["src/b.rs".into()];
         agents[2].provider = "agy".into();
         agents[2].fallback_workers = vec!["One".into()];
+        // The app can grant the reviewer one read scope, here the unchanged test folder.
+        agents[3].permission = "read".into();
+        agents[3].scope = "tests".into();
         let plan = json!({"tasks":[
             {"id":"a","worker":"One","task":"first","depends_on":[],"writes":["src/a.rs"]},
             {"id":"b","worker":"Two","task":"second","depends_on":[],"writes":["src/b.rs"]},
@@ -1236,6 +1239,8 @@ mod tests {
                         assert!(
                             prompt.contains("passed count 1") && prompt.contains("merged_files")
                         );
+                        // A file no task changed reaches the reviewer only through its scope.
+                        assert!(prompt.contains("graphkit::total(),42"));
                         // Once as the merged candidate, once as its added line in file_diffs.
                         assert_eq!(prompt.matches("pub fn total").count(), 2);
                         assert_eq!(prompt.matches("+mod a; mod b; pub fn total").count(), 1);
