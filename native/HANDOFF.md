@@ -19,8 +19,9 @@ Evidence:
 - Two live coordinated runs used Claude Code and AGY (Codex was out of quota), and both reached the accept gate with tests passing 2/2. In the second run, on `49af9df`, the reviewer used `file_diffs` to confirm that `sum` was kept.
 - The reviewer read scope was checked on screen with CLI doubles only.
 
+- A third live run set the reviewer read scope to `test.js` in the app, with Core `cdac228`. Tests passed 2/2 and the review approved. The reviewer read `test.js`: it flagged that a worker summary misdescribed how the test imports `math.js`, and it no longer asked for the missing test.
+
 Not done:
-- A live run with reviewer read scope `test.js`. It was stopped before the run was created.
 - Capturing a double reviewer's prompt. The provider sandbox refuses a logging wrapper, so only a Rust test covers that the scoped file reaches the prompt.
 
 Runs were never accepted, and nothing was pushed. The full report is outside the repo at `~/Documents/DEF-screen-check-2ca6496/REPORT.md`.
