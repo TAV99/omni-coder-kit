@@ -6,6 +6,7 @@ mod structural;
 #[derive(Default)]
 pub(crate) struct Replay {
     structural: bool,
+    policy: Option<Policy>,
     requests: HashSet<String>,
     change: Option<Value>,
     preview: Option<(Value, Option<Graph>)>,
@@ -228,7 +229,8 @@ impl Replay {
                     && team.iter().any(|a| a.role == "lead" && a.name == worker),
                 "Invalid graph author"
             );
-            let plan = Graph::parse(text, team)?;
+            let mut plan = Graph::parse(text, team)?;
+            plan.bind_policy(team, self.policy.as_ref())?;
             for (n, wave) in plan.waves()?.iter().enumerate() {
                 for t in wave {
                     self.waves.insert(t.id.clone(), n + 1);
@@ -709,12 +711,20 @@ impl Replay {
     pub fn view(&self, id: i64, status: &str) -> Value {
         // Pre-recovery recordings have no workspace base. Preserve their wire shape.
         let topology = self.attempt == 0 || self.recovery_enabled;
+        let depths = self
+            .plan
+            .as_ref()
+            .filter(|_| self.policy.is_some())
+            .map(Graph::depths);
         let tasks = self
             .plan
             .iter()
             .flat_map(|g| g.tasks.iter().map(move |t| (g, t)))
             .map(|(graph, t)| {
                 let mut v = json!(t);
+                if let Some(d) = &depths {
+                    v["critical_depth"] = json!(d[t.id.as_str()]);
+                }
                 if self.recovery_enabled {
                     v["task_attempt"] =
                         json!(self.task_attempts.get(&t.id).copied().unwrap_or_default());
@@ -746,6 +756,9 @@ impl Replay {
             .collect::<Vec<_>>();
         let mut view = json!({"id":id,"status":status,"attempt":self.attempt,"tasks":tasks,
             "shared_files":self.shared,"workspace_digest":self.merged});
+        if let Some(policy) = &self.policy {
+            view["execution_policy"] = json!(policy);
+        }
         if self.structural
             && let Some(graph) = &self.plan
         {

@@ -510,6 +510,8 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
         "design_decide",
         json!({"thread":t,"version":7,"key":"accept-next","digest":design,"decision":"approve"}),
     );
+    let policy = f.home.join("policy.json");
+    fs::write(&policy, r#"{"max_parallel":1}"#).unwrap();
     let routing = f.home.join("routes.json");
     fs::write(&routing,json!([{"specialty":"API","prefer":["Backend"],"paths":["a.js"]},{"specialty":"Page","prefer":["Frontend"],"paths":["b.js"]}]).to_string()).unwrap();
     f.cli(&[
@@ -521,9 +523,12 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
         "test.js",
         routing.to_str().unwrap(),
         "--worker-questions",
+        "--execution-policy",
+        policy.to_str().unwrap(),
     ]);
     let a = read(&f, t)["assembly"].clone();
     assert_eq!(a["worker_questions"], true);
+    assert_eq!(a["execution_policy"]["max_parallel"], 1);
     let second = f.rpc(
         "design_start_plan",
         json!({"thread":t,"version":9,"key":"start-next","digest":a["digest"]}),
@@ -531,6 +536,10 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
         .as_i64()
         .unwrap();
     assert_ne!(id, second);
+    assert_eq!(
+        f.gate(second, "plan")["execution_policy"],
+        a["execution_policy"]
+    );
     f.approve(second);
     let pending = f.wait("snapshot", json!({"id":second}), |s| {
         s["worker_questions"][0]["task_id"] == "a"

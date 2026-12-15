@@ -19,6 +19,7 @@ pub struct Interaction {
     pub manual_recovery: bool,
     pub questions: bool,
     pub worker_questions: bool,
+    pub execution_policy: Option<crate::graph::Policy>,
     mediation: Mutex<()>,
     pub structural_replans: bool,
     pub tools: Option<(i64, std::path::PathBuf)>,

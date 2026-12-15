@@ -2,6 +2,8 @@
 
 **Development branch · codex/lead-design · 2026-12-15.** This extends the [discovery workflow](LEAD-DISCOVERY.md). The desktop work and P15C evidence belong to separate builds. No change to the release decision.
 
+[Scheduling and worker context budgets](LEAD-EXECUTION.md) describe additional opt-in controls on this branch. Omit the policy for the behavior below.
+
 ## Protocol conventions
 
 Use the exact `v1.` method names advertised in `health.methods`. Keep the old flow available. Only send new optional fields to a compatible Core. A thread mutation below takes `thread, version, key` as in [discovery](LEAD-DISCOVERY.md#wire-contract). Save the complete request before dispatch. Reuse it unchanged to reconcile a lost receipt. A stale version needs a fresh read. Never approve or resubmit changed input automatically. Times are Unix seconds.

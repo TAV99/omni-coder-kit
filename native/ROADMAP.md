@@ -47,6 +47,8 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | A · Persistent conversations | [Linked runs, unified cursor, fork, search and archive](LEAD-CONTINUITY.md#a--a-conversation-spanning-runs) | Project library, reconnect, thread navigation and linked run history |
 | B · Provider registry and routing | [Passive CLI evidence, profile preference rules and grant checks](LEAD-CONTINUITY.md#b--passive-provider-inventory-and-reviewable-routing) | Profile picker, unknown states and review of the resolved team |
 | C · Worker questions | [Opt-in typed questions, Lead evidence, peer confirmation and durable answers](LEAD-CONTINUITY.md#c--worker-questions) | Task-linked questions in the Lead composer, answer receipts and stale input handling |
+| D · Task scheduling | [Critical path, per-run and per-provider limits, replay and replanning](LEAD-EXECUTION.md#d--scheduling) | Optional policy controls, approved wave preview and task depth |
+| E · Context and usage | [Task-specific editor inputs, byte limits and source-free estimates](LEAD-EXECUTION.md#e--context-and-usage) | Context controls, usage report, blocked-input guidance |
 
 ### How to advance a phase
 

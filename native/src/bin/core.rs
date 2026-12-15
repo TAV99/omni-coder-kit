@@ -36,8 +36,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   design-edit THREAD VERSION KEY FILE          revise design locally and request review
   design-decide THREAD VERSION KEY DIGEST approve|reject
   provider-registry THREAD PRESET
-  team-route THREAD VERSION KEY PRESET TEST ROUTING_JSON_FILE [--worker-questions]
-  team-propose THREAD VERSION KEY PRESET TEST [--worker-questions] [WORKER ...]
+  team-route THREAD VERSION KEY PRESET TEST ROUTING_JSON_FILE [--worker-questions] [--execution-policy FILE]
+  team-propose THREAD VERSION KEY PRESET TEST [--worker-questions] [--execution-policy FILE] [WORKER ...]
   design-start-plan THREAD VERSION KEY DIGEST  start interactive planning only
   probe                                      check installed provider binaries
   providers [ID]                             CLI discovery and observed run outcomes
@@ -59,6 +59,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   snapshot ID                                run, graph, role routes and active gate
   timeline ID [AFTER [THROUGH]]              recovery and progress without raw source
   [interactive] --lead-notes FILE START...     opt into exact reviewed selections
+  execution-report ID                         read per-role and per-provider usage estimates
   context-budget ID                           latest Lead prompt size and omissions
   draft-summary ID KEY                        ask for an advisory draft in chat
   memory PROJECT [BEFORE [LIMIT]]             list reviewed notes, newest first
@@ -76,7 +77,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
-  interactive [--manual-recovery] [--questions] [--worker-questions] [--local-tools] [--structural-replans] START...   require approval for a new run or retry
+  interactive [--manual-recovery] [--questions] [--worker-questions] [--execution-policy FILE] [--local-tools] [--structural-replans] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
   quota ID                                   inspect observed quota and waits
   quota-policy ID KEY MAX_WAIT_SECONDS        opt in, or use zero to disable
@@ -156,6 +157,12 @@ fn watch(home: &Path, id: i64) -> Result<()> {
         }
     }
 }
+fn policy_file(file: &str) -> Result<Value> {
+    let policy = json_input(Path::new(file))?;
+    ensure!(policy.is_object(), "Expected an execution policy object");
+    Ok(policy)
+}
+
 fn main() -> Result<()> {
     let mut args: Vec<String> = env::args().skip(1).collect();
     if args.first().is_some_and(|s| s == "__provider_owner") {
@@ -167,6 +174,7 @@ fn main() -> Result<()> {
     let mut manual = false;
     let mut questions = false;
     let mut worker_questions = false;
+    let mut execution_policy = None;
     let mut tools = false;
     let mut structural = false;
     if interactive {
@@ -178,6 +186,7 @@ fn main() -> Result<()> {
                 s.as_str(),
                 "--manual-recovery"
                     | "--worker-questions"
+                    | "--execution-policy"
                     | "--questions"
                     | "--local-tools"
                     | "--structural-replans"
@@ -202,6 +211,15 @@ fn main() -> Result<()> {
             if args[0] == "--local-tools" {
                 args.remove(0);
                 tools = true;
+                continue;
+            }
+            if args[0] == "--execution-policy" {
+                ensure!(
+                    execution_policy.is_none() && args.len() > 1,
+                    "Expected one execution policy file"
+                );
+                execution_policy = Some(policy_file(&args[1])?);
+                args.drain(..2);
                 continue;
             }
             if args[0] == "--worker-questions" {
@@ -235,6 +253,9 @@ fn main() -> Result<()> {
         }
         if method == "start" && interactive {
             params["interactive_questions"] = json!(questions);
+            if let Some(policy) = &execution_policy {
+                params["execution_policy"] = policy.clone();
+            }
             if worker_questions {
                 params["worker_questions"] = json!(true);
             }
@@ -354,28 +375,35 @@ fn main() -> Result<()> {
                     p["decision"] = json!(arg(5)?);
                     "design_decide"
                 }
-                ("team-route", 7..=8) => {
-                    if args.len() == 8 {
-                        ensure!(args[7] == "--worker-questions", "Invalid option");
-                        p["worker_questions"] = json!(true);
-                    }
+                ("team-route", 7..) | ("team-propose", 6..) => {
                     p["preset"] = json!(arg(4)?);
                     p["test"] = json!(arg(5)?);
-                    p["routing"] = json_input(Path::new(arg(6)?))?;
-                    "team_route"
-                }
-                ("team-propose", 6..) => {
-                    p["preset"] = json!(arg(4)?);
-                    p["test"] = json!(arg(5)?);
-                    let mut start = 6;
-                    if args.get(6).is_some_and(|s| s == "--worker-questions") {
-                        p["worker_questions"] = json!(true);
-                        start = 7;
+                    let route = command == "team-route";
+                    let mut index = if route { 7 } else { 6 };
+                    while let Some(option) = args.get(index) {
+                        match option.as_str() {
+                            "--worker-questions" if p.get("worker_questions").is_none() => {
+                                p["worker_questions"] = json!(true);
+                            }
+                            "--execution-policy" if p.get("execution_policy").is_none() => {
+                                index += 1;
+                                p["execution_policy"] = policy_file(arg(index)?)?;
+                            }
+                            key if key.starts_with("--") => bail!("Invalid assembly option"),
+                            _ => break,
+                        }
+                        index += 1;
                     }
-                    if args.len() > start {
-                        p["workers"] = json!(&args[start..]);
+                    if route {
+                        ensure!(args.len() == index, "Invalid team-route arguments");
+                        p["routing"] = json_input(Path::new(arg(6)?))?;
+                        "team_route"
+                    } else {
+                        if args.len() > index {
+                            p["workers"] = json!(&args[index..]);
+                        }
+                        "team_propose"
                     }
-                    "team_propose"
                 }
                 ("design-start-plan", 5) => {
                     p["digest"] = json!(arg(4)?);
@@ -384,6 +412,9 @@ fn main() -> Result<()> {
                 _ => bail!("Invalid discovery arguments. See omni-core --help"),
             };
             call(method, p)?
+        }
+        "execution-report" if args.len() == 2 => {
+            call("execution_report", json!({"id":number(1)?}))?
         }
         "context-budget" if args.len() == 2 => call("context_budget", json!({"id":number(1)?}))?,
         "draft-summary" if args.len() == 3 => call(

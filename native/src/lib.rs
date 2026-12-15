@@ -5,6 +5,7 @@ use std::collections::HashSet;
 mod extensions;
 mod memory;
 mod routes;
+mod usage;
 pub use routes::FallbackCli;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

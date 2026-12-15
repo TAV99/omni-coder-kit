@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 mod checkpoint;
+mod schedule;
+pub(crate) use schedule::Policy;
 mod steering;
 use checkpoint::{Checkpoint, Submission};
 mod manager;
@@ -35,6 +37,8 @@ pub(crate) struct Task {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Graph {
     pub tasks: Vec<Task>,
+    #[serde(skip)]
+    schedule: Option<schedule::Schedule>,
     #[serde(skip)]
     structure: replan::Structure,
     #[serde(skip)]
@@ -149,6 +153,11 @@ impl Graph {
     fn remaining(&self, completed: &HashSet<String>) -> Result<Vec<Vec<&Task>>> {
         let mut done = completed.clone();
         let mut waves = Vec::new();
+        let depths = if self.schedule.is_some() {
+            self.depths()
+        } else {
+            BTreeMap::new()
+        };
         while done.len() < self.tasks.len() {
             let mut ready = self
                 .tasks
@@ -157,9 +166,7 @@ impl Graph {
                     !done.contains(&t.id) && t.depends_on.iter().all(|id| done.contains(id))
                 })
                 .collect::<Vec<_>>();
-            ready.sort_by_key(|t| &t.id);
-            let mut occupied = HashSet::new();
-            ready.retain(|t| occupied.insert(self.executor(t)));
+            self.select(&mut ready, &depths)?;
             ensure!(!ready.is_empty(), "Dependency cycle in task graph");
             done.extend(ready.iter().map(|t| t.id.clone()));
             waves.push(ready);
@@ -256,6 +263,7 @@ impl Round<'_> {
         t: &Task,
         executor: &Agent,
         snapshot: &str,
+        removed: usize,
         handoffs: &Value,
         failure: Option<&String>,
     ) -> Result<TaskOutput> {
@@ -284,6 +292,7 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
                 owner: self.agent(&t.worker),
                 executor,
                 snapshot,
+                removed,
                 stage: self.stage,
             };
             dispatch.run(
@@ -380,6 +389,8 @@ impl Graph {
                     } else if crate::provider::quota_error(&message) {
                         exhausted.push(executor.provider.clone());
                         "quota"
+                    } else if message.ends_with(crate::usage::LIMIT) {
+                        "worker_context_limit"
                     } else if message == "Invalid worker output" {
                         "invalid_output"
                     } else if message.ends_with("Provider timed out") {

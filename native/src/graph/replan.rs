@@ -113,6 +113,7 @@ impl Graph {
         }
         let mut next = Graph::parse(&json!({"tasks":tasks}).to_string(), team)?;
         next.base = self.base.clone();
+        next.schedule = self.schedule.clone();
         next.routing = self.routing.clone();
         next.structure = self.structure.clone();
         next.structure.applied += 1;

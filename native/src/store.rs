@@ -12,6 +12,7 @@ mod replan;
 mod session;
 pub(crate) mod steering;
 pub(crate) mod tools;
+mod usage;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,8 @@ pub(crate) struct Job {
     pub interactive_questions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worker_questions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_policy: Option<crate::graph::Policy>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_tools: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -102,6 +105,9 @@ fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
     if failures.is_empty() {
         return None;
     }
+    if cause == crate::usage::LIMIT && failures.values().any(|v| v == "worker_context_limit") {
+        return Some("worker_context_limit");
+    }
     if cause == "Worker recovery budget exhausted" {
         return Some("recovery_exhausted");
     }
@@ -168,7 +174,8 @@ pub(crate) fn reviewed_output(
     let mut approved = None;
     let mut assignments = Vec::new();
     let mut proposals = std::collections::HashMap::new();
-    let mut graph = crate::graph::Replay::for_job(job.structural_replans);
+    let mut graph =
+        crate::graph::Replay::for_job(job.structural_replans, job.execution_policy.clone());
     let mut verdict = None;
     let mut proof: Option<workspace::Evidence> = None;
     let mut changes = workspace::Files::new();
@@ -205,6 +212,11 @@ pub(crate) fn reviewed_output(
                     ensure!(
                         agent == "Core" && gate["kind"] == "plan" && approved.is_none(),
                         "Invalid plan gate"
+                    );
+                    ensure!(
+                        gate.get("execution_policy").cloned()
+                            == job.execution_policy.as_ref().map(|p| json!(p)),
+                        "Plan policy differs from job"
                     );
                     awaiting = Some(gate);
                 }
@@ -463,6 +475,13 @@ impl Store {
             !job.interactive || (!job.allow_paid && job.team.iter().all(|a| a.connection == "cli")),
             "Interactive runs require CLI only"
         );
+        if let Some(policy) = &job.execution_policy {
+            ensure!(
+                job.interactive && job.coordinated && !job.rehearsal,
+                "Execution policy requires live interactive coordination"
+            );
+            policy.validate()?;
+        }
         ensure!(
             !job.worker_questions || (job.interactive && job.coordinated && !job.rehearsal),
             "Worker questions require live interactive coordination"
@@ -565,6 +584,7 @@ impl Store {
             } else if resume.is_none()
                 && job.coordinated
                 && prev.team == job.team
+                && prev.execution_policy == job.execution_policy
                 && prev.lead_notes == job.lead_notes
                 && !prev.share_handoff
                 && !self
@@ -621,7 +641,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('worker_question','worker_lead_answer','worker_peer_checked','worker_escalated','worker_answer','context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('cli_usage','worker_question','worker_lead_answer','worker_peer_checked','worker_escalated','worker_answer','context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -868,12 +888,11 @@ impl Store {
         Ok(self.replay(id, &job.team)?.view(id, &status))
     }
     fn replay(&self, id: i64, team: &[Agent]) -> Result<crate::graph::Replay> {
-        let enabled: bool = self.0.query_row(
-            "SELECT coalesce(json_extract(job,'$.structural_replans'),0) FROM runs WHERE id=?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        let mut graph = crate::graph::Replay::for_job(enabled);
+        let raw: String = self
+            .0
+            .query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))?;
+        let job: Job = serde_json::from_str(&raw)?;
+        let mut graph = crate::graph::Replay::for_job(job.structural_replans, job.execution_policy);
         let mut stmt = self
             .0
             .prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
@@ -978,6 +997,7 @@ mod tests {
                     interactive: false,
                     interactive_questions: false,
                     worker_questions: false,
+                    execution_policy: None,
                     structural_replans: false,
                     lead_notes: Vec::new(),
                     local_tools: false,

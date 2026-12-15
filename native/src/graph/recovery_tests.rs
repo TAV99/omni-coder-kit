@@ -471,7 +471,7 @@ fn p13_replan_replay_revalidates_evidence() -> Result<()> {
         "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
         "replaced":gate["replaced"],"added":gate["added"],"key_digest":hash("decision")});
     let replay = |key: &str, enabled: bool| -> Result<Replay> {
-        let mut log = Replay::for_job(enabled);
+        let mut log = Replay::for_job(enabled, None);
         log.record(&team, "plan", "Lead", "task_graph", &json!(g).to_string())?;
         log.record(
             &team,
@@ -638,4 +638,18 @@ fn signed_out_worker_stops_recovery_and_names_the_cli() {
     assert!(!error.contains("PRIVATE"));
     let tracker = replay(&team, &log).unwrap();
     assert_eq!(tracker.view(1, "failed")["retries_remaining"], 2);
+}
+
+#[test]
+fn execution_recomputes_waves_with_policy_after_structural_change() -> Result<()> {
+    let (team, mut graph, done, mut split) = p13_fixture();
+    split["tasks"][3]["depends_on"] = json!(["a"]);
+    let (_, parallel) = graph.replacement(&team, &done, &split)?;
+    assert_eq!(parallel["remaining_waves"], json!([["b1", "c"], ["b2"]]));
+    let policy = serde_json::from_value(json!({"max_parallel":1}))?;
+    graph.bind_policy(&team, Some(&policy))?;
+    let (next, serial) = graph.replacement(&team, &done, &split)?;
+    assert_eq!(serial["remaining_waves"], json!([["b1"], ["b2"], ["c"]]));
+    assert_eq!(next.unwrap().depths()["b1"], 2);
+    Ok(())
 }

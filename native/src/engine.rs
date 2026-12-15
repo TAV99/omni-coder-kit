@@ -179,6 +179,7 @@ pub(crate) struct WorkerTurn<'a> {
     pub owner: &'a Agent,
     pub executor: &'a Agent,
     pub snapshot: &'a str,
+    pub removed: usize,
     pub stage: &'a str,
 }
 impl WorkerTurn<'_> {
@@ -210,15 +211,26 @@ impl WorkerTurn<'_> {
                 &started.to_string(),
             );
 
+            let meter = crate::usage::Meter {
+                ui: Some(ui),
+                phase: self.stage,
+                emit,
+                dispatch: Some(crate::usage::Dispatch {
+                    task: self.id,
+                    turn: id,
+                    removed: self.removed,
+                }),
+            };
             let ask = |request: &str| {
                 turn(
                     self.executor,
                     self.snapshot,
                     request,
                     &|a, p| {
+                        meter.check_worker(a, p)?;
                         ui.routes
                             .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
-                                crate::provider::invoke(a, p, stop)
+                                meter.invoke(a, p, || crate::provider::invoke(a, p, stop))
                             })
                     },
                     stop,
@@ -417,8 +429,17 @@ fn execute(
         cancel: cancelled,
     };
     let route = |phase: &str, a: &Agent, p: &str| {
+        let meter = crate::usage::Meter {
+            ui: interactive,
+            phase,
+            emit,
+            dispatch: None,
+        };
+        meter.check_worker(a, p)?;
         routes.invoke_required(a, p, phase, emit, cancelled, &|target, text| {
-            lead_context.send(phase, target, text, &Default::default(), invoke)
+            lead_context.send(phase, target, text, &Default::default(), &|a, p| {
+                meter.invoke(a, p, || invoke(a, p))
+            })
         })
     };
     let Resume {
@@ -479,18 +500,26 @@ fn execute(
                                     .entry(message_id)
                                     .or_default()
                                     .begin(&target.provider);
-                                let result = crate::provider::invoke_observed(
-                                    target,
-                                    p,
-                                    cancelled,
-                                    Some(&|bytes| {
-                                        if let Some(preview) =
-                                            ui.previews.lock().unwrap().get_mut(&message_id)
-                                        {
-                                            preview.push(generation, bytes);
-                                        }
-                                    }),
-                                );
+                                let meter = crate::usage::Meter {
+                                    ui: interactive,
+                                    phase,
+                                    emit,
+                                    dispatch: None,
+                                };
+                                let result = meter.invoke(target, p, || {
+                                    crate::provider::invoke_observed(
+                                        target,
+                                        p,
+                                        cancelled,
+                                        Some(&|bytes| {
+                                            if let Some(preview) =
+                                                ui.previews.lock().unwrap().get_mut(&message_id)
+                                            {
+                                                preview.push(generation, bytes);
+                                            }
+                                        }),
+                                    )
+                                });
                                 if result.is_err()
                                     && let Some(preview) =
                                         ui.previews.lock().unwrap().get_mut(&message_id)
@@ -655,6 +684,10 @@ fn execute(
                 base
             };
             graph.bind_base(base);
+            graph.bind_policy(
+                team,
+                interactive.and_then(|ui| ui.execution_policy.as_ref()),
+            )?;
             Some(graph)
         } else {
             None
@@ -743,6 +776,9 @@ fn execute(
                 vec![json!({"wave":1,"tasks":tasks.iter().map(|t|&t.id).collect::<Vec<_>>()})]
             };
             let mut gate = json!({"kind":"plan","version":version,"tasks":tasks,"waves":waves,"reviewer":reviewer.name});
+            if let Some(policy) = &ui.execution_policy {
+                gate["execution_policy"] = json!(policy);
+            }
             if let Some(results) = saved.get("tool_results") {
                 gate["tool_results"] = results.clone();
             }
@@ -871,7 +907,7 @@ fn execute(
                                  Review notes: {notes}\n{mode} Stay under {} KiB.",
                                  job.task, turn_limit_kib(agent));
                             if let Some(ui) = interactive {
-                                let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, stage };
+                                let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, removed:0, stage };
                                 task.run(ui, &request, emit, cancelled,None)?
                             } else {
                                 turn(agent, snapshot, &request, &|a,p|route(stage,a,p), cancelled)?
@@ -1269,6 +1305,7 @@ mod tests {
                     interactive: false,
                     interactive_questions: false,
                     worker_questions: false,
+                    execution_policy: None,
                     structural_replans: false,
                     lead_notes: Vec::new(),
                     local_tools: false,

@@ -18,6 +18,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Thread continuity, routing and worker dialogue](LEAD-CONTINUITY.md) add `v1.thread_timeline`, `v1.thread_rename`, `v1.thread_archive`, `v1.thread_fork`, `v1.provider_registry`, `v1.team_route`, `v1.worker_dialogue` and `v1.worker_answer`. Require the thread capabilities before using `query` and `archived` on `v1.discovery_list`. Require both worker methods before offering `worker_questions` on a start or assembly request. Use live `snapshot.worker_questions` for pending input. The thread cursor, discovery version, task turn ID and run event sequence serve different purposes.
 
+[Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
+
 ### Service health and final writes
 
 `v1.health` reads service counters independently of the SQLite writer. Treat `running` as occupied execution slots, including pending Lead discovery turns and slots reserved for final database retries. A run can temporarily retain its last journal status while its execution controls are closed. Refresh the snapshot after a rejected control. The final status and its event commit together. A failed final write can leave the run `interrupted` even when the daemon stays up.

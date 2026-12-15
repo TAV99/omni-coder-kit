@@ -97,6 +97,8 @@ impl Design {
 
 #[derive(Serialize, Deserialize)]
 struct Assembly {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    execution_policy: Option<crate::graph::Policy>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     worker_questions: bool,
     preset: String,
@@ -156,6 +158,7 @@ enum Action {
     TeamRoute {
         #[serde(default)]
         worker_questions: bool,
+        execution_policy: Option<crate::graph::Policy>,
         preset: String,
         test: String,
         routing: Vec<registry::Rule>,
@@ -163,6 +166,7 @@ enum Action {
     TeamPropose {
         #[serde(default)]
         worker_questions: bool,
+        execution_policy: Option<crate::graph::Policy>,
         preset: String,
         test: String,
         workers: Option<Vec<String>>,
@@ -185,6 +189,7 @@ enum Kind {
     Team(Pool),
 }
 struct Pool {
+    execution_policy: Option<crate::graph::Policy>,
     worker_questions: bool,
     preset: String,
     test: String,
@@ -363,7 +368,11 @@ impl Pool {
         preset: String,
         test: String,
         worker_questions: bool,
+        execution_policy: Option<crate::graph::Policy>,
     ) -> Result<Self> {
+        if let Some(policy) = &execution_policy {
+            policy.validate()?;
+        }
         ensure!(t.snapshot.approved, "Review the design first");
         let team = db.team(&preset)?;
         validate_team(&team)?;
@@ -387,6 +396,7 @@ impl Pool {
             test,
             team,
             worker_questions,
+            execution_policy,
         })
     }
 
@@ -443,10 +453,12 @@ Select the smallest suitable subset of workers by responsibility and file grants
             &team,
             &choice.reason,
             self.worker_questions,
+            &self.execution_policy,
             &goal,
         ))?;
         Ok(Assembly {
             worker_questions: self.worker_questions,
+            execution_policy: self.execution_policy.clone(),
             preset: self.preset.clone(),
             preset_digest,
             test: self.test.clone(),
@@ -658,9 +670,10 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                 test,
                 routing,
                 worker_questions,
+                execution_policy,
             } => {
                 ensure!(s.run_id.is_none(), "Already linked to a run");
-                let pool = Pool::load(self, &t, preset, test, worker_questions)?;
+                let pool = Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
                 let choice = self.route(&t, &pool, routing)?;
                 t.snapshot.assembly = Some(pool.resolve(&t, next, choice)?);
                 return self.record_step(&step, &t.snapshot, &json!(t.snapshot.assembly));
@@ -670,9 +683,10 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                 test,
                 workers,
                 worker_questions,
+                execution_policy,
             } => {
                 ensure!(s.run_id.is_none(), "Already linked to a run");
-                let pool = Pool::load(self, &t, preset, test, worker_questions)?;
+                let pool = Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
                 if let Some(workers) = workers {
                     let preview = pool.resolve(
                         &t,
@@ -707,6 +721,7 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                     coordinated: true,
                     interactive_questions: true,
                     worker_questions: a.worker_questions,
+                    execution_policy: a.execution_policy.clone(),
                     rehearsal: false,
                     allow_paid: false,
                     test: Some(a.test.clone()),

@@ -48,6 +48,7 @@ rpc_methods! {
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
+    ExecutionReport => "v1.execution_report",
     ContextBudget => "v1.context_budget", Memory => "v1.memory", SaveNote => "v1.save_note", ForgetNote => "v1.forget_note",
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
@@ -333,6 +334,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             shared.stopping.store(true, Ordering::Release);
             Ok(json!({"stopping":true}))
         }
+        Method::ExecutionReport => state
+            .db
+            .execution_report(from_value::<RunQuery>(params)?.id),
         Method::ContextBudget => state.db.context_budget(from_value::<RunQuery>(params)?.id),
         Method::Memory => state.db.memory(from_value(params)?),
         Method::SaveNote => state
@@ -754,6 +758,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
                 ui.questions = launch.job.interactive_questions;
                 ui.worker_questions = launch.job.worker_questions;
+                ui.execution_policy = launch.job.execution_policy.clone();
                 ui.structural_replans = launch.job.structural_replans;
                 if launch.job.local_tools {
                     ui.tools = Some((id, state.home.clone()));

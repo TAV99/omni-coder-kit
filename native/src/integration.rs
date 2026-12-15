@@ -606,6 +606,7 @@ mod tests {
             interactive: false,
             interactive_questions: false,
             worker_questions: false,
+            execution_policy: None,
             structural_replans: false,
             lead_notes: Vec::new(),
             local_tools: false,

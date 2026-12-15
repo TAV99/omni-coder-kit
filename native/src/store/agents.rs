@@ -116,6 +116,7 @@ fn reason(value: &str) -> Option<String> {
         "timeout",
         "invalid_output",
         "worker_error",
+        "worker_context_limit",
         "cancelled",
         "stopped",
         "auth_required",
@@ -452,7 +453,8 @@ impl Store {
             "Invalid agent cursor or limit"
         );
         let mut routes = crate::routes::RouteReplay::default();
-        let mut graph = crate::graph::Replay::for_job(job.structural_replans);
+        let mut graph =
+            crate::graph::Replay::for_job(job.structural_replans, job.execution_policy.clone());
         let mut cards = Cards::default();
         {
             let mut stmt=tx.prepare("SELECT seq,phase,agent,kind,message FROM events WHERE run_id=?1 AND seq<=?2 ORDER BY seq")?;

@@ -53,10 +53,21 @@ impl Broker<'_> {
             "{}",
             prompt,
             &|a, p| {
+                let meter = crate::usage::Meter {
+                    ui: Some(self.ui),
+                    phase: "consult",
+                    emit: self.emit,
+                    dispatch: Some(crate::usage::Dispatch {
+                        task: self.task,
+                        turn: self.turn,
+                        removed: 0,
+                    }),
+                };
+                meter.check_worker(a, p)?;
                 self.ui
                     .routes
                     .invoke(a, p, "consult", self.emit, self.stop, &|a, p| {
-                        crate::provider::invoke(a, p, self.stop)
+                        meter.invoke(a, p, || crate::provider::invoke(a, p, self.stop))
                     })
             },
             self.stop,

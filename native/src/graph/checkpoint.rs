@@ -92,6 +92,7 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
         active(r.cancel)?;
         let executor = r.agent(self.executor(task));
         let (snapshot, handoffs) = manager.snapshot(task, &r.inputs[task.worker.as_str()])?;
+        let (snapshot, removed) = self.task_inputs(task, snapshot)?;
         let dependencies = manager.dependencies(task)?;
         let key = hash(serde_json::to_vec(&(
             &self.base,
@@ -119,6 +120,7 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
             task,
             executor,
             &snapshot,
+            removed,
             &handoffs,
             self.routing.failures.get(&task.id),
         )?;

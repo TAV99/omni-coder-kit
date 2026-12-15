@@ -134,6 +134,10 @@ impl Graph {
             !failed.values().any(|s| s == "cancelled"),
             "Required task cancelled"
         );
+        ensure!(
+            !failed.values().any(|s| s == "worker_context_limit"),
+            crate::usage::LIMIT
+        );
         // Another turn on a signed-out CLI fails the same way. Stop and name the CLI;
         // after sign-in, a retry reuses the completed checkpoints.
         let mut signed_out = failed

@@ -8,7 +8,11 @@ impl Graph {
         manager: &mut WorkspaceManager,
         wave: usize,
     ) -> Result<()> {
-        if r.interactive.is_some_and(|ui| ui.manual_recovery) {
+        // A local hard limit needs a new reviewed policy, even if a
+        // sibling could otherwise retry its provider after a quota reset.
+        if r.interactive.is_some_and(|ui| ui.manual_recovery)
+            || failed.values().any(|v| v == "worker_context_limit")
+        {
             return Ok(());
         }
         for id in failed.keys().cloned().collect::<Vec<_>>() {
@@ -51,11 +55,14 @@ impl Graph {
             } else {
                 self.routing.exhausted.insert(executor.provider.clone());
                 r.routes.mark_exhausted(&executor.provider);
-                let reason = if result
+                let error = result
                     .as_ref()
                     .err()
-                    .is_some_and(|e| crate::provider::quota_error(&e.to_string()))
-                {
+                    .context("Missing retry error")?
+                    .to_string();
+                let reason = if error.ends_with(crate::usage::LIMIT) {
+                    "worker_context_limit"
+                } else if crate::provider::quota_error(&error) {
                     "quota"
                 } else {
                     "worker_error"

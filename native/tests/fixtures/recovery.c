@@ -80,6 +80,24 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"execution-split")) {
+        if (strstr(prompt,"Design the dependency graph")) {
+            reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"extra\",\"depends_on\":[],\"writes\":[\"c.js\"]},"
+                  "{\"id\":\"z\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
+                  "{\"id\":\"tail\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[\"z\"],\"writes\":[\"b.js\"]}]}",1);
+        } else if (strstr(prompt,"Judge this candidate")) {
+            if (!strstr(prompt,"passed count 1") || !strstr(prompt,"module.exports=3")) return 45;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"Checked all files\"}",1);
+        } else if (strstr(prompt,"\"id\":\"a\"")) {
+            reply("{\"summary\":\"extra\",\"files\":[{\"path\":\"c.js\",\"content\":\"module.exports=3;\"}]}",0);
+        } else if (strstr(prompt,"\"id\":\"z\"")) {
+            reply("{\"summary\":\"first-contract\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",0);
+        } else if (strstr(prompt,"\"id\":\"tail\"")) {
+            if (!strstr(prompt,"first-contract")) return 46;
+            reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",0);
+        } else return 47;
+        return 0;
+    }
     if (strstr(prompt,"dialogue-")) {
         const int mode=strstr(argv[0],"agy") ? 2 : strstr(argv[0],"claude") ? 0 : 1;
         if (strstr(prompt,"Clarify worker requirement") || strstr(prompt,"Check Lead quote")) {

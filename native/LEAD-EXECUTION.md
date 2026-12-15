@@ -1,0 +1,95 @@
+# Scheduling and worker context budgets
+
+**Development branch · codex/lead-design · 2026-12-15.** This is the opt-in D and E extension to [Lead continuity](LEAD-CONTINUITY.md). P15C uses its own integration candidate. Keep its state and evidence separate.
+
+## Enabling a policy
+
+Check for `v1.execution_report` in `health.methods`. Only send `execution_policy` to a compatible Core. Existing clients may omit it. The CLI reads a strict JSON object from a regular file. See [this example](examples/coordinate/execution-policy.json).
+
+```json
+{
+  "order": "critical_path",
+  "max_parallel": 3,
+  "provider_limits": {"claude": 1, "codex": 2, "agy": 1},
+  "worker_context": "task",
+  "max_worker_bytes": 65536
+}
+```
+
+| Field | Valid values | Default inside a policy |
+| --- | --- | --- |
+| `order` | `critical_path` or `task_id` | `critical_path` |
+| `max_parallel` | Integer from 1 to 4 | 4 |
+| `provider_limits` | Optional limits from 1 to 4 per `codex`, `claude` or `agy` | Empty map |
+| `worker_context` | `full` or `task` | `full` |
+| `max_worker_bytes` | Integer from 1,024 to 262,144 | No additional worker limit |
+
+Omitting the entire policy keeps the original ID order, full worker context and existing event stream. An empty object opts into critical path order and measurement. To measure the original behavior use `{"order":"task_id"}`. Unknown fields or invalid values fail before a provider turn.
+
+- **Discovery** accepts the policy on `v1.team_route` and `v1.team_propose`. Read `assembly.execution_policy`. The reviewed assembly digest includes this policy. `v1.design_start_plan` takes the digest as before. Replacing the policy requires a new assembly and plan.
+- **Direct start** accepts the object on `v1.start` with interactive coordinated CLI execution, a project test and rehearsal disabled. Submit a new key when changing settings. An explicit retry needs the desired policy again. A different policy prevents ordinary retry checkpoint reuse.
+- **Recovery** carries the stored policy into the child. The plan still needs fresh approval. A reused worker checkpoint has no new CLI call. The original project, ownership, permissions, prerequisite signatures, skills and test conditions still apply.
+
+These are independent CLI examples. Replace identifiers and use a disposable project with a valid preset. Starting a plan can use signed-in CLI quota.
+
+```sh
+core=./target/release/omni-core
+policy=examples/coordinate/execution-policy.json
+"$core" team-route 7 14 route-1 Product test.js routing.json --execution-policy "$policy"
+"$core" team-propose 7 14 preview-1 Product test.js --worker-questions --execution-policy "$policy" Backend Frontend
+"$core" interactive --execution-policy "$policy" coordinate "$project" start-1 "$goal" Product test.js
+"$core" execution-report 42
+```
+
+## D · Scheduling
+
+The Lead proposes tasks, dependencies and scoped destinations. Core validates the graph and applies the user policy separately. A provider cannot set its own limits. For each wave Core computes ready tasks, ranks them by the longest downstream chain including the task itself and breaks ties by ascending task ID. With `task_id` order only the ID decides priority. The depth treats each task as a unit of work. It does not predict duration.
+
+Core takes at most one ready task per executor, up to the global limit for this run and the limit for each executor's CLI provider. Other eligible providers can fill the remaining slots. Within a wave Core retains stable ID order for merging. A wave reads one snapshot and joins before the next wave. A waiting worker can hold that boundary. Limits apply to primary task dispatch in this run. They do not throttle all provider processes, consultations, Lead calls or other runs on the machine.
+
+The plan gate exposes `execution_policy` and `waves`. On approval, `v1.graph` and `snapshot.graph` expose the policy and `tasks[].critical_depth`. A dependency rewrite recalculates depths. Reassignment counts the replacement executor's provider. Approved structural changes recalculate remaining waves and keep completed tasks. Replay uses the policy stored in the job. No database migration is required.
+
+Example with two tasks competing for one worker, `a` and `z`, and a second worker waiting for `z` to start `tail`.
+
+| Order | Wave 1 | Wave 2 | Wave 3 |
+| --- | --- | --- | --- |
+| Task ID | a | z | tail |
+| Critical path | z | a, tail | — |
+| Critical path with both workers on one CLI limited to one task | z | a | tail |
+
+## E · Context and usage
+
+In `task` mode Core filters the editing worker's `source` and `create_files` to the task's exact write set before hashing the checkpoint and constructing the prompt. Shared destinations retain the original merge base. Prior outputs of unrelated modules are omitted. The task keeps the goal, instructions, skills, dependency summaries, its own previous attempt and correction feedback. Read-only tasks keep their authorized inputs. Use `full` when an editor needs other approved modules as source context. The independent reviewer still receives the merged candidate and test evidence.
+
+When configured, the worker byte limit checks the complete prompt and the serialized CLI input, including AGY's JSON envelope. Core refuses an oversized request before dispatch. A required worker blocked by this limit ends the run with `error_code: "worker_context_limit"`. Retrying the same oversized input automatically would not resolve the local limit. A failed optional peer consultation falls back to human clarification. The independent Lead budget and provider ceilings remain in force.
+
+### Report contract
+
+`v1.execution_report` takes exactly `{"id":42}`. It reads the private run journal without contacting a provider. It returns `id, enabled, execution_policy, estimator, totals, by_role, by_provider, by_task, reused_tasks, attempts`. When `enabled` is false, display usage as unavailable. A zero total on a legacy run does not establish zero usage.
+
+- Totals include `calls, errors, blocked, input_bytes, serialized_bytes, output_bytes, estimated_input_tokens, estimated_output_tokens, removed_context_bytes`. The estimator rounds UTF-8 bytes divided by four upward per call and direction. Output bytes cover returned text for successful calls. Failed calls contribute no inferred output. Blocked attempts contribute only to `blocked`.
+- Each recorded `cli_usage` event has `seq, phase, agent` in the report plus `role, provider, model, task_id, turn_id, status, input_bytes, serialized_bytes, output_bytes, removed_context_bytes`. A model is the requested CLI model. Empty means provider default. Status is `response`, `error` or `blocked`. No prompt, source, answer, path or diagnostic body is included.
+- The meter records completed invocations of the CLI adapter, including errors, retries and fallbacks. Skipped routes, reused checkpoints, pre-run discovery and calls interrupted before recording have no inferred usage. Task totals include the originating worker turn, its continuation and related consultation calls. Other calls can have null task and turn IDs. Role and provider totals cover all recorded invocations.
+- Removed bytes compare the task input with its unfiltered snapshot for that dispatch. The numbers describe input size. They cannot establish provider billing, cached token counts or remaining quota. Keep the report separate from the latest Lead-only `v1.context_budget`.
+
+## SwiftUI handoff after P15C
+
+Add optional scheduling and context controls to roster review and interactive coordinate starts. Keep the default policy omitted on existing drafts. Render the normalized policy and planned waves before approval. Use actual graph waves after reassignment or replan. Show the depth as a task count. Keep the existing approval and recovery controls.
+
+Read the report on demand. Show the scope of the numbers, estimated input and output, omitted bytes, blocked attempts, reused checkpoints and role, provider and task totals. Distinguish a local input limit from quota or sign-in problems. Offer editing and a fresh reviewed run when the limit is insufficient. Never raise it automatically. Verify legacy capabilities, multiple windows, restart and stale plan refusal with offline doubles.
+
+## Offline checks
+
+Run from `native/` on macOS. The [execution cases](tests/e2e/execution.rs) use isolated CLI doubles. [The thread test](tests/e2e/discovery.rs) also passes a policy from assembly through plan approval.
+
+```sh
+cargo test --locked --offline --lib --test e2e -- execution_ thread_links --test-threads=3 --nocapture
+```
+
+The split fixture uses three tasks and an extra 4 KiB of source text in one module. In the measured fixture the summed worker input fell from 12,295 to 8,152 bytes, a difference of 4,143 bytes. The test checks the exact delta against the removed byte counter, excluding the independent reviewer whose test evidence can vary in length. This fixture does not estimate savings on real projects.
+
+### Development evidence · 2026-12-15
+
+Formatting and Clippy with warnings denied passed. The offline release suite passed 231 tests including 45 E2E cases. Four opt-in checks were skipped (installed CLI versions and three P16 artifact or restore checks).
+
+The first P15B run overlapped the Rust suite. Its four-second quota fixture reached candidate review with no recorded wait and the Swift wait assertion timed out. Both isolated reruns on the same Core binary matched 10/10 scenarios across 40 passing tests each, including the quota test. No timeout or fixture adjustment was made to obtain those results. This timing sensitivity remains relevant when running the suites concurrently. The contract covers existing client compatibility. The new controls still require desktop implementation and verification.

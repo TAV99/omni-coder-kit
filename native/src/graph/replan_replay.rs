@@ -2,9 +2,10 @@
 use super::*;
 
 impl Replay {
-    pub(crate) fn for_job(enabled: bool) -> Self {
+    pub(crate) fn for_job(enabled: bool, policy: Option<Policy>) -> Self {
         Self {
             structural: enabled,
+            policy,
             ..Self::default()
         }
     }
