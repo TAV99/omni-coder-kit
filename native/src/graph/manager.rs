@@ -57,6 +57,49 @@ fn three_way(base: &str, left: &str, right: &str) -> Option<String> {
     Some(result)
 }
 
+/// Review evidence may not exceed this, with or without file diffs.
+const REVIEW_BYTES: usize = 192 * 1024;
+
+/// Each merged file as a unified diff against the files the run started from, so a reviewer
+/// can tell what a whole-file replacement kept. The bases are the editors' session inputs,
+/// read once before any model call. A path in none of them is a new file.
+fn file_diffs(bases: &BTreeMap<String, String>, files: &Files) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(path, next)| {
+            let (old, label) = bases
+                .get(path)
+                .map_or(("", "/dev/null".to_owned()), |base| {
+                    (base.as_str(), format!("a/{path}"))
+                });
+            let diff = TextDiff::configure()
+                .timeout(std::time::Duration::from_millis(150))
+                .diff_lines(old, next.as_str());
+            let text = diff
+                .unified_diff()
+                .header(&label, &format!("b/{path}"))
+                .to_string();
+            (path.clone(), text)
+        })
+        .collect()
+}
+
+/// Diffs only add context: evidence that fit without them still fits, without them.
+fn bounded_review(mut evidence: Value) -> Result<String> {
+    let mut review = evidence.to_string();
+    if review.len() > REVIEW_BYTES {
+        let fields = evidence.as_object_mut().context("Invalid graph evidence")?;
+        fields.remove("file_diffs");
+        fields.insert("file_diffs_omitted".into(), json!(true));
+        review = evidence.to_string();
+    }
+    ensure!(
+        review.len() <= REVIEW_BYTES,
+        "Graph evidence exceeds review capacity"
+    );
+    Ok(review)
+}
+
 #[derive(Clone, Default)]
 pub(super) struct WorkspaceManager {
     originals: HashMap<String, String>,
@@ -246,15 +289,21 @@ impl WorkspaceManager {
             );
             proposals.insert(a.name.clone(), text);
         }
-        let review = json!({
+        let mut bases = BTreeMap::new();
+        for a in r.team.iter().filter(|a| a.permission == "edit") {
+            let input: Value = serde_json::from_str(&r.inputs[a.name.as_str()])?;
+            for (path, text) in input["source"].as_object().into_iter().flatten() {
+                if let Some(text) = text.as_str() {
+                    bases.entry(path.clone()).or_insert_with(|| text.to_owned());
+                }
+            }
+        }
+        let evidence = json!({
             "tasks":g.tasks,"executor_overrides":g.routing.executors,"revision":g.routing.revision,"task_summaries":self.summaries,
-            "shared_inputs":self.shared_inputs,"merged_files":self.files
-        })
-        .to_string();
-        ensure!(
-            review.len() <= 192 * 1024,
-            "Graph evidence exceeds review capacity"
-        );
+            "shared_inputs":self.shared_inputs,"merged_files":self.files,
+            "file_diffs":file_diffs(&bases, &self.files)
+        });
+        let review = bounded_review(evidence)?;
         r.event(
             "Core",
             "workspace_merged",
@@ -292,6 +341,46 @@ mod tests {
         assert_eq!(view["source"], json!({"a.rs":"module A"}));
         assert_eq!(view["create_files"], json!(["lib.rs"]));
         assert_eq!(summary, json!({"other":"contract B"}));
+    }
+
+    #[test]
+    fn diffs_show_what_a_whole_file_replacement_kept() {
+        let bases = BTreeMap::from([("math.js".to_owned(), "keep\nold\n".to_owned())]);
+        let files = Files::from([
+            ("math.js".to_owned(), "keep\nnew\n".to_owned()),
+            ("new.js".to_owned(), "fresh\n".to_owned()),
+            ("same.js".to_owned(), "x\n".to_owned()),
+        ]);
+        let mut with_same = bases.clone();
+        with_same.insert("same.js".into(), "x\n".into());
+        let diffs = file_diffs(&with_same, &files);
+        assert_eq!(
+            diffs["math.js"],
+            "--- a/math.js\n+++ b/math.js\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n"
+        );
+        assert_eq!(
+            diffs["new.js"],
+            "--- /dev/null\n+++ b/new.js\n@@ -0,0 +1 @@\n+fresh\n"
+        );
+        // An unchanged file has no hunks, so it shows as empty rather than as a new file.
+        assert_eq!(diffs["same.js"], "");
+    }
+
+    #[test]
+    fn oversized_diffs_are_dropped_but_never_the_candidate() {
+        let fits =
+            json!({"merged_files":{"a.js":"a"},"file_diffs":{"a.js":"x".repeat(REVIEW_BYTES)}});
+        let review: Value = serde_json::from_str(&bounded_review(fits).unwrap()).unwrap();
+        assert_eq!(review["merged_files"]["a.js"], "a");
+        assert!(review.get("file_diffs").is_none() && review["file_diffs_omitted"] == true);
+
+        let small = json!({"merged_files":{"a.js":"a"},"file_diffs":{"a.js":"+a"}});
+        let review: Value = serde_json::from_str(&bounded_review(small).unwrap()).unwrap();
+        assert_eq!(review["file_diffs"]["a.js"], "+a");
+        assert!(review.get("file_diffs_omitted").is_none());
+
+        let huge = json!({"merged_files":{"a.js":"x".repeat(REVIEW_BYTES)},"file_diffs":{}});
+        assert!(bounded_review(huge).is_err());
     }
 
     #[test]

@@ -595,6 +595,13 @@ mod tests {
             "values=[2]\n"
         );
         assert_eq!(evidence["merged_files"]["shared.py"], "values=[1,2]\n");
+        // The reviewer sees what each merged file replaced, against the run's starting files.
+        let shared = evidence["file_diffs"]["shared.py"].as_str().unwrap();
+        assert!(shared.starts_with("--- a/shared.py\n+++ b/shared.py\n"));
+        assert!(shared.contains("-values=[]\n") && shared.contains("+values=[1,2]\n"));
+        let created = evidence["file_diffs"]["result.py"].as_str().unwrap();
+        assert!(created.starts_with("--- /dev/null\n+++ b/result.py\n"));
+        assert!(evidence.get("file_diffs_omitted").is_none());
         let events = events.into_inner().unwrap();
         let replay = |omit: &str, changes: &Files| -> Result<()> {
             let mut tracker = Replay::for_job(false, policy.clone());

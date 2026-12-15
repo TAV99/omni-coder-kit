@@ -193,6 +193,7 @@ Call `v1.graph` with `{"id":3}` to reload the current state from events. See the
 - `workspace_opened` starts a fresh numbered attempt. Reset current task states and resolution indicators. Retain the previous checkpoints for validation. Track each task by run, attempt and task ID. Follow `task_started`, `task_completed`, `task_failed` and `task_blocked`. Completions are recorded in merge order at the wave boundary.
 - `file_overlap` names the path and two tasks. An optional `conflict_detected` precedes a resolver turn. `file_merged` records method three_way or editor and the file digest. The graph maps each shared path to its last status of overlap, conflict or resolved.
 - `workspace_merged` binds the sorted output file map. Build and test evidence additionally bind the base and test path. Each editor's proposal contains its final granted files, so the same merged bytes appear for both owners. Render shared files once. The app can export a reviewed patch. Only the local CLI can integrate it.
+- The reviewer's graph evidence also carries `file_diffs`. Each merged file appears as a unified diff against the editors' starting inputs, read before any model call. A new file diffs against `/dev/null`, and an unchanged file has an empty diff. If diffs would push the evidence over 192 KiB, Core drops `file_diffs` and sets `file_diffs_omitted`. The candidate files are never trimmed, and evidence over the limit without diffs still stops the run. This only changes the review prompt; no method, event or digest changes.
 
 ### Recovery events in coordinated jobs
 
