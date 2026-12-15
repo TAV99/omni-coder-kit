@@ -360,6 +360,15 @@ pub(crate) fn quota_error(message: &str) -> bool {
     .any(|term| lower.contains(term))
 }
 
+/// Claude reports an expired or revoked sign-in as an API error in its JSON result,
+/// even while `claude auth status` still says it is logged in.
+fn sign_in_rejected(v: &Value) -> bool {
+    v["api_error_status"] == 401
+        || v["result"]
+            .as_str()
+            .is_some_and(|r| r.to_ascii_lowercase().contains("failed to authenticate"))
+}
+
 pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
     if let Some(obs) = crate::quota::classify(provider, text, crate::quota::now()) {
         return Err(obs.into());
@@ -368,6 +377,9 @@ pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
         let v: Value = serde_json::from_str(text)?;
         if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
             bail!("Claude CLI usage limit reached. Check the account reset time")
+        }
+        if v["is_error"] == true && sign_in_rejected(&v) {
+            bail!("Check CLI sign-in")
         }
         ensure!(v["is_error"] == false, "Claude failed the turn");
         return value_text(&v["result"]);
@@ -657,6 +669,7 @@ fn execute_observed(
         let output = String::from_utf8_lossy(&stdout).to_ascii_lowercase();
         if output.contains("not logged in")
             || output.contains("please run /login")
+            || serde_json::from_slice::<Value>(&stdout).is_ok_and(|v| sign_in_rejected(&v))
             || diagnostic.contains("authentication required")
         {
             bail!("Check CLI sign-in")
@@ -696,6 +709,26 @@ mod tests {
             .to_string();
         assert!(message.contains("sign-in"));
         assert!(!message.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn claude_revoked_sign_in_is_a_sign_in_error_without_echoing_output() {
+        // Shape observed from Claude Code 2.1.322 with a revoked OAuth token (P15C live).
+        let json = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Failed to authenticate: OAuth token revoked. PRIVATE"}"#;
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", &format!("printf '%s' '{json}'; exit 1")]);
+        let message = execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(2))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(message, "Check CLI sign-in");
+        assert_eq!(crate::routes::failure(&message), "auth_required");
+        let message = cli_reply("claude", json).unwrap_err().to_string();
+        assert_eq!(message, "Check CLI sign-in");
+        let other = r#"{"is_error":true,"api_error_status":500,"result":"Overloaded PRIVATE"}"#;
+        assert_eq!(
+            cli_reply("claude", other).unwrap_err().to_string(),
+            "Claude failed the turn"
+        );
     }
 
     #[cfg(target_os = "macos")]

@@ -134,6 +134,21 @@ impl Graph {
             !failed.values().any(|s| s == "cancelled"),
             "Required task cancelled"
         );
+        // Another turn on a signed-out CLI fails the same way. Stop and name the CLI;
+        // after sign-in, a retry reuses the completed checkpoints.
+        let mut signed_out = failed
+            .iter()
+            .filter(|(_, reason)| *reason == "auth_required")
+            .filter_map(|(id, _)| self.tasks.iter().find(|t| &t.id == id))
+            .map(|t| r.agent(self.executor(t)).provider.as_str())
+            .collect::<Vec<_>>();
+        signed_out.sort_unstable();
+        signed_out.dedup();
+        ensure!(
+            signed_out.is_empty(),
+            "Check CLI sign-in for {}, then retry the run",
+            signed_out.join(", ")
+        );
         let n = self.routing.revision;
         ensure!(n < MAX_REVISIONS, "Worker recovery budget exhausted");
         let lead = r
