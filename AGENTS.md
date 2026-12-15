@@ -2,6 +2,12 @@
 
 > **Branch `3.2.0` (omni squad), handoff 2026-11-02:** any agent developing omni-coder-kit reads [`docs/HANDOFF-P7.md`](docs/HANDOFF-P7.md) first (P1–P6 status, working rules, P7 plan). Write docs and comments in English; talk to the user in Vietnamese.
 
+## Repository navigation
+
+After the required handoff, use [Graphify](GRAPHIFY.md) before broad searches or tracing changes across files. Start with `scripts/graphify def NAME`, `scripts/graphify explain v1.METHOD` or `scripts/graphify query "topic" --budget 800`. Follow the returned paths to source, tests and specs. Confirm inferred links in the current files. Pass this rule to agents exploring the repository.
+
+Run `scripts/graphify check` first and `scripts/graphify build` after changes or when stale. Setup is local to each worktree. If unavailable, use targeted `rg` and direct reads. Never upload repository content or install shared Git hooks for indexing.
+
 ## RUN MODE
 - Brainstorm KHÔNG bắt buộc. Người dùng có thể code trực tiếp hoặc gọi `>om-` ở bất kỳ bước nào.
 - Khi người dùng gọi `>om-think`, PHẢI kích hoạt đầy đủ quy trình phỏng vấn (DNA detection + adaptive interview) như thường.

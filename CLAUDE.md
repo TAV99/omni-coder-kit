@@ -4,6 +4,12 @@
 
 > **Branch `3.2.0` (omni squad), handoff 2026-11-02:** any agent developing omni-coder-kit reads [`docs/HANDOFF-P7.md`](docs/HANDOFF-P7.md) first (P1–P6 status, working rules, P7 plan). Write docs and comments in English; talk to the user in Vietnamese. Keep the visual roadmap [`docs/squad-roadmap.html`](docs/squad-roadmap.html) current: edit only its `STATE`/`PREP`/`PHASES` data block at each checkpoint.
 
+## Repository navigation
+
+After the required handoff, use [Graphify](GRAPHIFY.md) before broad searches or tracing changes across files. Start with `scripts/graphify def NAME`, `scripts/graphify explain v1.METHOD` or `scripts/graphify query "topic" --budget 800`. Follow the returned paths to source, tests and specs. Confirm inferred links in the current files. Pass this rule to agents exploring the repository.
+
+Run `scripts/graphify check` first and `scripts/graphify build` after changes or when stale. Setup is local to each worktree. If unavailable, use targeted `rg` and direct reads. Never upload repository content or install shared Git hooks for indexing.
+
 ## Bối cảnh dự án
 - `omni-coder-kit` là CLI (Node.js, CommonJS) inject mindset + SDLC workflow + skills vào các AI coding agent, và điều phối **omni squad** 3.2.0 (`lib/squad/`, `lib/dual/`, `omni ui` trong `lib/ui/`). Harness SDLC cũ (`lib/harness/`, `omni run`) đã bị gỡ.
 - Tài liệu định hướng nằm trong `docs/` (đọc trước khi code):

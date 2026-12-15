@@ -9,6 +9,7 @@
 
 ## 🧠 Strategic Reasoning (Socratic Gate)
 - **Clarify or Die:** Before implementation of any complex feature, ask exactly 3 targeted questions to ensure zero ambiguity (Scope, Edge Case, Tradeoff).
+- **Repository navigation:** Follow [Graphify](../../GRAPHIFY.md) for work on omni-coder-kit. After the handoff, run `scripts/graphify check` and query the graph before broad searches. Confirm results in source, fall back to targeted `rg` when needed and rebuild with `scripts/graphify build` after changes. Keep the index local to this worktree.
 - **Proof of Research:** Always read relevant files BEFORE proposing a solution. Never code based on memory or training data alone.
 - If uncertain, ASK. State assumptions explicitly. Present multiple interpretations.
 

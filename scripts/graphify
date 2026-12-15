@@ -1,0 +1,33 @@
+#!/bin/sh
+# A worktree-local Graphify CLI. No global assistant configuration or Git hooks.
+set -eu
+cd "$(dirname "$0")/.."
+envdir=.agents/cache/graphify-venv
+export GRAPHIFY_QUERY_LOG_DISABLE=1 PYTHONDONTWRITEBYTECODE=1
+umask 077
+if [ "${1:-}" = setup ]; then
+    if [ ! -x "$envdir/bin/python" ]; then
+        for python in "${PYTHON:-}" python3.13 python3.12 python3.14 python3.11 python3; do
+            if [ -n "$python" ] && "$python" -c 'import sys; sys.exit(not ((3,11,5) <= sys.version_info < (3,15)))' 2>/dev/null; then
+                "$python" -m venv "$envdir"
+                break
+            fi
+        done
+    fi
+    if [ ! -x "$envdir/bin/python" ]; then
+        echo 'Set PYTHON to a Python 3.11.5 through 3.14 executable with venv.' >&2
+        exit 1
+    fi
+    exec "$envdir/bin/python" -m pip --disable-pip-version-check install --only-binary=:all: 'graphifyy[sql]==0.9.130'
+fi
+if [ ! -x "$envdir/bin/graphify" ]; then
+    echo 'Run scripts/graphify setup and scripts/graphify build first.' >&2
+    exit 1
+fi
+case "${1:-}" in
+    build|check) exec "$envdir/bin/python" scripts/graphify_index.py "$@" ;;
+    query|def|callers|callees|chain|importers|tests|outline|path|explain|section)
+        "$envdir/bin/python" scripts/graphify_index.py check >/dev/null
+        exec "$envdir/bin/graphify" "$@" ;;
+    *) echo 'Usage: scripts/graphify setup|build|check|query|def|callers|callees|chain|importers|tests|outline|path|explain|section [args]' >&2; exit 2 ;;
+esac

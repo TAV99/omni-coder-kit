@@ -31,3 +31,6 @@ docs/
 .agents/logs/
 .agents/cache/
 .agents/tmp/
+
+# Per-worktree Graphify index, reports and AST cache
+/graphify-out/
