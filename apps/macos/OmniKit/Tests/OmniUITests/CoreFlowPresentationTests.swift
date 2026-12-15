@@ -81,4 +81,11 @@ struct CoreFlowPresentationTests {
         let missing = try entry(skills: ["a", "b"], current: ["a": "1"], issues: ["unavailable"])
         #expect(CoreExtensionsView.pins(for: missing, saved: [:]) == nil)
     }
+
+    @MainActor @Test func byteLimitPickerKeepsARepeatedRunsOwnSize() {
+        #expect(ExecutionPolicySection.byteChoices(keeping: nil) == ExecutionPolicySection.byteLimits)
+        #expect(ExecutionPolicySection.byteChoices(keeping: 65_536) == ExecutionPolicySection.byteLimits)
+        #expect(ExecutionPolicySection.byteChoices(keeping: 1024) == [1024, 16_384, 32_768, 65_536, 131_072, 262_144])
+        #expect(ExecutionPolicySection.byteChoices(keeping: 40_000).filter { $0 == 40_000 }.count == 1)
+    }
 }

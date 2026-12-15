@@ -14,6 +14,13 @@ struct ExecutionPolicySection: View {
     /// Presets inside Core's 1024–262144 byte range.
     static let byteLimits = [16_384, 32_768, 65_536, 131_072, 262_144]
 
+    /// The preset sizes, plus a size a repeated run brought in that is not one of them, so the
+    /// picker never shows a blank selection for a limit Core accepted.
+    static func byteChoices(keeping current: Int?) -> [Int] {
+        guard let current, !byteLimits.contains(current) else { return byteLimits }
+        return (byteLimits + [current]).sorted()
+    }
+
     var body: some View {
         Section {
             Toggle("Tự đặt lịch thực thi cho worker", isOn: Binding {
@@ -65,7 +72,7 @@ struct ExecutionPolicySection: View {
             policy?.maxWorkerBytes
         } set: { policy?.maxWorkerBytes = $0 }) {
             Text("Không giới hạn").tag(Int?.none)
-            ForEach(Self.byteLimits, id: \.self) { Text(ExecutionText.bytes($0)).tag(Optional($0)) }
+            ForEach(Self.byteChoices(keeping: policy?.maxWorkerBytes), id: \.self) { Text(ExecutionText.bytes($0)).tag(Optional($0)) }
         }
         if policy?.maxWorkerBytes != nil {
             Text("Core từ chối gửi một yêu cầu vượt giới hạn; run dừng với lỗi riêng, không phải lỗi hạn mức. Không có gì tự nâng giới hạn.")

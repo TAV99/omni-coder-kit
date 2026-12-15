@@ -22,6 +22,7 @@ public struct RunWindow: View {
     @State private var selectedLogID: UInt64?
     @State private var showsPalette = false
     @State private var showsNewRun = false
+    @State private var newRunSeed: RunDraft?
     /// P14: a Lead draft the person is reviewing before a separate save.
     @State private var noteDraft: NoteEditing?
     @State private var selectedMember: String?
@@ -81,9 +82,9 @@ public struct RunWindow: View {
         // Narrow windows give the run the width; the sidebar button brings the list back.
         .onGeometryChange(for: Bool.self, of: Self.isCompact, action: setCompact)
         .sheet(isPresented: $showsPalette) { PaletteView(items: paletteItems) }
-        .sheet(isPresented: $showsNewRun) {
+        .sheet(isPresented: $showsNewRun, onDismiss: { newRunSeed = nil }) {
             if let workspace {
-                CoreNewRunSheet(workspace: workspace)
+                CoreNewRunSheet(workspace: workspace, seed: newRunSeed)
             } else {
                 NewRunSheet(model: model, projectName: projectName, preset: preset)
             }
@@ -91,7 +92,11 @@ public struct RunWindow: View {
         .focusedSceneValue(\.showPalette, WindowAction { showsPalette = true })
         .focusedSceneValue(\.newRun, WindowAction { showsNewRun = true })
         .onChange(of: model.newRunRequested) { _, requested in
-            if requested { model.newRunRequested = false; showsNewRun = true }
+            guard requested else { return }
+            model.newRunRequested = false
+            newRunSeed = model.newRunSeed
+            model.newRunSeed = nil
+            showsNewRun = true
         }
         .sheet(item: $noteDraft) { item in
             if let memory = workspace?.memory { NoteEditor(memory: memory, editing: item) }

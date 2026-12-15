@@ -163,4 +163,33 @@ import Testing
         let diff = try decoder.decode(CoreIPC.TaskDiff.self, from: Data(#"{"id":9,"seq":12,"task_id":"api_route","path":"src/a.js","diff":"--- a\n+++ b\n"}"#.utf8))
         #expect(diff.taskId == "api_route" && diff.diff.hasPrefix("---"))
     }
+
+    @Test func stoppedRunSeedsANewDraftWithItsOwnChoices() throws {
+        let graph = #"{"id":7,"status":"failed","attempt":1,"tasks":[],"shared_files":{}}"#
+        var state = Projection().render(try DesktopProjectionTests.snapshot(status: "failed", phase: "cook", graph: graph),
+                                        manifest: nil, files: [], evidence: nil, problem: nil)
+        state.executionPolicy = CoreIPC.ExecutionPolicy(order: .criticalPath, maxParallel: 2, providerLimits: [:],
+                                                        workerContext: .task, maxWorkerBytes: 1024, workspace: .gitWorktree)
+        state.runErrorCode = "worker_context_limit"
+        state.structuralReplans = true
+        state.leadNotes = [CoreIPC.NoteRef(id: 3, version: 2, digest: "d")]
+
+        let draft = RunDraft(repeating: state)
+        #expect(draft.repeatsRun == "7" && draft.goal == "Goal" && draft.mode == .coordinate && draft.test == "test.js")
+        // The run's own team snapshot, grants included, not whatever the preset holds now.
+        #expect(draft.team == state.facts.team && draft.team.count == 4 && draft.team[1].scope == "a.js")
+        #expect(draft.executionPolicy == state.executionPolicy && draft.structuralReplans)
+        #expect(draft.leadNotes == state.leadNotes)
+        // Core does not keep these on the run, so they start off as on every new draft.
+        #expect(!draft.askQuestions && !draft.localTools && !draft.manualRecovery)
+        // Nothing else is missing: raising the limit is the only edit needed to submit.
+        #expect(draft.problems.isEmpty)
+        var raised = draft
+        raised.executionPolicy?.maxWorkerBytes = 65_536
+        let job = try raised.job(key: "k", project: project)
+        #expect(job.goal == "Goal" && job.executionPolicy?.maxWorkerBytes == 65_536 && job.executionPolicy?.workspace == .gitWorktree)
+        #expect(job.manualRecovery == nil && job.leadNotes == state.leadNotes)
+
+        #expect(RunDraft(preset: "T", team: Self.team).repeatsRun == nil)
+    }
 }

@@ -5,8 +5,10 @@ import SwiftUI
 /// The team is a snapshot. Nothing here changes the saved preset or any running job.
 struct CoreNewRunSheet: View {
     let workspace: WorkspaceModel
+    /// A stopped run to repeat. Its team snapshot is offered beside the saved presets.
+    var seed: RunDraft? = nil
     @Environment(\.dismiss) private var dismiss
-    @State private var teamName: String?
+    @State private var team: TeamChoice?
     @State private var draft: RunDraft?
     @State private var goal = ""
     @State private var submitting = false
@@ -32,11 +34,16 @@ struct CoreNewRunSheet: View {
                 }
             }
             Section {
-                Picker("Đội", selection: $teamName) {
-                    Text("Chọn preset").tag(String?.none)
-                    ForEach(workspace.teams, id: \.self) { Text($0).tag(Optional($0)) }
+                Picker("Đội", selection: $team) {
+                    Text("Chọn preset").tag(TeamChoice?.none)
+                    if let run = seed?.repeatsRun { Text("Đội của run #\(run)").tag(Optional(TeamChoice.run)) }
+                    ForEach(workspace.teams, id: \.self) { Text($0).tag(Optional(TeamChoice.preset($0))) }
                 }
-                if workspace.teams.isEmpty {
+                if team == .run, let run = seed?.repeatsRun {
+                    Text("Đội, quyền tệp, chế độ, test, ghi chú và lịch thực thi lấy từ run #\(run). Lead hỏi lại và tra cứu công cụ bắt đầu tắt. Sửa phần cần đổi rồi tạo run; bạn vẫn duyệt kế hoạch mới.")
+                        .font(.callout).foregroundStyle(Palette.secondaryText)
+                }
+                if workspace.teams.isEmpty, seed == nil {
                     Text("Chưa có preset. Tạo đội trong Đội & preset.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
             }
@@ -48,9 +55,18 @@ struct CoreNewRunSheet: View {
         }
         .formStyle(.grouped)
         .frame(width: 640, height: 680)
-        .task(id: teamName) { await load() }
-        // One saved team is the obvious choice; several still need a pick.
-        .onAppear { if teamName == nil, workspace.teams.count == 1 { teamName = workspace.teams.first } }
+        .task(id: team) { await load() }
+        // A repeated run starts from itself. Otherwise one saved team is the obvious choice;
+        // several still need a pick.
+        .onAppear {
+            guard team == nil else { return }
+            if let seed, seed.repeatsRun != nil {
+                goal = seed.goal
+                team = .run
+            } else if workspace.teams.count == 1, let name = workspace.teams.first {
+                team = .preset(name)
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Hủy") { dismiss() }
@@ -69,12 +85,26 @@ struct CoreNewRunSheet: View {
         return draft
     }
 
+    private enum TeamChoice: Hashable {
+        case run
+        case preset(String)
+    }
+
     private func load() async {
-        guard let teamName, let team = await workspace.team(named: teamName) else { draft = nil; return }
-        var next = RunDraft(preset: teamName, team: team, mode: draft?.mode ?? .rehearse, test: draft?.test ?? "")
+        var next: RunDraft?
+        switch team {
+        case .run?: next = seed
+        case .preset(let name)?: next = await workspace.team(named: name).map { RunDraft(preset: name, team: $0) }
+        case nil: next = nil
+        }
+        guard var next else { draft = nil; return }
         // The sheet belongs to one project; a team change keeps the reviewed selection.
-        next.leadNotes = draft?.leadNotes ?? []
-        next.executionPolicy = draft?.executionPolicy
+        if let draft {
+            next.mode = draft.mode
+            next.test = draft.test
+            next.leadNotes = draft.leadNotes
+            next.executionPolicy = draft.executionPolicy
+        }
         draft = next
     }
 

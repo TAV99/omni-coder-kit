@@ -19,6 +19,8 @@ public struct RunDraft: Sendable, Equatable {
     public var leadNotes: [CoreIPC.NoteRef] = []
     /// D/E/F: scheduling, worker context and workspace. Nil on every new draft, so nothing is sent.
     public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
+    /// The stopped run this draft repeats, for the sheet's label only. Never sent.
+    public var repeatsRun: String? = nil
 
     public init(goal: String = "", preset: String, team: [CoreIPC.Agent], mode: DesktopMode = .rehearse,
                 test: String = "", manualRecovery: Bool = false, askQuestions: Bool = false, localTools: Bool = false) {
@@ -30,6 +32,18 @@ public struct RunDraft: Sendable, Equatable {
         self.test = test
         self.manualRecovery = manualRecovery
         self.askQuestions = askQuestions
+    }
+
+    /// A new draft that repeats a stopped run, so only what has to change is edited before a
+    /// fresh plan review. The team is the run's own snapshot, not the preset as it is now.
+    /// Lead questions and local lookups are not kept by Core's run record, so they start off.
+    public init(repeating state: DesktopState) {
+        self.init(goal: state.run.goal, preset: "", team: state.facts.team, mode: state.facts.mode,
+                  test: state.facts.test ?? "", manualRecovery: state.facts.manualRecovery)
+        structuralReplans = state.structuralReplans
+        leadNotes = state.leadNotes
+        executionPolicy = state.executionPolicy
+        repeatsRun = state.run.id
     }
 
     private static func grants(_ agent: CoreIPC.Agent) -> [String] {

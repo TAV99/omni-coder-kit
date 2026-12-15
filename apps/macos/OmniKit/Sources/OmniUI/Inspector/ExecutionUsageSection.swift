@@ -19,7 +19,10 @@ struct ExecutionUsageSection: View {
                 if explainsLimit {
                     Label(text, systemImage: "ruler").font(.callout).foregroundStyle(Tone.attention.text)
                 }
-                Button("Run mới với giới hạn khác…") { model.newRunRequested = true }
+                Button("Run mới với giới hạn khác…") {
+                    model.newRunSeed = model.desktop.map(RunDraft.init(repeating:))
+                    model.newRunRequested = true
+                }
             }
             if let report {
                 content(report)

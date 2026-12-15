@@ -11,6 +11,8 @@ public final class AppModel {
     public private(set) var commandError: String?
     /// Set by an inspector that offers a fresh run; the window opens its new-run sheet.
     public var newRunRequested = false
+    /// What the requested New Run sheet starts from. Nil opens an empty sheet.
+    public var newRunSeed: RunDraft?
     @ObservationIgnored private let core: any OmniCore
     /// The single consumer of `core.events`. An AsyncStream splits elements between
     /// consumers, so two windows each listening would each miss events.
