@@ -1,10 +1,11 @@
 import OmniCore
 import SwiftUI
 
-/// F: what one task proposed in its private worktree, grouped under its worker card.
+/// F: the edits one task returned, as Core staged them in a temporary worktree, grouped under its worker card.
 /// Statistics come first; source is fetched only when the person opens a file, and only
 /// lives in the sheet's state. Review and delivery stay on the merged candidate.
 struct TaskProposalSection: View {
+    let runID: Int64
     let items: [CoreIPC.TaskWorkspace]
     let loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome
     @State private var open: OpenFile?
@@ -19,7 +20,7 @@ struct TaskProposalSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Text("Đề xuất của tác vụ").bold()
-            Text("Mỗi lần hoàn tất chạy trong worktree Git riêng. Đây chưa phải bản gộp: review và giao hàng làm trên ứng viên đã gộp.")
+            Text("Sau khi worker trả kết quả, Core đặt các thay đổi vào một worktree Git tạm để kiểm và tách riêng đề xuất của tác vụ. Đây chưa phải bản gộp: review và giao hàng làm trên ứng viên đã gộp.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: Metrics.xs) {
@@ -38,6 +39,8 @@ struct TaskProposalSection: View {
         .sheet(item: $open) { target in
             TaskDiffSheet(target: target, loadDiff: loadDiff)
         }
+        // A diff belongs to the run it was opened from.
+        .onChange(of: runID) { open = nil }
     }
 
     private func header(_ item: CoreIPC.TaskWorkspace) -> String {

@@ -378,7 +378,7 @@ public struct RunWindow: View {
         case (_, let task?):
             TaskDetailInspector(model: model, task: task) { tab = .activity }
         case (_, nil) where desktop?.quota != nil || desktop?.tools != nil || desktop?.contextBudget != nil
-                            || (desktop?.canReadExecutionReport == true && desktop?.executionPolicy != nil):
+                            || (desktop?.canReadExecutionReport == true && desktop?.facts.mode != .rehearse):
             RunQuotaInspector(model: model)
         case (_, nil) where model.run == nil:
             ContentUnavailableView("Chưa có run", systemImage: "sidebar.trailing", description: Text("Kế hoạch, lệnh và bằng chứng của run hiện ở đây."))

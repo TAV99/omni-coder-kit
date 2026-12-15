@@ -32,7 +32,8 @@ struct AgentCardsGroup: View {
             }
             ForEach(deck.cards) { card in
                 AgentCardRow(card: card, expanded: expansion(card), links: links, lineage: lineage,
-                             proposals: proposals(card), loadDiff: { await model.taskDiff(seq: $0, path: $1) })
+                             proposals: proposals(card), runID: deck.runID,
+                             loadDiff: { [runID = deck.runID] in await model.taskDiff(runID: runID, seq: $0, path: $1) })
                     .id(card.cardId)
             }
             Text("Thẻ chỉ là lịch sử. Dừng, giao lại hay sửa vẫn làm ở Tác vụ theo trạng thái hiện tại của Core.")
@@ -45,18 +46,22 @@ struct AgentCardsGroup: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Việc \(deck.lead) đã giao, \(summary)")
         .task(id: workspaceKey) {
+            let runID = deck.runID
             guard model.desktop?.canReadTaskWorkspaces == true else { workspaces = nil; return }
-            if let fresh = await model.taskWorkspaces(), fresh.id == deck.runID { workspaces = fresh }
+            // A late answer for another run, or after a switch, is dropped.
+            if let fresh = await model.taskWorkspaces(runID: runID), fresh.id == runID, deck.runID == runID { workspaces = fresh }
         }
     }
 
+    /// Changes with the run and with every completed attempt, including a repeated attempt on one card.
     private var workspaceKey: String {
-        "\(deck.runID)/\(deck.cards.filter { $0.status == "completed" }.count)/\(model.desktop?.canReadTaskWorkspaces == true)"
+        let completed = deck.cards.map { card in "\(card.cardId):\(card.attempts.filter { $0.state == "completed" }.count)" }
+        return "\(deck.runID)/\(completed.joined(separator: ","))/\(model.desktop?.canReadTaskWorkspaces == true)"
     }
 
-    /// Completed attempts of this card's task. A replaced card keeps only its own task's attempts.
+    /// Completed attempts of this card's task, from this run only.
     private func proposals(_ card: CoreIPC.AgentCard) -> [CoreIPC.TaskWorkspace] {
-        guard let task = card.taskId, let workspaces, workspaces.enabled else { return [] }
+        guard let task = card.taskId, let workspaces, workspaces.id == deck.runID, workspaces.enabled else { return [] }
         return workspaces.items.filter { $0.taskId == task }
     }
 
@@ -89,6 +94,7 @@ struct AgentCardRow: View {
     let links: CardLinks
     var lineage: (String) -> Void = { _ in }
     var proposals: [CoreIPC.TaskWorkspace] = []
+    var runID: Int64 = 0
     var loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome = { _, _ in .unavailable("") }
 
     var body: some View {
@@ -113,7 +119,7 @@ struct AgentCardRow: View {
                 if card.attempts.isEmpty {
                     Text("Chưa có lần chạy nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
-                if !proposals.isEmpty { TaskProposalSection(items: proposals, loadDiff: loadDiff) }
+                if !proposals.isEmpty { TaskProposalSection(runID: runID, items: proposals, loadDiff: loadDiff) }
                 HStack(spacing: Metrics.md) {
                     if let task = card.taskId, card.status != "replaced" {
                         Button("Mở ở Tác vụ") { links.openTask(task) }

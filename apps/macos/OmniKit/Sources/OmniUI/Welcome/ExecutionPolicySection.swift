@@ -72,7 +72,7 @@ struct ExecutionPolicySection: View {
                 ForEach(CoreIPC.ExecutionPolicy.Workspace.allCases, id: \.self) { Text(ExecutionText.workspace($0)).tag($0) }
             }
             Text(policy?.usesWorktrees == true
-                 ? "Mỗi tác vụ chạy trong worktree Git riêng của Core. Bạn xem được tệp và diff đề xuất của từng tác vụ; review và giao hàng vẫn trên bản gộp."
+                 ? "Worker vẫn nhận lời nhắc đã cố định như thường. Khi worker trả kết quả, Core đặt các thay đổi vào worktree Git tạm để kiểm, nên bạn xem được tệp và diff đề xuất của từng tác vụ. Tác vụ chỉ đọc không dùng Git. Review và giao hàng vẫn trên bản gộp."
                  : "Các tác vụ đọc cùng một ảnh chụp dự án, như trước.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
         }

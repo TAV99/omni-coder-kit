@@ -211,10 +211,11 @@ public final class AppModel {
         catch { commandError = Self.readMessage(for: error); return nil }
     }
 
-    /// Per-attempt file statistics. No source text.
-    public func taskWorkspaces() async -> CoreIPC.TaskWorkspaces? {
-        guard let rust, let runID = run?.id else { return nil }
-        return try? await rust.taskWorkspaces(runID: runID)
+    /// Per-attempt file statistics of one run. No source text. Nil once another run is displayed.
+    public func taskWorkspaces(runID: Int64) async -> CoreIPC.TaskWorkspaces? {
+        guard let rust, run?.id == String(runID) else { return nil }
+        guard let view = try? await rust.taskWorkspaces(runID: String(runID)), run?.id == String(runID) else { return nil }
+        return view
     }
 
     public enum TaskDiffOutcome: Sendable {
@@ -224,9 +225,14 @@ public final class AppModel {
     }
 
     /// One file of a task proposal, after the person selected it. The text is returned, never kept here.
-    public func taskDiff(seq: Int64, path: String) async -> TaskDiffOutcome {
-        guard let rust, let runID = run?.id else { return .unavailable("Chưa kết nối với Core.") }
-        do { return .diff(try await rust.taskDiff(runID: runID, seq: seq, path: path).diff) }
+    public func taskDiff(runID: Int64, seq: Int64, path: String) async -> TaskDiffOutcome {
+        let shown = "Run #\(runID) không còn đang mở. Mở lại run đó để xem diff."
+        guard let rust else { return .unavailable("Chưa kết nối với Core.") }
+        guard run?.id == String(runID) else { return .unavailable(shown) }
+        do {
+            let text = try await rust.taskDiff(runID: String(runID), seq: seq, path: path).diff
+            return run?.id == String(runID) ? .diff(text) : .unavailable(shown)
+        }
         catch IPCError.remote(_, let message) where message.contains("Task base changed") {
             return .unavailable("Tệp trong dự án đã đổi sau khi tác vụ chạy, nên diff riêng của tác vụ không còn dựng được. Số dòng thêm, bớt vẫn đúng với lúc tác vụ hoàn tất.")
         } catch IPCError.remote(_, let message) where message.contains("Project moved") {
