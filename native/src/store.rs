@@ -13,6 +13,7 @@ mod session;
 pub(crate) mod steering;
 pub(crate) mod tools;
 mod usage;
+mod workspaces;
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -104,6 +105,11 @@ fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
         serde_json::from_str(failures).ok()?;
     if failures.is_empty() {
         return None;
+    }
+    if cause == crate::graph::WORKSPACE_FAILURE
+        && failures.values().any(|v| v == "workspace_failed")
+    {
+        return Some("workspace_failed");
     }
     if cause == crate::usage::LIMIT && failures.values().any(|v| v == "worker_context_limit") {
         return Some("worker_context_limit");
@@ -948,6 +954,10 @@ mod tests {
     #[test]
     fn terminal_codes_only_match_known_core_forms() {
         for (message, expected) in [
+            (
+                r#"Task workspace verification failed ({"b":"workspace_failed"})"#,
+                "workspace_failed",
+            ),
             ("Review failed: Check CLI sign-in", "auth_required"),
             ("Lead failed: CLI usage limit reached", "quota_exhausted"),
             (
@@ -979,6 +989,7 @@ mod tests {
             assert_eq!(run_error_code("cancelled", message), None);
         }
         for message in [
+            r#"Task workspace verification failed ({"b":"quota"})"#,
             "Unrelated report: quota exceeded",
             "Tests failed: something about Check CLI sign-in",
             "No authorized CLI worker available for b (not json)",

@@ -135,6 +135,10 @@ impl Graph {
             "Required task cancelled"
         );
         ensure!(
+            !failed.values().any(|s| s == "workspace_failed"),
+            WORKSPACE_FAILURE
+        );
+        ensure!(
             !failed.values().any(|s| s == "worker_context_limit"),
             crate::usage::LIMIT
         );

@@ -48,6 +48,8 @@ rpc_methods! {
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
     ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
+    TaskWorkspaces => "v1.task_workspaces",
+    TaskDiff => "v1.task_diff",
     ExecutionReport => "v1.execution_report",
     ContextBudget => "v1.context_budget", Memory => "v1.memory", SaveNote => "v1.save_note", ForgetNote => "v1.forget_note",
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
@@ -80,6 +82,14 @@ rpc_methods! {
     Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
     Teams => "v1.teams", Team => "v1.team", SaveTeam => "v1.save_team",
     Pause => "v1.pause", Resume => "v1.resume", Cancel => "v1.cancel", Start => "v1.start",
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskDiff {
+    id: i64,
+    seq: i64,
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -333,6 +343,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             );
             shared.stopping.store(true, Ordering::Release);
             Ok(json!({"stopping":true}))
+        }
+        Method::TaskWorkspaces => state.db.task_workspaces(from_value::<RunQuery>(params)?.id),
+        Method::TaskDiff => {
+            let q: TaskDiff = from_value(params)?;
+            state.db.task_diff(q.id, q.seq, &q.path)
         }
         Method::ExecutionReport => state
             .db

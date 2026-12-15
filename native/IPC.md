@@ -20,6 +20,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
 
+[Task worktrees](LEAD-WORKTREES.md#read-contract-and-desktop-handoff) add `v1.task_workspaces` with `{id}` and `v1.task_diff` with `{id, seq, path}`. Check both methods before sending `execution_policy.workspace` set to `git_worktree`. Only the diff response includes source. Each sequence refers to one completed submission before shared-file resolution. The default `snapshot` workspace leaves existing policies and events unchanged.
+
 ### Service health and final writes
 
 `v1.health` reads service counters independently of the SQLite writer. Treat `running` as occupied execution slots, including pending Lead discovery turns and slots reserved for final database retries. A run can temporarily retain its last journal status while its execution controls are closed. Refresh the snapshot after a rejected control. The final status and its event commit together. A failed final write can leave the run `interrupted` even when the daemon stays up.
@@ -35,6 +37,7 @@ If neither the final write nor the interruption record can commit, health adds `
 | `service_interrupted` | `interrupted` | The service reopened an unfinished run. Review history before any explicit recovery. |
 | `settlement_failed` | `interrupted` | Saving the final result failed. The interruption itself was recorded. |
 | `quota_exhausted` | `failed` | A required CLI hit its limit or the affected task ran out of permitted executors after a quota failure. Inspect `v1.quota` for any known reset. |
+| `workspace_failed` | `failed` | Core could not verify a private task worktree. Check system Git and temporary storage before retrying. |
 | `no_authorized_worker` | `failed` | No eligible executor remains for a required task. Check grants and team configuration. |
 | `recovery_exhausted` | `failed` | The worker recovery revision budget was consumed. |
 | `auth_required` | `failed` | A required CLI rejected sign-in. Show the affected executor from task attempts where available. Sign in outside the app before considering a manual retry. |

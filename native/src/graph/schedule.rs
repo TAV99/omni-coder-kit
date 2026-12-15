@@ -20,8 +20,24 @@ pub(crate) struct Policy {
     order: Order,
     #[serde(default)]
     worker_context: WorkerContext,
+    #[serde(default, skip_serializing_if = "Workspace::is_snapshot")]
+    workspace: Workspace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_worker_bytes: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Workspace {
+    #[default]
+    Snapshot,
+    GitWorktree,
+}
+
+impl Workspace {
+    fn is_snapshot(&self) -> bool {
+        *self == Self::Snapshot
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -37,6 +53,10 @@ fn max_parallel() -> usize {
 }
 
 impl Policy {
+    pub(crate) fn worktrees(&self) -> bool {
+        self.workspace == Workspace::GitWorktree
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
             (1..=4).contains(&self.max_parallel),

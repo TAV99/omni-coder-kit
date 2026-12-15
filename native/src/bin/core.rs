@@ -59,6 +59,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   snapshot ID                                run, graph, role routes and active gate
   timeline ID [AFTER [THROUGH]]              recovery and progress without raw source
   [interactive] --lead-notes FILE START...     opt into exact reviewed selections
+  task-workspaces ID                          inspect staged task file statistics
+  task-diff ID SEQ PATH                       show one task submission before merging
   execution-report ID                         read per-role and per-provider usage estimates
   context-budget ID                           latest Lead prompt size and omissions
   draft-summary ID KEY                        ask for an advisory draft in chat
@@ -413,6 +415,11 @@ fn main() -> Result<()> {
             };
             call(method, p)?
         }
+        "task-workspaces" if args.len() == 2 => call("task_workspaces", json!({"id":number(1)?}))?,
+        "task-diff" if args.len() == 4 => call(
+            "task_diff",
+            json!({"id":number(1)?,"seq":number(2)?,"path":arg(3)?}),
+        )?,
         "execution-report" if args.len() == 2 => {
             call("execution_report", json!({"id":number(1)?}))?
         }

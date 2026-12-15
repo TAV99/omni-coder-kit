@@ -12,6 +12,7 @@ pub(super) struct Checkpoint {
 pub(super) struct Submission {
     pub checkpoint: Checkpoint,
     pub reused: bool,
+    pub workspace: Option<worktree::Evidence>,
 }
 
 #[derive(Deserialize)]
@@ -103,30 +104,41 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
             &snapshot,
             &dependencies,
         ))?);
-        if let Some(saved) = self.checkpoints.get(&task.id)
+        let (checkpoint, reused) = if let Some(saved) = self.checkpoints.get(&task.id)
             && saved.key == key
             && manager.dependencies_reused(task)
         {
-            return Ok(Submission {
-                checkpoint: saved.clone(),
-                reused: true,
-            });
-        }
-        ensure!(
-            !self.routing.exhausted.contains(&executor.provider),
-            "CLI usage limit reached"
-        );
-        let output = r.run(
-            task,
-            executor,
-            &snapshot,
-            removed,
-            &handoffs,
-            self.routing.failures.get(&task.id),
-        )?;
+            (saved.clone(), true)
+        } else {
+            ensure!(
+                !self.routing.exhausted.contains(&executor.provider),
+                "CLI usage limit reached"
+            );
+            let output = r.run(
+                task,
+                executor,
+                &snapshot,
+                removed,
+                &handoffs,
+                self.routing.failures.get(&task.id),
+            )?;
+            (Checkpoint { key, output }, false)
+        };
+        // Keep temporary files off disk during provider calls and human gates.
+        let workspace = if !task.writes.is_empty()
+            && self.schedule.as_ref().is_some_and(|s| s.policy.worktrees())
+        {
+            Some(
+                worktree::stage(&snapshot, task, &checkpoint.output, reused, r.cancel)
+                    .context(WORKSPACE_FAILURE)?,
+            )
+        } else {
+            None
+        };
         Ok(Submission {
-            checkpoint: Checkpoint { key, output },
-            reused: false,
+            checkpoint,
+            reused,
+            workspace,
         })
     }
 }

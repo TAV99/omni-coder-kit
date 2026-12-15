@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 mod checkpoint;
+mod worktree;
+pub(crate) use worktree::FAILURE as WORKSPACE_FAILURE;
 mod schedule;
 pub(crate) use schedule::Policy;
 mod steering;
@@ -389,6 +391,8 @@ impl Graph {
                     } else if crate::provider::quota_error(&message) {
                         exhausted.push(executor.provider.clone());
                         "quota"
+                    } else if message == WORKSPACE_FAILURE {
+                        "workspace_failed"
                     } else if message.ends_with(crate::usage::LIMIT) {
                         "worker_context_limit"
                     } else if message == "Invalid worker output" {
@@ -497,12 +501,25 @@ mod tests {
     }
     #[test]
     fn schedules_parallel_branches_merges_conflicts_and_replays_only_complete_evidence() {
+        parallel_merge(None);
+    }
+
+    #[test]
+    fn worktrees_validate_independent_shared_submissions_before_resolution() {
+        parallel_merge(Some(
+            serde_json::from_value(json!({"workspace":"git_worktree"})).unwrap(),
+        ));
+    }
+
+    fn parallel_merge(policy: Option<Policy>) {
         let team = team();
         let mut graph = Graph::parse(&plan().to_string(), &team).unwrap();
+        graph.bind_policy(&team, policy.as_ref()).unwrap();
         let inputs = HashMap::from([
             (
                 "Backend",
-                json!({"source":{"shared.py":"values=[]\n"}}).to_string(),
+                json!({"create_files":["result.py"],"source":{"shared.py":"values=[]\n"}})
+                    .to_string(),
             ),
             (
                 "Frontend",
@@ -580,7 +597,7 @@ mod tests {
         assert_eq!(evidence["merged_files"]["shared.py"], "values=[1,2]\n");
         let events = events.into_inner().unwrap();
         let replay = |omit: &str, changes: &Files| -> Result<()> {
-            let mut tracker = Replay::default();
+            let mut tracker = Replay::for_job(false, policy.clone());
             tracker.record(&team, "plan", "Lead", "task_graph", &plan().to_string())?;
             for (p, a, k, m) in &events {
                 if k != omit {

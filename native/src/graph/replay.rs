@@ -577,6 +577,14 @@ impl Replay {
                 }
                 let summary = value["summary"].as_str().context("Missing task handoff")?;
                 ensure!(!summary.trim().is_empty(), "Empty task handoff");
+                let staged =
+                    !task.writes.is_empty() && self.policy.as_ref().is_some_and(Policy::worktrees);
+                ensure!(
+                    value.get("workspace").is_some() == staged
+                        && value.get("workspace_digest").is_some() == staged
+                        && (!staged || value.get("checkpoint").is_some()),
+                    WORKSPACE_FAILURE
+                );
                 if let Some(saved) = value.get("checkpoint") {
                     let checkpoint: Checkpoint = serde_json::from_value(saved.clone())?;
                     let output =
@@ -591,6 +599,9 @@ impl Replay {
                                 )),
                         "Checkpoint disagrees with task completion"
                     );
+                    if staged {
+                        worktree::verify(&value, &checkpoint, self.reused.contains_key(id))?;
+                    }
                     if let Some(key) = self.reused.get(id) {
                         if self.attempt == 1 {
                             ensure!(

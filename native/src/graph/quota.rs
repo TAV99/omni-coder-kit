@@ -11,7 +11,9 @@ impl Graph {
         // A local hard limit needs a new reviewed policy, even if a
         // sibling could otherwise retry its provider after a quota reset.
         if r.interactive.is_some_and(|ui| ui.manual_recovery)
-            || failed.values().any(|v| v == "worker_context_limit")
+            || failed
+                .values()
+                .any(|v| v == "worker_context_limit" || v == "workspace_failed")
         {
             return Ok(());
         }
@@ -60,7 +62,9 @@ impl Graph {
                     .err()
                     .context("Missing retry error")?
                     .to_string();
-                let reason = if error.ends_with(crate::usage::LIMIT) {
+                let reason = if error == WORKSPACE_FAILURE {
+                    "workspace_failed"
+                } else if error.ends_with(crate::usage::LIMIT) {
                     "worker_context_limit"
                 } else if crate::provider::quota_error(&error) {
                     "quota"

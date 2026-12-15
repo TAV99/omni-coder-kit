@@ -114,7 +114,7 @@ fn visible(text: &str) -> String {
     out
 }
 
-fn unified(name: &str, old: Option<&String>, text: &str) -> String {
+pub(crate) fn unified(name: &str, old: Option<&String>, text: &str) -> String {
     let left = old.map_or_else(|| "/dev/null".to_string(), |_| format!("a/{name}"));
     similar::TextDiff::configure()
         .timeout(std::time::Duration::from_millis(500))

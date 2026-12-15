@@ -6,6 +6,8 @@
 
 **D and E · codex/lead-design.** [Execution policy and usage](LEAD-EXECUTION.md) extend `a5fc123`. Check `v1.execution_report` before sending a policy. The user can opt into critical path ordering, parallelism limits, task-specific editor inputs and per-worker prompt limits. Existing jobs keep their original semantics. The UI and live testing remain separate.
 
+**F · codex/lead-design.** [Isolated task worktrees](LEAD-WORKTREES.md) extend `f4506e4`. Opt in through the execution policy. Use `v1.task_workspaces` for summaries and `v1.task_diff` for explicit source inspection. The existing provider sandbox and final review stay in effect. Keep this work separate from P15C.
+
 **Integration branch · codex/native-integration.** The branch starts at `28d941b` with the LF2 Core correction from `7d4ded5` and the app and presentation contract from `ba48c66`. Keep the source worktrees separate. Read [the reconciled P15C report](P15C.md) and [SwiftUI brief](SWIFTUI-INTEGRATION.md). The desktop owner reported two bounded live successes on the previous build. The new build still needs offline app and accessibility checks.
 
 **New Core behavior.** Read [terminal error codes and service refusals](IPC.md#terminal-error-codes). Test the `p08-multiple` and `p15-auth` goals with CLI doubles only. [Release checks](P16.md) and [support pins](SUPPORT.md) cover the previous candidate. Preserve them until a new build has independently reviewed evidence. No release approval.

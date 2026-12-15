@@ -86,6 +86,14 @@ fn execution_enforces_provider_and_run_limits_and_keeps_legacy_order() {
     assert_eq!(gate["waves"][0]["tasks"], json!(["a"]));
     assert_eq!(gate["waves"].as_array().unwrap().len(), 3);
     assert_eq!(f.get("execution_report", old)["enabled"], false);
+    assert_eq!(
+        f.get("task_workspaces", old),
+        json!({"id":old,"enabled":false,"items":[]})
+    );
+    assert!(
+        f.try_rpc("task_diff", json!({"id":old,"seq":1,"path":"a.js"}))
+            .is_err()
+    );
     f.cancel(old);
 }
 
@@ -290,4 +298,105 @@ fn execution_recovery_keeps_policy_reuses_done_work_and_counts_only_new_calls() 
     assert_eq!(report["by_role"]["worker"]["errors"], 1);
     assert_eq!(f.launches(".claude"), 1);
     f.cancel(restored);
+}
+
+#[test]
+fn worktrees_stage_parallel_submissions_and_serve_only_the_selected_diff() {
+    let mut f = split();
+    // A corrupt user config would break Git if the service inherited HOME.
+    fs::write(f.home.join(".gitconfig"), "[invalid").unwrap();
+    let mut job = f.job("trees", "execution-split");
+    job["execution_policy"] = json!({"workspace":"git_worktree","worker_context":"task"});
+    let id = f.start(job);
+    assert_eq!(
+        f.gate(id, "plan")["execution_policy"]["workspace"],
+        "git_worktree"
+    );
+    assert_eq!(f.get("task_workspaces", id)["items"], json!([]));
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    let report = f.cli(&["task-workspaces", &id.to_string()]);
+    let entries = report["items"].as_array().unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in entries {
+        assert_eq!(entry["files"].as_array().unwrap().len(), 1);
+        assert_ne!(entry["base_tree"], entry["result_tree"]);
+        assert_eq!(entry["files"][0]["kind"], "modified");
+        assert_eq!(entry["files"][0]["additions"], 1);
+        assert_eq!(entry["files"][0]["deletions"], 1);
+    }
+    for private in [
+        "BASE_",
+        "module.exports",
+        f.home.to_str().unwrap(),
+        "first-contract",
+    ] {
+        assert!(!report.to_string().contains(private));
+    }
+    let z = entries.iter().find(|item| item["task_id"] == "z").unwrap();
+    let seq = z["seq"].as_i64().unwrap();
+    let args = ["task-diff", &id.to_string(), &seq.to_string(), "a.js"];
+    let diff = f.cli(&args);
+    let patch = diff["diff"].as_str().unwrap();
+    assert!(patch.contains("-// BASE_A") && patch.contains("+module.exports=1;"));
+    for path in ["b.js", "../project/a.js", ".git/config", "test.js"] {
+        assert!(
+            f.try_rpc("task_diff", json!({"id":id,"seq":seq,"path":path}))
+                .is_err()
+        );
+    }
+    f.interrupt();
+    f.launch().unwrap();
+    assert_eq!(f.get("task_workspaces", id), report);
+    assert_eq!(f.cli(&args), diff);
+    let a = f.home.join("project/a.js");
+    fs::write(&a, "changed outside Core").unwrap();
+    let stale = f.try_rpc("task_diff", json!({"id":id,"seq":seq,"path":"a.js"}));
+    fs::write(a, "// BASE_A").unwrap();
+    assert!(stale.is_err());
+    assert_eq!(f.changed_projects(), 0);
+    assert!(!f.home.join("project/.git").exists());
+    assert_eq!(f.db().execute("UPDATE events SET message=json_set(message,'$.workspace.files[0].after','bad') WHERE run_id=?1 AND seq=?2",[id,seq]).unwrap(),1);
+    for method in ["task_workspaces", "graph"] {
+        assert!(f.try_rpc(method, json!({"id":id})).is_err());
+    }
+}
+
+#[test]
+fn worktrees_restage_checkpoints_after_recovery_without_spending_a_turn() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("worktree-parent", "sum");
+    job["execution_policy"] = json!({"workspace":"git_worktree"});
+    job["manual_recovery"] = json!(true);
+    let id = f.start(job);
+    f.approve(id);
+    f.gate(id, "recovery");
+    let parent = f.get("task_workspaces", id);
+    assert_eq!(parent["items"].as_array().unwrap().len(), 1);
+    f.interrupt();
+    f.launch().unwrap();
+    let child = f.rpc("recover", json!({"id":id,"key":"recover-trees"}))["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(child);
+    f.gate(child, "recovery");
+    f.cli(&["reassign-task", &child.to_string(), "1", "b", "Backend"]);
+    f.status(child, "awaiting_human");
+    let child = f.get("task_workspaces", child);
+    assert_eq!(child["items"][0]["reused"], true);
+    assert_eq!(
+        child["items"][0]["result_tree"],
+        parent["items"][0]["result_tree"]
+    );
+    assert_eq!(child["items"][1]["executor"], "Backend");
+    assert_eq!(child["items"][1]["task_id"], "b");
+    assert_eq!(f.launches(".claude"), 2);
+    assert_eq!(f.changed_projects(), 0);
+    assert!(
+        !fs::read_dir(f.home.join("tmp"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("omni-"))
+    );
 }

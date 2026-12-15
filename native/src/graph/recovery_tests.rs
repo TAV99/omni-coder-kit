@@ -653,3 +653,71 @@ fn execution_recomputes_waves_with_policy_after_structural_change() -> Result<()
     assert_eq!(next.unwrap().depths()["b1"], 2);
     Ok(())
 }
+
+#[test]
+fn worktree_failure_keeps_read_only_sibling_and_stops_reassignment() -> Result<()> {
+    let mut team = crate::default_team();
+    team[2].permission = "edit".into();
+    team[2].scope = "missing.js".into();
+    let plan = json!({"tasks":[
+        {"id":"a","worker":"Backend","task":"analyze","depends_on":[],"writes":[]},
+        {"id":"b","worker":"Frontend","task":"edit","depends_on":[],"writes":["missing.js"]}
+    ]})
+    .to_string();
+    let mut graph = Graph::parse(&plan, &team)?;
+    let policy = serde_json::from_value(json!({"workspace":"git_worktree"}))?;
+    graph.bind_policy(&team, Some(&policy))?;
+    graph.bind_base(hash("base"));
+    let events = Mutex::new(Log::new());
+    // The frozen editor snapshot is missing its destination. Never fall
+    // back to the user's filesystem to fill the gap.
+    let inputs = HashMap::from([("Backend", "{}".into()), ("Frontend", "{}".into())]);
+    let result = graph.execute(&Round {
+        routes: &Default::default(),
+        correction_target: None,
+        answer: &|_| {},
+        interactive: None,
+        team: &team,
+        inputs: &inputs,
+        goal: "test",
+        stage: "cook",
+        guidance: "",
+        attempt: 1,
+        feedback: "",
+        prior: &HashMap::new(),
+        cancel: &AtomicBool::new(false),
+        invoke: &|agent, _| {
+            let files = match agent.name.as_str() {
+                "Backend" => json!([]),
+                "Frontend" => json!([{"path":"missing.js","content":"example"}]),
+                _ => panic!("Local workspace errors must not spend a Lead turn"),
+            };
+            Ok(json!({"summary":"ok","files":files}).to_string())
+        },
+        emit: &|p, a, k, m| {
+            events
+                .lock()
+                .unwrap()
+                .push((p.into(), a.into(), k.into(), m.into()))
+        },
+    });
+    let error = result
+        .err()
+        .context("Expected a workspace failure")?
+        .to_string();
+    assert_eq!(
+        error,
+        r#"Task workspace verification failed ({"b":"workspace_failed"})"#
+    );
+    let mut replay = Replay::for_job(false, Some(policy));
+    replay.record(&team, "plan", "Lead", "task_graph", &plan)?;
+    for (phase, agent, kind, msg) in events.into_inner().unwrap() {
+        assert!(!matches!(
+            kind.as_str(),
+            "workspace_merged" | "replan_requested"
+        ));
+        replay.record(&team, &phase, &agent, &kind, &msg)?;
+    }
+    assert_eq!(replay.resume().unwrap().checkpoint_tasks(), ["a"]);
+    Ok(())
+}

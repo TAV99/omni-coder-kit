@@ -205,11 +205,17 @@ impl WorkspaceManager {
             self.files.insert(f.path.clone(), text);
         }
         self.summaries.insert(t.id.clone(), out.summary.clone());
-        r.event(
-            &executor.name,
-            "task_completed",
-            json!({"id":t.id,"summary":out.summary,"files":digests,"checkpoint":checkpoint}),
-        );
+        let mut event =
+            json!({"id":t.id,"summary":out.summary,"files":digests,"checkpoint":checkpoint});
+        if let Some(proof) = submission.workspace {
+            event["workspace_digest"] = json!(proof.digest(&checkpoint)?);
+            event["workspace"] = json!(proof);
+            ensure!(
+                event.to_string().len() <= crate::store::MAX_EVENT_BYTES,
+                WORKSPACE_FAILURE
+            );
+        }
+        r.event(&executor.name, "task_completed", event);
         self.signatures.insert(
             t.id.clone(),
             hash(serde_json::to_vec(&(&checkpoint, &digests))?),

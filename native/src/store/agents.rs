@@ -117,6 +117,7 @@ fn reason(value: &str) -> Option<String> {
         "invalid_output",
         "worker_error",
         "worker_context_limit",
+        "workspace_failed",
         "cancelled",
         "stopped",
         "auth_required",

@@ -511,7 +511,7 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
         json!({"thread":t,"version":7,"key":"accept-next","digest":design,"decision":"approve"}),
     );
     let policy = f.home.join("policy.json");
-    fs::write(&policy, r#"{"max_parallel":1}"#).unwrap();
+    fs::write(&policy, r#"{"max_parallel":1,"workspace":"git_worktree"}"#).unwrap();
     let routing = f.home.join("routes.json");
     fs::write(&routing,json!([{"specialty":"API","prefer":["Backend"],"paths":["a.js"]},{"specialty":"Page","prefer":["Frontend"],"paths":["b.js"]}]).to_string()).unwrap();
     f.cli(&[
@@ -529,6 +529,7 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
     let a = read(&f, t)["assembly"].clone();
     assert_eq!(a["worker_questions"], true);
     assert_eq!(a["execution_policy"]["max_parallel"], 1);
+    assert_eq!(a["execution_policy"]["workspace"], "git_worktree");
     let second = f.rpc(
         "design_start_plan",
         json!({"thread":t,"version":9,"key":"start-next","digest":a["digest"]}),
@@ -557,6 +558,13 @@ fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
         file.to_str().unwrap(),
     ]);
     f.status(second, "awaiting_human");
+    assert_eq!(
+        f.get("task_workspaces", second)["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let runs = read(&f, t)["runs"].clone();
     assert_eq!(runs[0]["id"], second);
     assert_eq!(runs[1]["id"], id);

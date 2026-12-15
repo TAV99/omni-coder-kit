@@ -1,0 +1,5 @@
+{
+  "workspace": "git_worktree",
+  "worker_context": "task",
+  "max_parallel": 2
+}
