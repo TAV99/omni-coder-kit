@@ -44,6 +44,26 @@ public enum CoreIPC {
             return Set(pins.keys.map { $0.lowercased() }) == Set((skills ?? []).map { $0.lowercased() })
         }
 
+        /// The one project file or folder a Lead or reviewer reads as it was when the run started.
+        /// Setting one grants read. Clearing it returns to prompt-only, which reads the same nothing.
+        public var readScope: String {
+            get { permission == .read ? scope ?? "" : "" }
+            set {
+                scope = newValue.isEmpty ? nil : newValue
+                permission = newValue.isEmpty ? .prompt : .read
+            }
+        }
+
+        /// Core's rule for a read scope: relative, no dot segment, no backslash, colon or control character.
+        public static func isReadScope(_ path: String) -> Bool {
+            var trimmed = Substring(path)
+            while trimmed.hasSuffix("/") { trimmed = trimmed.dropLast() }
+            return path.utf8.count <= 512
+                && !path.contains("\\") && !path.contains(":")
+                && !path.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+                && trimmed.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") }
+        }
+
         public init(name: String, role: Role, provider: Runtime, permission: Permission = .prompt) {
             self.name = name
             self.role = role

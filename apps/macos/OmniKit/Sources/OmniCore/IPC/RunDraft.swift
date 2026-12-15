@@ -72,6 +72,11 @@ public struct RunDraft: Sendable, Equatable {
         }
         let names = team.map { $0.name.lowercased() }
         if Set(names).count != names.count || names.contains("core") { issues.append("Tên agent phải khác nhau và không dùng “Core”.") }
+        // Rehearsal drops every file grant, so only modes that call the reviewer check its scope.
+        if mode != .rehearse, let reviewer = team.first(where: { $0.role == .reviewer && !$0.readScope.isEmpty }),
+           !CoreIPC.Agent.isReadScope(reviewer.readScope) {
+                issues.append("Phạm vi đọc của \(reviewer.name) phải là tệp hoặc thư mục tương đối trong dự án, không bắt đầu bằng dấu chấm.")
+        }
         let editors = team.filter { $0.permission == .edit }
         switch mode {
         case .rehearse:

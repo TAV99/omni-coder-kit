@@ -232,6 +232,16 @@ struct AgentGrantEditor: View {
                 list("Tạo mới", \.createFiles)
                 if mode.allowsSharedFiles { list("Dùng chung", \.sharedFiles) }
             }
+            if mode != .rehearse, agent.role == .reviewer {
+                LabeledContent("Phạm vi đọc") {
+                    TextField("Phạm vi đọc", text: $agent.readScope, prompt: Text("không đọc nguồn"))
+                        .labelsHidden()
+                        .monospaced()
+                        .multilineTextAlignment(.trailing)
+                }
+                Text("Một tệp hoặc thư mục của dự án, đọc như lúc run bắt đầu, ví dụ tệp test. Tối đa 32 tệp, 32 KiB. Để trống: \(agent.name) chỉ xem bằng chứng Core gửi.")
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
+            }
             if agent.role == .worker && mode == .coordinate && !workers.isEmpty {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Worker dự phòng được nhận đầu vào của \(agent.name)").font(.callout)

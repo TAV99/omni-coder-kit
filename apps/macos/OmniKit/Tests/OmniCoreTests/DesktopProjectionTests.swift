@@ -164,6 +164,28 @@ struct RunDraftTests {
         #expect(draft.coreMode == .rehearse)
     }
 
+    @Test func aReviewerScopeGrantsReadAndFollowsCoresPathRule() throws {
+        var draft = RunDraft(goal: "Fix", preset: "T", team: Self.base, mode: .coordinate, test: "test.js")
+        #expect(draft.team[2].permission == .prompt && draft.team[2].readScope.isEmpty)
+        draft.team[2].readScope = "test.js"
+        #expect(draft.team[2].permission == .read && draft.team[2].scope == "test.js" && draft.problems.isEmpty)
+        let reviewer = try #require(draft.job(key: "k", project: FileManager.default.temporaryDirectory).team.first { $0.role == .reviewer })
+        #expect(reviewer.permission == .read && reviewer.scope == "test.js")
+        // Clearing it returns to prompt-only, so nothing is read and the record says so.
+        draft.team[2].readScope = ""
+        #expect(draft.team[2].permission == .prompt && draft.team[2].scope == nil)
+
+        for good in ["tests", "tests/", "src/lib/a.js"] { #expect(CoreIPC.Agent.isReadScope(good), "\(good)") }
+        for bad in ["", ".", "./a", "/abs", "a/../b", "a//b", ".git", "a\\b", "c:x", "a\nb", String(repeating: "a", count: 513)] {
+            #expect(!CoreIPC.Agent.isReadScope(bad), "\(bad)")
+        }
+        draft.team[2].readScope = ".env"
+        #expect(draft.problems == ["Phạm vi đọc của QA phải là tệp hoặc thư mục tương đối trong dự án, không bắt đầu bằng dấu chấm."])
+        // Rehearsal drops every grant, so the same scope is no problem there.
+        draft.mode = .rehearse
+        #expect(draft.problems.isEmpty && draft.submittedTeam[2].permission == .prompt && draft.submittedTeam[2].scope == nil)
+    }
+
     @Test func liveRefusesEditGrants() {
         var draft = RunDraft(goal: "Explain", preset: "T", team: Self.base, mode: .live)
         #expect(draft.problems.contains { $0.contains("Live") })
