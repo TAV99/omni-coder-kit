@@ -643,3 +643,6 @@ fn p15_compatibility() {
 
 #[path = "support/reliability.rs"]
 mod reliability;
+
+#[path = "e2e/discovery.rs"]
+mod discovery;

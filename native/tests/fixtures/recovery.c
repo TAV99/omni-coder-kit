@@ -80,6 +80,26 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"Omni discovery")) {
+        if (!strstr(argv[0],"codex")) return 19;
+        if (strstr(prompt,"slow-discovery")) sleep(8);
+        if (strstr(prompt,"inject-grant")) {
+            reply("{\"reply\":\"PRIVATE_FIXTURE_MARKER\",\"permission\":\"edit\"}",1);
+        } else if (strstr(prompt,"Omni discovery / team")) {
+            if (strstr(prompt,"private discovery phrase")) return 21;
+            if (strstr(prompt,"invalid-selection")) {
+                reply("{\"workers\":[\"Backend\"],\"reason\":\"PRIVATE_FIXTURE_MARKER\",\"permission\":\"edit\"}",1);
+                return 0;
+            }
+            reply("{\"workers\":[\"Frontend\",\"Backend\"],\"reason\":\"Two scoped modules\"}",1);
+        } else if (strstr(prompt,"Omni discovery / design")) {
+            reply("{\"goal\":\"sum\",\"approach\":\"Two modules\",\"acceptance\":\"The sum is 3\"}",1);
+        } else if (strstr(prompt,"ask-choices") && !strstr(prompt,"\"selected\"")) {
+            reply("{\"reply\":\"Choose methods\",\"questions\":[{\"id\":\"methods\",\"type\":\"multiple\",\"label\":\"Methods?\",\"required\":true,\"choices\":[{\"id\":\"email\",\"label\":\"Email\"},{\"id\":\"apple\",\"label\":\"Apple\"}]}]}",1);
+        } else reply("{\"reply\":\"Ready to propose a design\"}",1);
+        return 0;
+    }
+    if (strstr(prompt,"private discovery phrase")) return 23;
     if (strstr(prompt,"p15-auth") && strstr(argv[0],"claude") && strstr(prompt,"\"id\":\"b\"")) {
         puts("{\"type\":\"result\",\"api_error_status\":401,\"is_error\":true,\"result\":\"Failed to authenticate PRIVATE_FIXTURE_MARKER\"}");
         return 1;

@@ -35,9 +35,15 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | [P15C](plans/P15C-full-application.md) | Full application E2E | Two bounded live routes passed on the baseline. Offline cases, accessibility and the integrated desktop retest remain open. Further live use requires separate authorization. |
 | [P16](plans/P16-production-readiness.md) | Production Readiness | [Core preparation](P16.md) includes offline verification, rollback, privacy, [soak and diagnostics](SUPPORT.md) on arm64. Desktop upgrade, distribution checks and release approval remain open. |
 
-### Product design under review
+### Lead workflow on `codex/lead-design`
 
-[One Lead conversation across design and execution](plans/lead-design-and-delegation.md) describes the OmniKit planning preview and proposed pre-run conversation. Keep this work separate from the P15C candidate and P16 release decision. No new IPC method is available yet.
+[Product design](plans/lead-design-and-delegation.md) and [CLI, contract and SwiftUI handoff](LEAD-DISCOVERY.md) cover the development branch based on `289f5ca`. Keep this work separate from the P15C retest and P16 release decision.
+
+| Increment | Rust Core and CLI | Remaining desktop work |
+| --- | --- | --- |
+| Lead Discovery | Project threads, bounded chat, typed clarification, cancellation, paging and restart handling | Pre-run composer, thread list, receipt recovery and pending question views |
+| Design Review | Generated and local revisions with explicit digest-bound decisions | Review and edit the shared design, show pending and historical states |
+| Dynamic Team Assembly | Preset subset recommendation, manual selection, grant validation and atomic run link | Roster review, shared goal preview and handoff into the existing plan gate |
 
 ### How to advance a phase
 

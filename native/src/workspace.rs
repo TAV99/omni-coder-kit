@@ -115,6 +115,21 @@ pub fn validate_editors(team: &[Agent]) -> Result<()> {
     Ok(())
 }
 
+fn test_language(test: &str) -> Result<Language> {
+    let lang = language(test)?;
+    if lang == Language::Rust {
+        ensure!(
+            test.starts_with("tests/") && test.matches('/').count() == 1,
+            "Use tests/NAME.rs for a Cargo integration test"
+        );
+    }
+    Ok(lang)
+}
+
+pub(crate) fn validate_test(test: &str) -> Result<()> {
+    test_language(test).map(|_| ())
+}
+
 pub fn validate_mode(
     team: &[Agent],
     test: Option<&str>,
@@ -136,13 +151,7 @@ pub fn validate_mode(
         !editors.is_empty() && !paid && !rehearsal && team.iter().all(|a| a.connection == "cli"),
         "Develop requires a live CLI-only team"
     );
-    let lang = language(test)?;
-    if lang == Language::Rust {
-        ensure!(
-            test.starts_with("tests/") && test.matches('/').count() == 1,
-            "Use tests/NAME.rs for a Cargo integration test"
-        );
-    }
+    let lang = test_language(test)?;
     for editor in editors {
         for name in targets(editor) {
             ensure!(

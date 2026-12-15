@@ -1,0 +1,101 @@
+# Lead Discovery, Design Review and Dynamic Team Assembly
+
+**Rust Core and CLI · codex/lead-design**. This path is opt-in. Existing jobs and desktop New Run remain available. The P15C candidate at `289f5ca` lacks these methods. The desktop controls described below still need a separate UI implementation.
+
+## What happens when
+
+1. Open a project thread with a single CLI Lead. No worker, preset, grant or test is needed. Opening and reading are local. Sending text or typed answers starts one sandboxed provider turn. The Lead may ask another question group.
+2. Request a design or write one locally. Review exactly what will be shared. Explicitly approve its digest or reject it. New discussion or a new draft invalidates the previous decision. Approving a design starts no job.
+3. Choose a saved CLI preset and a project-relative test. Ask the Lead to recommend a subset of workers or select names explicitly. Inspect the proposed roster and all grants. Only this step needs the pool. A preset can include specialists that the current run will omit.
+4. Submit the reviewed preview digest. This creates an interactive coordinate run and starts planning. It can consume Lead quota. The existing run may ask additional P8 questions. Workers still wait for the separate versioned plan approval. Existing task recovery, independent review and delivery controls apply.
+
+### Offline validation
+
+Run from `native/` on macOS with the locked Rust dependencies, Node and Xcode Command Line Tools available.
+
+```sh
+cargo test --locked --offline --release --test e2e discovery_ -- --test-threads=2
+```
+
+The [tests](tests/e2e/discovery.rs) start disposable services and compile P15 provider doubles in private homes. They exercise actual CLI commands, IPC, simultaneous client submissions, a forced transaction rollback and recovery from interruption. They never use real provider accounts.
+
+### Manual CLI walkthrough
+
+Use an isolated service and a disposable project. The example assumes a saved CLI preset `Product` with a Codex Lead using its default model, at least one edit worker, an independent reviewer, and grants matching `test.js`. Replace thread IDs, versions, keys, names and digests with observed values. Read the thread after each request. Commands below that call the Lead or plan the job require a signed-in CLI and may consume quota. Shell history can retain arguments.
+
+```sh
+core=./target/release/omni-core
+"$core" discovery-open "$project" codex open-1
+"$core" discovery-list "$project"
+"$core" discovery-send 1 0 ask-1 "Design a single-use sign-in link."
+"$core" discovery-read 1
+```
+
+Wait until `pending` is false. When `questions` is present, respond with an array of [P8 answers](P8.md) using the actual IDs in that group. Repeat as needed. An example array is `[{"id":"methods","selected":["email"]}]`. The answer command starts another Lead turn.
+
+```sh
+"$core" discovery-answer 1 1 answer-1 answers.json
+"$core" discovery-read 1
+"$core" design-propose 1 2 propose-1
+"$core" discovery-read 1
+```
+
+An optional local edit uses `design-edit THREAD VERSION KEY FILE`. The file contains exactly `goal`, `approach` and `acceptance` strings. Example input follows.
+
+```json
+{"goal":"Email sign-in","approach":"Use a one-time link","acceptance":"An expired or reused link fails."}
+```
+
+This edit creates a new revision without a provider call. A design remains private to the thread until reviewed. Verify it contains no private details before approving. The remaining example assumes no intervening edit.
+
+```sh
+"$core" design-decide 1 3 review-1 "$design_digest" approve
+"$core" team-propose 1 4 roster-1 Product test.js
+"$core" discovery-read 1
+```
+
+Use `team-propose 1 4 roster-1 Product test.js Backend Frontend` instead for explicit selection without calling a model. A later selection requires the current version and a fresh key. Inspect `assembly.goal`, `team`, `reason`, `test` and `digest`. Request planning only after this review.
+
+```sh
+"$core" design-start-plan 1 5 start-1 "$assembly_digest"
+"$core" snapshot "$run_id"
+```
+
+Use `discovery-cancel THREAD VERSION` for a pending pre-run turn. After launch, use the normal run controls. Closing a client never authorizes or cancels work.
+
+## Wire contract
+
+Each method below has the `v1.` prefix. Negotiate the exact names from `health.methods`. The common mutation fields `thread` and `version` are integers. `key` is a stable label up to 80 UTF-8 bytes. A user action gets a new key. Preserve the key and complete JSON parameters before sending. Omit unused fields. Unknown fields are refused.
+
+| Method | Parameters | Result and effect |
+| --- | --- | --- |
+| `discovery_open` | `project, provider, key` and optional `model` | Canonical absolute directory. Provider is `codex`, `claude` or `agy`. Returns `thread, version: 0, replayed`. Key is scoped to the project. |
+| `discovery_list` | `project` and optional `before` thread ID | Up to 50 newest matching threads. Each has `thread, version, provider, model`. |
+| `discovery_read` | `thread` and optional `before, limit` | Latest snapshot and a chronological page strictly before the supplied version, default 10 entries, limit 1–10. Use `next_before` until null. |
+| `discovery_send` | Common fields and exactly one of `text` or `answers` | One asynchronous Lead call. Only validated answers can resolve a pending group. Choice order is canonicalized for the journal and prompt. |
+| `discovery_cancel` | `thread, version` of a pending turn | Requests cooperative cancellation of that turn. Recheck its state. No new version or automatic retry. |
+| `design_propose` | Common fields | Asynchronous Lead design request after a completed exchange and no outstanding question. |
+| `design_edit` | Common fields and `design` with the three strings shown above | Synchronous local proposal under the same prerequisites. A new digest requires fresh review. |
+| `design_decide` | Common fields and `digest, decision` | Approve or reject the current design with `approve` or `reject`. A rejection clears the active proposal. History retains the prior content. |
+| `team_propose` | Common fields and `preset, test` with optional `workers` | Omitted workers request one Lead recommendation. An explicit nonempty worker array resolves locally. The server retains preset order and drops inactive fallback workers. |
+| `design_start_plan` | Common fields and the exact assembly `digest` | Returns the existing start shape `{id, replayed}`. The run and its thread link commit together. A conflicting key or stale preview cannot create a second run. |
+
+Mutations other than start and cancel return `{thread, version, replayed}`. A receipt confirms acceptance. Read the corresponding entry to determine success. Replaying an identical mutation returns its original receipt even when the thread has advanced. Changed input under the same key fails. A stale version or another pending turn prevents new actions.
+
+`discovery_read` returns `thread, project, provider, model, version, pending, has_chat, questions, design, approved, assembly, run_id, entries, next_before`. Each entry has `version, op, input, output, state, at, run_id`. A pending version changes state in place. Re-read that version until terminal even when the version number stays unchanged. State is `pending`, `done`, `cancelled`, `failed` or `interrupted`. Failed output contains a safe `reason` such as `auth_required`, `quota` or `invalid_proposal`. A failed answer leaves the outstanding question available. An interrupted turn never resumes automatically.
+
+A completed chat output has `reply` and nullable `questions`. A design has `goal, approach, acceptance, digest`. Assembly has `preset, preset_digest, test, team, reason, goal, digest`. Its team uses existing v1 Agent fields. Its goal is the exact shared goal with design and acceptance sections. A later discussion or design can start another cycle. Historical run links remain in the corresponding start entries. Follow a run by ID using `snapshot`, `conversation`, `agents` and the existing controls.
+
+## Trust boundaries and limits
+
+- SQLite v3 gains two additive private tables. Older clients may ignore them. Back up existing private state before any upgrade. The thread identity binds the canonical project path and filesystem identity. Private data is plaintext in this directory. Do not include it in analytics or diagnostics.
+- Each thread holds up to 256 accepted steps. A turn occupies one of the four service slots through settlement. Health remains available. Startup changes pending steps to interrupted. The provider runs outside the store lock. Restart-required state blocks new provider turns and plan starts. Read and receipt replay remain available.
+- Discovery uses the selected prompt-only Lead. It receives recent successful exchanges, up to 12 within 32 KiB, and current request context. There is no automatic file scan, tool use, private note selection or API fallback. Text is bounded at 8,192 UTF-8 bytes. The full shared goal must fit that same bound. Thread text is sent to the configured Lead on provider turns. A generated summary may repeat sensitive content. Review and edit it before sharing.
+- Team recommendation receives the reviewed design, test path and configured worker profiles including file paths. It receives no private chat transcript. A model can return only names and a reason. Presets must retain the discovery Lead provider and model. CLI availability and account quotas are unknown. Roles, models, skill pins, fallback routes and path grants come from the preset. A changed preset requires another preview. Shared ownership and test language constraints are revalidated.
+- Interactive coordination starts with questions enabled and paid API calls, manual recovery, local tools, structural replans and note selection disabled. The chosen preset may include authorized CLI failover. A run gets only the reviewed goal and configured execution inputs. Chat history stays with its own thread. No discovery action itself accepts a candidate, writes project files or publishes anything.
+
+## SwiftUI agent handoff
+
+After P15C, use a separate branch that includes this Rust revision. Add capability-gated adapters in OmniCore. Leave the ordinary New Run route available for legacy services. Offer a single Lead composer before team selection. Render outstanding P8 groups in place. Keep a local draft and one stable request per uncertain submission. Read again after reconnect. Never silently resubmit, change the key or enable stale controls.
+
+Show the exact design revision with edit, reject and approve actions. Show the roster separately, including model defaults, grants, omitted fallback coverage and exact shared goal. Distinguish recommending a team, explicit selection, requesting a plan and approving the run plan. Surface the quota implications before each provider call. Reuse the existing run views and agent cards for linked runs. Preserve historical thread entries and focus. Test two windows, changed presets, concurrent starts, cancellation, lost receipts, rejected sign-in, offline provider doubles, project replacement, VoiceOver and keyboard navigation.

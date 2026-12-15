@@ -1,5 +1,7 @@
 # Omni Native Core handoff · 2026-12-15
 
+**Development branch · codex/lead-design.** The OmniKit preview at `16cdc69` is followed by the [Rust discovery workflow](LEAD-DISCOVERY.md). Review the IPC capabilities and test on isolated service state. The pre-run SwiftUI controls remain a separate assignment. Keep `codex/native-integration` at `289f5ca` for P15C.
+
 **Integration branch · codex/native-integration.** The branch starts at `28d941b` with the LF2 Core correction from `7d4ded5` and the app and presentation contract from `ba48c66`. Keep the source worktrees separate. Read [the reconciled P15C report](P15C.md) and [SwiftUI brief](SWIFTUI-INTEGRATION.md). The desktop owner reported two bounded live successes on the previous build. The new build still needs offline app and accessibility checks.
 
 **New Core behavior.** Read [terminal error codes and service refusals](IPC.md#terminal-error-codes). Test the `p08-multiple` and `p15-auth` goals with CLI doubles only. [Release checks](P16.md) and [support pins](SUPPORT.md) cover the previous candidate. Preserve them until a new build has independently reviewed evidence. No release approval.

@@ -3,7 +3,10 @@ use crate::{
     Agent,
     client::{MAX_REQUEST, MAX_RESPONSE, private_dir, read_frame},
     engine, provider,
-    store::{Launch, Started, Store},
+    store::{
+        Launch, Started, Store,
+        discovery::{ResultStep, Turn},
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
@@ -49,6 +52,11 @@ rpc_methods! {
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
+    DiscoveryOpen => "v1.discovery_open", DiscoveryRead => "v1.discovery_read",
+    DiscoveryList => "v1.discovery_list", DiscoverySend => "v1.discovery_send",
+    DiscoveryCancel => "v1.discovery_cancel", DesignPropose => "v1.design_propose",
+    DesignEdit => "v1.design_edit", DesignDecide => "v1.design_decide", TeamPropose => "v1.team_propose",
+    DesignStartPlan => "v1.design_start_plan",
     Conversation => "v1.conversation", Chat => "v1.chat",
     SendLeadMessage => "v1.send_lead_message", SendCorrection => "v1.send_correction",
     PauseTask => "v1.pause_task", ResumeTask => "v1.resume_task", StopTurn => "v1.stop_turn",
@@ -102,6 +110,7 @@ struct State {
     home: std::path::PathBuf,
     db: Store,
     active: HashMap<i64, Control>,
+    discovery: HashMap<i64, (i64, Arc<AtomicBool>)>,
 }
 // The accept loop and health readers must not queue behind a SQLite writer.
 struct Service {
@@ -209,6 +218,60 @@ fn settle(shared: &Service, id: i64, result: Result<String>) {
                 eprintln!("Run {id} cannot be reconciled: {error}. Restart required.");
                 shared.restart_required.store(true, Ordering::Release);
             }
+            break;
+        }
+        drop(state);
+        thread::sleep(Duration::from_millis(delay));
+        state = shared.state.lock().unwrap();
+    }
+    shared.running.fetch_sub(1, Ordering::Release);
+}
+
+// The reservation is already committed. Keep a slot until the terminal write succeeds
+// or the daemon requires a restart. Never block an IPC worker on provider I/O.
+fn launch_discovery(
+    shared: &Shared,
+    mut state: std::sync::MutexGuard<'_, State>,
+    turn: Box<Turn>,
+) -> Result<Value> {
+    let turn: Arc<Turn> = Arc::from(turn);
+    let flag = Arc::new(AtomicBool::new(false));
+    state
+        .discovery
+        .insert(turn.thread, (turn.version, flag.clone()));
+    shared.running.fetch_add(1, Ordering::Release);
+    let service = shared.clone();
+    let task = turn.clone();
+    let cancel = flag.clone();
+    if let Err(e) = thread::Builder::new()
+        .name(format!("discovery-{}", turn.thread))
+        .spawn(move || {
+            let result =
+                std::panic::catch_unwind(|| provider::invoke(&task.lead, &task.prompt, &cancel))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Discovery provider failed")));
+            finish_discovery(&service, &task, result, &cancel);
+        })
+    {
+        drop(state);
+        finish_discovery(shared, &turn, Err(e.into()), &flag);
+        bail!("Could not launch discovery turn");
+    }
+    Ok(json!({"thread":turn.thread,"version":turn.version,"replayed":false}))
+}
+
+fn finish_discovery(shared: &Service, turn: &Turn, reply: Result<String>, flag: &AtomicBool) {
+    let mut state = shared.state.lock().unwrap();
+    state.discovery.remove(&turn.thread);
+    for delay in [25, 50, 100, 200, 400, 0] {
+        if state
+            .db
+            .finish_discovery(turn, &reply, flag.load(Ordering::Acquire))
+            .is_ok()
+        {
+            break;
+        }
+        if delay == 0 {
+            shared.restart_required.store(true, Ordering::Release);
             break;
         }
         drop(state);
@@ -602,7 +665,33 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             recovery.preflight();
             Ok(json!(recovery.status))
         }
-        Method::Start | Method::Recover => {
+        Method::DiscoveryOpen => state.db.discovery_open(from_value(params)?),
+        Method::DiscoveryRead => state.db.discovery_read(from_value(params)?),
+        Method::DiscoveryList => state.db.discovery_list(from_value(params)?),
+        Method::DiscoveryCancel => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Cancel {
+                thread: i64,
+                version: i64,
+            }
+            let p: Cancel = from_value(params)?;
+            let (version, flag) = state
+                .discovery
+                .get(&p.thread)
+                .context("No pending Lead turn")?;
+            ensure!(*version == p.version, "Stale discovery version");
+            flag.store(true, Ordering::Release);
+            Ok(json!({"thread":p.thread,"version":version,"cancelling":true}))
+        }
+        Method::Start
+        | Method::Recover
+        | Method::DiscoverySend
+        | Method::DesignEdit
+        | Method::DesignPropose
+        | Method::DesignDecide
+        | Method::TeamPropose
+        | Method::DesignStartPlan => {
             let started = if matches!(method, Method::Recover) {
                 let query: Recover = from_value(params)?;
                 let mut recovery = state.db.recovery(query.id)?;
@@ -622,7 +711,15 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             } else {
                 let capacity = shared.running.load(Ordering::Acquire) < 4
                     && !shared.restart_required.load(Ordering::Acquire);
-                state.db.start(from_value(params)?, capacity)?
+                if matches!(method, Method::Start) {
+                    state.db.start(from_value(params)?, capacity)?
+                } else {
+                    match state.db.discovery_action(wire, params, capacity)? {
+                        ResultStep::Start(started) => started,
+                        ResultStep::Receipt(receipt) => return Ok(receipt),
+                        ResultStep::Pending(turn) => return launch_discovery(shared, state, turn),
+                    }
+                }
             };
             let launch = match started {
                 Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
@@ -752,6 +849,7 @@ pub fn serve(home: &Path) -> Result<()> {
             home: home.canonicalize()?,
             db,
             active: HashMap::new(),
+            discovery: HashMap::new(),
         }),
     });
     // A bounded queue prevents clients that stall mid-frame from creating unbounded threads.

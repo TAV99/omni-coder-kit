@@ -21,6 +21,17 @@ use std::{
 const HELP: &str = r#"Omni Core · native workspace service
   serve                                      own the local socket in the foreground
   up | health | stop                         manage a background Core
+  discovery-open PROJECT PROVIDER KEY [MODEL]  open a private Lead thread (no call)
+  discovery-list PROJECT [BEFORE]              list threads for a project
+  discovery-read THREAD [BEFORE [LIMIT]]       read current state and recent entries
+  discovery-send THREAD VERSION KEY TEXT       send a message to the Lead CLI
+  discovery-answer THREAD VERSION KEY FILE     answer questions with a JSON array
+  discovery-cancel THREAD VERSION              stop this pending CLI turn
+  design-propose THREAD VERSION KEY            ask for a shareable design
+  design-edit THREAD VERSION KEY FILE          revise design locally and request review
+  design-decide THREAD VERSION KEY DIGEST approve|reject
+  team-propose THREAD VERSION KEY PRESET TEST [WORKER ...]
+  design-start-plan THREAD VERSION KEY DIGEST  start interactive planning only
   probe                                      check installed provider binaries
   providers [ID]                             CLI discovery and observed run outcomes
   extensions PROJECT [PRESET]                local inventory and skill diagnostics
@@ -232,6 +243,69 @@ fn main() -> Result<()> {
         }
         "serve" if args.len() == 1 => return serve(&h),
         "up" if args.len() == 1 => up(&h)?,
+        "discovery-open" if (4..=5).contains(&args.len()) => call(
+            "discovery_open",
+            json!({"project":fs::canonicalize(arg(1)?)?,"provider":arg(2)?,"key":arg(3)?,"model":args.get(4).map_or("",String::as_str)}),
+        )?,
+        "discovery-list" if (2..=3).contains(&args.len()) => {
+            let mut p = json!({"project":fs::canonicalize(arg(1)?)?});
+            if args.len() == 3 {
+                p["before"] = json!(number(2)?);
+            }
+            call("discovery_list", p)?
+        }
+        "discovery-read" if (2..=4).contains(&args.len()) => {
+            let mut p = json!({"thread":number(1)?});
+            if args.len() > 2 {
+                p["before"] = json!(number(2)?);
+            }
+            if args.len() > 3 {
+                p["limit"] = json!(number(3)?);
+            }
+            call("discovery_read", p)?
+        }
+        "discovery-cancel" if args.len() == 3 => call(
+            "discovery_cancel",
+            json!({"thread":number(1)?,"version":number(2)?}),
+        )?,
+        "discovery-send" | "discovery-answer" | "design-propose" | "design-edit"
+        | "design-decide" | "team-propose" | "design-start-plan" => {
+            let mut p = json!({"thread":number(1)?,"version":number(2)?,"key":arg(3)?});
+            let method = match (command, args.len()) {
+                ("discovery-send", 5) => {
+                    p["text"] = json!(arg(4)?);
+                    "discovery_send"
+                }
+                ("discovery-answer", 5) => {
+                    p["answers"] = json_input(Path::new(arg(4)?))?;
+                    "discovery_send"
+                }
+                ("design-edit", 5) => {
+                    p["design"] = json_input(Path::new(arg(4)?))?;
+                    "design_edit"
+                }
+                ("design-propose", 4) => "design_propose",
+                ("design-decide", 6) => {
+                    p["digest"] = json!(arg(4)?);
+                    p["decision"] = json!(arg(5)?);
+                    "design_decide"
+                }
+                ("team-propose", 6..) => {
+                    p["preset"] = json!(arg(4)?);
+                    p["test"] = json!(arg(5)?);
+                    if args.len() > 6 {
+                        p["workers"] = json!(&args[6..]);
+                    }
+                    "team_propose"
+                }
+                ("design-start-plan", 5) => {
+                    p["digest"] = json!(arg(4)?);
+                    "design_start_plan"
+                }
+                _ => bail!("Invalid discovery arguments. See omni-core --help"),
+            };
+            call(method, p)?
+        }
         "context-budget" if args.len() == 2 => call("context_budget", json!({"id":number(1)?}))?,
         "draft-summary" if args.len() == 3 => call(
             "chat",

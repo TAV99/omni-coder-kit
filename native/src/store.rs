@@ -3,6 +3,7 @@ use crate::{Agent, label, validate_team, workspace};
 mod activity;
 mod agents;
 mod conversation;
+pub(crate) mod discovery;
 pub(crate) mod memory;
 mod questions;
 pub(crate) mod quota;
@@ -402,6 +403,7 @@ impl Store {
         if version < 3 {
             memory::migrate(&tx)?;
         }
+        discovery::migrate(&tx)?;
         tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','interrupted',?1 FROM runs WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
         tx.execute("UPDATE runs SET status='interrupted', error=?1,finished=unixepoch() WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
         if version < 3 {
@@ -440,7 +442,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
-        self.start_with_session(job, capacity, None)
+        self.start_with_session(job, capacity, None, None)
     }
 
     fn start_with_session(
@@ -448,6 +450,7 @@ impl Store {
         job: Job,
         capacity: bool,
         session: Option<(i64, Box<crate::engine::Resume>)>,
+        link: Option<discovery::Step>,
     ) -> Result<Started> {
         ensure!(
             !job.allow_paid || job.team.iter().all(|a| a.fallback_clis.is_empty()),
@@ -499,7 +502,7 @@ impl Store {
                 .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='session_recovered'")?
                 .exists([id])?;
             ensure!(
-                session.is_none() && !recovered && raw == saved,
+                link.is_none() && session.is_none() && !recovered && raw == saved,
                 "Request key already used for different input"
             );
             return Ok(Started::Existing(id));
@@ -596,6 +599,9 @@ impl Store {
         if let Some(source) = source {
             tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','session_recovered',?2)",
                 (id,json!({"parent":job.parent,"source":source}).to_string()))?;
+        }
+        if let Some(step) = link {
+            step.link(&tx, id)?;
         }
         tx.commit()?;
         Ok(Started::New(Box::new(Launch {

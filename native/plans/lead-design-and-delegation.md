@@ -1,6 +1,6 @@
 # One Lead conversation across design and execution
 
-**Product proposal · 2026-12-15 · baseline `289f5ca`.** The first increment is a local OmniKit planning preview and draft validation. The pre-run AI conversation, versioned design decisions and new desktop controls below are proposed. P15C is testing the unmodified baseline. Keep its evidence and release decisions separate.
+**Product proposal · 2026-12-15 · baseline `289f5ca`.** The first increment is a local OmniKit planning preview and draft validation. The [Rust Core and CLI increment](../LEAD-DISCOVERY.md) implements pre-run conversation, versioned design decisions and team assembly. New desktop controls remain proposed. P15C is testing the unmodified baseline. Keep its evidence and release decisions separate.
 
 ## What to borrow from T3 Code
 
@@ -72,13 +72,13 @@ let preview = try configured.planningDraft(for: design)
 
 Add an opt-in project-scoped conversation with one configured CLI Lead. Store its identity separately from run IDs. Give it an ordered private journal, paged read model, bounded context, typed clarification and an explicit revision number. Its default grants are prompt-only. It cannot dispatch workers, change a project, publish, approve work or run tools. No credential or provider probing in the background.
 
-Proposed additive capabilities, subject to contract review, are `discovery.open`, `discovery.send`, `discovery.read`, `design.propose`, `design.decide` and `design.start_plan`. None exists on the current wire. Keep the existing New Run path for older Cores. Proposals refer to preconfigured worker identifiers. Rust resolves the exact provider, model, grant set and fallback chain and returns the actual data-sharing preview.
+See the [implemented method names and receipt rules](../LEAD-DISCOVERY.md#wire-contract). Keep the existing New Run path for older Cores. Proposals refer to preconfigured worker identifiers. Rust resolves the exact provider, model, grant set and fallback chain and returns the actual data-sharing preview.
 
 Bind the decision to the project, conversation, revision and reviewed content digest. Bind start to that decision and the reviewed roster digest. Commit the link to the new run and its keyed receipt atomically. Same key and identical payload must return the original result. Stale decisions or modified payloads must fail without a second run. An interrupted reply must remain distinguishable from an unsent draft. Never infer permission from free text. A discovery session may lead to multiple distinct runs only by explicit action. Keep their histories separate.
 
 ### B. SwiftUI handoff
 
-After the desktop retest, wire the preview to an optional design card using the existing composer and New Run configuration. The first version can gather design fields locally. Label them as local inputs until Rust discovery is available. Keep ordinary New Run and rehearsal working. Offer **Chốt thiết kế**, **Yêu cầu lập kế hoạch**, **Duyệt kế hoạch** and **Yêu cầu sửa** at their own stages. Disable start while any question or receipt is unresolved. Restore focus to the intended control. Keep keyboard navigation and VoiceOver labels stable. Preserve drafts and scroll position across inspector and window changes.
+After the desktop retest, wire the preview to an optional design card using the existing composer and New Run configuration. Use the versioned Rust review when supported. Label local-only drafts clearly on older services. Keep ordinary New Run and rehearsal working. Offer **Chốt thiết kế**, **Yêu cầu lập kế hoạch**, **Duyệt kế hoạch** and **Yêu cầu sửa** at their own stages. Disable start while any question or receipt is unresolved. Restore focus to the intended control. Keep keyboard navigation and VoiceOver labels stable. Preserve drafts and scroll position across inspector and window changes.
 
 Show a compact roster before approval. During execution use existing cards and an inspector keyed by run and task ID. Show actual attempts, skipped routes, reused checkpoints and which decision is required. Never label a provider's internal activity as a controllable Omni task. Preserve the existing steering and replan actions and keep free text advisory.
 

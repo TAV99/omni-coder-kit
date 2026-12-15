@@ -277,6 +277,7 @@ impl Store {
             job,
             capacity,
             Some((recovery.source, Box::new(recovery.resume))),
+            None,
         )
     }
 }

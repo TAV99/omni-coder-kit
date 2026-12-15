@@ -53,7 +53,7 @@ pub(crate) enum Mutation {
 }
 
 // A replacement directory at a previously registered path must not inherit its notes.
-fn project_identity(db: &Connection, project: &str) -> Result<String> {
+pub(super) fn project_identity(db: &Connection, project: &str) -> Result<String> {
     let path = Path::new(project);
     ensure!(
         path.is_absolute() && path.canonicalize()?.as_os_str() == path.as_os_str(),
