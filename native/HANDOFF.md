@@ -1,5 +1,30 @@
 # Omni Native Core handoff · 2026-12-15
 
+**D/E/F desktop and review evidence · codex/lead-design · 2026-12-15 (latest).** The branch now carries the SwiftUI side of D/E/F on top of `01c5653`.
+- **SwiftUI wiring.** `b278a01`, `cb66937`, `b8282ea`, `1d90cbf`, `2ca6496` and `dffd734` cover the following:
+  - the execution policy section in the New Run sheet;
+  - task proposals bound to their run;
+  - CLI usage, reachable from every run stage;
+  - task worktree diffs;
+  - prefilling a new run from a run stopped by `worker_context_limit`.
+- **Mirror branch.** `claude/lead-execution-ui` carries the same app commits without the Core changes. Keep the two branches in step.
+- **Review evidence (`49af9df`).** Coordinated review evidence adds `file_diffs`: a unified diff of each merged file against the editors' starting inputs. Diffs are dropped, with `file_diffs_omitted` set, if they would push the evidence past 192 KiB. The candidate files are never trimmed. See [IPC](IPC.md#coordinated-development).
+- **Reviewer read scope (`f009e19`, `cdac228`).** The New Run sheet can give the reviewer one read scope, for example the test file. Setting it switches the reviewer from `prompt` to `read`. The draft applies Core's path rule. A missing path stops the run at preparation, before any CLI call.
+
+Evidence:
+- `cargo test --release` passes and clippy reports 0 warnings.
+- P15B matched 10/10 scenarios and the DEF probe passed 6/6.
+- `swift test` passed 140/76/26 with a strict build.
+- `npm test` passed 3437 tests with 0 failures.
+- Two live coordinated runs used Claude Code and AGY (Codex was out of quota), and both reached the accept gate with tests passing 2/2. In the second run, on `49af9df`, the reviewer used `file_diffs` to confirm that `sum` was kept.
+- The reviewer read scope was checked on screen with CLI doubles only.
+
+Not done:
+- A live run with reviewer read scope `test.js`. It was stopped before the run was created.
+- Capturing a double reviewer's prompt. The provider sandbox refuses a logging wrapper, so only a Rust test covers that the scoped file reaches the prompt.
+
+Runs were never accepted, and nothing was pushed. The full report is outside the repo at `~/Documents/DEF-screen-check-2ca6496/REPORT.md`.
+
 **Development branch · codex/lead-design.** The OmniKit preview at `16cdc69` is followed by the [Rust discovery workflow](LEAD-DISCOVERY.md). Review the IPC capabilities and test on isolated service state. The pre-run SwiftUI controls remain a separate assignment. Keep `codex/native-integration` at `289f5ca` for P15C.
 
 **Core follow-up · codex/lead-design.** [Thread continuity, passive CLI routing and opt-in worker questions](LEAD-CONTINUITY.md) extend `7fabf3c`. Keep private state separate from the P15C worktree. The desktop agent needs the new per-method checks, cursor handling and question controls before these features are available in SwiftUI.
