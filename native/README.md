@@ -4,7 +4,7 @@ Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
-[P15A and P15B](P15.md) passed on the release Core and Swift adapter. The [P15C offline application test](plans/P15C-full-application.md) remains separate from the [P16 Core rehearsal](P16.md). See the [operator guide](RELEASE.md) for release checks and rollback and the [support guide](SUPPORT.md) for the offline soak and filtered diagnostics.
+[P15A and P15B](P15.md) passed on the release Core and Swift adapter. See [P15C desktop evidence](P15C.md) and the [SwiftUI handoff](SWIFTUI-INTEGRATION.md). The [P16 Core rehearsal](P16.md) covers the prior binary. See the [operator guide](RELEASE.md) for release checks and rollback and the [support guide](SUPPORT.md) for the offline soak and filtered diagnostics.
 
 [P14 Project memory](P14.md) adds reviewed project notes, explicit Lead selections, summary drafts and prompt budgets. **Before starting this release on an existing store**, follow the [SQLite v3 backup and restore instructions](P14.md#upgrade-and-restore). The upgrade runs at daemon startup.
 

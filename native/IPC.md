@@ -18,6 +18,31 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 If neither the final write nor the interruption record can commit, health adds `"restart_required":true`. Missing means no such signal. Core refuses new execution slots, including recovery children. Existing receipts can still replay. Allow outstanding work to drain, resolve the storage issue and restart the service from the terminal. Recheck history and recovery eligibility. Never automatically retry a prompt or infer completion from a zero running count.
 
+### Terminal error codes
+
+`v1.run` and `v1.snapshot.run` can include the same optional `error_code` string. The existing `error` message remains available. Display localized text from the code. For an absent or unfamiliar code, show a generic message appropriate to the status and keep technical details behind an explicit action. Never infer authorization to retry, reassign or recover from a code. Consult the current gate and recovery status.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `service_interrupted` | `interrupted` | The service reopened an unfinished run. Review history before any explicit recovery. |
+| `settlement_failed` | `interrupted` | Saving the final result failed. The interruption itself was recorded. |
+| `quota_exhausted` | `failed` | A required CLI hit its limit or the affected task ran out of permitted executors after a quota failure. Inspect `v1.quota` for any known reset. |
+| `no_authorized_worker` | `failed` | No eligible executor remains for a required task. Check grants and team configuration. |
+| `recovery_exhausted` | `failed` | The worker recovery revision budget was consumed. |
+| `auth_required` | `failed` | A required CLI rejected sign-in. Show the affected executor from task attempts where available. Sign in outside the app before considering a manual retry. |
+
+SQLite v3 stores the terminal message. Core derives the optional field on read from known terminal forms, including existing records. Unknown errors and other statuses omit it. This projection never scans old task attempts to infer the final outcome. A successful run can contain earlier quota failures. No schema migration, additional event or cursor change is required.
+
+A refused `v1.start` or `v1.recover` due to execution capacity can also include `error.data.reason`. This is a JSON-RPC error, independent of a stored run's `error_code`. Preserve the existing numeric `code` and `message`.
+
+```json
+{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"Service is busy","data":{"reason":"restart_required"}}}
+```
+
+- `service_busy` means all slots are occupied. Wait for capacity and request a fresh user decision.
+- `restart_required` means the service could not record a final write or its interruption. Refresh health and follow [service recovery](#service-health-and-final-writes). A previously committed receipt can still replay. An unrelated refusal need not carry a reason.
+- Older Core versions can omit `data`. Ignore unknown data fields and reason strings. Refresh health after a refusal or reconnect instead of relying solely on connection-time counters.
+
 ## Wire format
 
 One JSON-RPC 2.0 request per connection to `<home>/core.sock`. Send a UTF-8 JSON object on one line with a final LF. Read one response line. Limits including LF are 256 KiB inbound and 4 MiB outbound. Always send object params and a signed integer ID or a string ID up to 128 bytes. Batch requests and notifications are unsupported.
@@ -72,7 +97,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | history | before?, project?, limit? | Runs in descending ID order. Each has id, project, status, phase, started, finished, rehearsal, mode, parent, through_seq and a goal excerpt |
 | timeline | id, after?, through?, limit? | Filtered run activity with a stable upper bound and cursor, including role and task recovery |
 | providers | id? | CLI versions plus observed outcomes from the selected run. Omit id for discovery only |
-| run | id | All job fields plus id, status, phase, started, finished, output and error. The last three may be null |
+| run | id | All job fields plus id, status, phase, started, finished, output and error. The last three may be null. Optional [error_code](#terminal-error-codes) |
 | graph | id | Coordinated run status, current attempt, tasks, shared_files and workspace_digest |
 | snapshot | id | Consistent `{run, graph, through_seq, roles}` as of one SQLite read transaction. Graph is null outside coordinate mode |
 | events | id, after?, through? | Up to eight rows ordered by seq in the interval `after < seq <= through`. Defaults are zero and the largest signed 64-bit integer |
@@ -163,7 +188,7 @@ Call `v1.graph` with `{"id":3}` to reload the current state from events. See the
 The optional worker array field `fallback_workers` lists unique names of other CLI workers with matching permission. It explicitly authorizes receiving the owner's task inputs. The owner retains the file grants and canonical proposal. Prompt workers without skills can also delegate to other prompt workers. Lead and reviewer roles cannot be fallbacks. All connections must remain CLI.
 
 - For new workspaces, `workspace_opened.base` binds source, test and build inputs. A same-team retry of an incomplete initial workspace may emit `plan_restored` before the Lead plan. The opening event then includes a `restored` map of task IDs to authorized executor and checkpoint digest. Restart alone never dispatches work.
-- The event actor for task execution is the executor. `task_failed.reason` is a short category such as `quota`, `timeout`, `invalid_output` or `worker_error`. Core emits `replan_requested` when a decision is possible. The Lead's validated `graph_revised` contains `revision`, `retries_remaining` and `changes`. Each change gives a pending task ID, a worker to execute it and optionally replacement dependencies. Refresh `v1.graph` to obtain updated wave numbers. Revisions start at zero and are capped at two per run.
+- The event actor for task execution is the executor. `task_failed.reason` is a short category such as `quota`, `timeout`, `invalid_output`, `auth_required` or `worker_error`. `auth_required` means the executor's CLI rejected its sign-in; Core then stops recovery without a replan and fails the run with `Check CLI sign-in for <providers>, then retry the run`. Core emits `replan_requested` when a decision is possible. The Lead's validated `graph_revised` contains `revision`, `retries_remaining` and `changes`. Each change gives a pending task ID, a worker to execute it and optionally replacement dependencies. Refresh `v1.graph` to obtain updated wave numbers. Revisions start at zero and are capped at two per run.
 - After a failed build, failed test or NEEDS_FIX, `correction_plan.redo` lists the root tasks to rerun. Descendants also rerun. The workspace attempt count is separate from the recovery revision.
 - `task_completed.checkpoint` contains the original submission and a key derived from its inputs. Treat it as private source. `task_reused` identifies a checkpoint loaded before a fresh merge. Never treat it as test or approval evidence.
 - New graph views include `revision`, `retries_remaining`, `exhausted_providers` and per-task `executor`, `task_attempt` and `reused` after workspace opening. For legacy records, use `worker` as executor and false for reuse. Leave missing counters unknown. Task owners and the original assignment messages remain stable across revisions.

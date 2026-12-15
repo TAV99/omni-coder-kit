@@ -63,6 +63,73 @@ pub(crate) const MAX_EVENT_BYTES: usize = 65536;
 const INTERRUPTED: &str =
     "Service stopped before the previous run finished. Review the activity before retrying.";
 
+const SETTLEMENT_FAILED: &str =
+    "Could not persist the final result. Review activity before recovery.";
+
+// Schema v3 stores only a terminal message. Match Core-owned forms, including
+// old journals, without searching arbitrary diagnostics for provider keywords.
+fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
+    match (status, error) {
+        ("interrupted", INTERRUPTED) => return Some("service_interrupted"),
+        ("interrupted", SETTLEMENT_FAILED) => return Some("settlement_failed"),
+        ("failed", _) => (),
+        _ => return None,
+    }
+    if let Some((role, cause)) = error.split_once(" failed: ")
+        && label(role)
+    {
+        return match cause {
+            "Check CLI sign-in" => Some("auth_required"),
+            "CLI usage limit reached"
+            | "CLI usage limit reached earlier in this run"
+            | "CLI usage limit reached. Check the account reset time"
+            | "Codex CLI usage limit reached"
+            | "AGY CLI usage limit reached"
+            | "Claude CLI usage limit reached. Check the account reset time"
+            | "Provider quota or rate limit reached" => Some("quota_exhausted"),
+            _ => None,
+        };
+    }
+    // Graph::execute appends the final wave's task IDs and failure reasons.
+    // Earlier recovered failures are not the cause of the terminal state.
+    let (cause, failures) = error.strip_suffix(')')?.split_once(" (")?;
+    let failures: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(failures).ok()?;
+    if failures.is_empty() {
+        return None;
+    }
+    if cause == "Worker recovery budget exhausted" {
+        return Some("recovery_exhausted");
+    }
+    if cause.starts_with("Check CLI sign-in for ")
+        && cause.ends_with(", then retry the run")
+        && failures.values().any(|reason| reason == "auth_required")
+    {
+        return Some("auth_required");
+    }
+    let task = cause.strip_prefix("No authorized CLI worker available for ")?;
+    if !label(task) {
+        return None;
+    }
+    Some(
+        if failures.get(task).is_some_and(|reason| reason == "quota") {
+            "quota_exhausted"
+        } else {
+            "no_authorized_worker"
+        },
+    )
+}
+
+#[derive(Debug)]
+pub(crate) struct NoCapacity;
+
+impl std::fmt::Display for NoCapacity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Service is busy")
+    }
+}
+impl std::error::Error for NoCapacity {}
+
 // Replay the authoritative assignments, proposals and decision inside the
 // settlement transaction. Never use the phase name as proof of review.
 pub(crate) fn reviewed_output(
@@ -437,7 +504,7 @@ impl Store {
             );
             return Ok(Started::Existing(id));
         }
-        ensure!(capacity, "Service is busy");
+        ensure!(capacity, NoCapacity);
         ensure!(
             !job.goal.trim().is_empty() && job.goal.len() <= 8192 && !job.goal.contains('\0'),
             "Goal must contain 1–8192 bytes of text"
@@ -627,7 +694,7 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let message = "Could not persist the final result. Review activity before recovery.";
+        let message = SETTLEMENT_FAILED;
         if tx.execute(
             "UPDATE runs SET status='interrupted',error=?2,finished=unixepoch()
             WHERE id=?1 AND status IN ('running','paused','cancelling')",
@@ -736,6 +803,11 @@ impl Store {
         for field in ["status", "phase", "output", "error"] {
             value[field] = json!(r.get::<_, Option<String>>(field)?);
         }
+        if let (Some(status), Some(error)) = (value["status"].as_str(), value["error"].as_str())
+            && let Some(code) = run_error_code(status, error)
+        {
+            value["error_code"] = json!(code);
+        }
         for field in ["started", "finished"] {
             value[field] = json!(r.get::<_, Option<i64>>(field)?);
         }
@@ -840,6 +912,51 @@ impl Store {
 mod tests {
     use super::*;
     use crate::default_team;
+
+    #[test]
+    fn terminal_codes_only_match_known_core_forms() {
+        for (message, expected) in [
+            ("Review failed: Check CLI sign-in", "auth_required"),
+            ("Lead failed: CLI usage limit reached", "quota_exhausted"),
+            (
+                "Lead failed: Codex CLI usage limit reached",
+                "quota_exhausted",
+            ),
+            (
+                "Lead failed: AGY CLI usage limit reached",
+                "quota_exhausted",
+            ),
+            (
+                "Lead failed: Claude CLI usage limit reached. Check the account reset time",
+                "quota_exhausted",
+            ),
+            (
+                r#"No authorized CLI worker available for b ({"a":"quota"})"#,
+                "no_authorized_worker",
+            ),
+            (
+                r#"Worker recovery budget exhausted ({"a":"timeout"})"#,
+                "recovery_exhausted",
+            ),
+        ] {
+            assert_eq!(
+                run_error_code("failed", message),
+                Some(expected),
+                "{message}"
+            );
+            assert_eq!(run_error_code("cancelled", message), None);
+        }
+        for message in [
+            "Unrelated report: quota exceeded",
+            "Tests failed: something about Check CLI sign-in",
+            "No authorized CLI worker available for b (not json)",
+            r#"Check CLI sign-in for claude, then retry the run ({"b":"quota"})"#,
+            "Provider emitted invalid data",
+            INTERRUPTED,
+        ] {
+            assert_eq!(run_error_code("failed", message), None);
+        }
+    }
 
     fn proposed_run(db: &mut Store, project: &Path, key: &str) -> i64 {
         let Started::New(launch) = db

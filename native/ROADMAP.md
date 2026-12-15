@@ -28,11 +28,11 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 
 ## Remaining sequence after P15B
 
-The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria](plans/P15C-full-application.md). The desktop agent can start offline application testing. See the [P15 overview](plans/P15-e2e-testing.md), [architecture](ARCHITECTURE.md) and [IPC contract](IPC.md).
+The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria](plans/P15C-full-application.md). The UI owner recorded [offline and live results](P15C.md). The [next UI handoff](SWIFTUI-INTEGRATION.md) targets the integrated build. See the [P15 overview](plans/P15-e2e-testing.md), [architecture](ARCHITECTURE.md) and [IPC contract](IPC.md).
 
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
-| [P15C](plans/P15C-full-application.md) | Full application E2E | Ready for the offline macOS journey and accessibility checks. Live CLI testing needs separate authorization. |
+| [P15C](plans/P15C-full-application.md) | Full application E2E | Two bounded live routes passed on the baseline. Offline cases, accessibility and the integrated desktop retest remain open. Further live use requires separate authorization. |
 | [P16](plans/P16-production-readiness.md) | Production Readiness | [Core preparation](P16.md) includes offline verification, rollback, privacy, [soak and diagnostics](SUPPORT.md) on arm64. Desktop upgrade, distribution checks and release approval remain open. |
 
 ### How to advance a phase

@@ -86,7 +86,7 @@ A CLI-only interactive team has one Lead, one to four workers and an independent
 
 ## Proposed decisions for P8–P16
 
-**Status · P8–P14 delivered, [P15A and P15B verified](P15.md#p15b-adapter-results), P15C and P16 pending.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
+**Status · P8–P14 delivered, [P15A and P15B verified](P15.md#p15b-adapter-results), [P15C partial](P15C.md), P16 distribution pending.** The roadmap order is agreed. Protocol names, limits, migrations and algorithms below remain design choices until implemented and verified. Each plan gives the user flow, file-level tasks, examples, failure tests and a separate SwiftUI brief.
 
 | Phase and decision | Reason and trade-off | Proof required |
 | --- | --- | --- |

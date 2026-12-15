@@ -604,3 +604,38 @@ fn p13_replan_replay_revalidates_evidence() -> Result<()> {
     assert_eq!(log.view(1, "running")["graph_version"], 2);
     Ok(())
 }
+
+#[test]
+fn signed_out_worker_stops_recovery_and_names_the_cli() {
+    let team = crate::default_team();
+    let (result, log) = exercise(&team, &AtomicBool::new(false), &|a, p| {
+        assert_ne!(a.role, "lead", "a signed-out CLI must not trigger a replan");
+        if p.contains("\"id\":\"b\"") {
+            bail!("Check CLI sign-in")
+        }
+        Ok(json!({"summary":"first done PRIVATE","files":[]}).to_string())
+    });
+    let error = result.err().expect("signed-out run must fail").to_string();
+    assert!(
+        error.starts_with("Check CLI sign-in for agy, then retry the run"),
+        "{error}"
+    );
+    assert!(error.contains("\"b\":\"auth_required\""), "{error}");
+    let failure = log
+        .iter()
+        .find(|e| e.2 == "task_failed")
+        .expect("task_failed");
+    assert_eq!(failure.1, "Frontend");
+    assert_eq!(
+        failure.3,
+        json!({"id":"b","reason":"auth_required"}).to_string()
+    );
+    assert!(
+        !log.iter()
+            .any(|e| e.2 == "replan_requested" || e.2 == "graph_revised")
+    );
+    assert!(!log.iter().any(|e| e.2 == "workspace_merged"));
+    assert!(!error.contains("PRIVATE"));
+    let tracker = replay(&team, &log).unwrap();
+    assert_eq!(tracker.view(1, "failed")["retries_remaining"], 2);
+}

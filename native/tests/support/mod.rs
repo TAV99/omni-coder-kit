@@ -120,7 +120,7 @@ impl Fixture {
         }
     }
 
-    fn preflight(&self) -> Result<()> {
+    pub(super) fn preflight(&self) -> Result<()> {
         for name in ["codex", "claude", "agy"] {
             let path = self.home.join(".local/bin").join(name);
             ensure!(

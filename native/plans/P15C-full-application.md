@@ -1,6 +1,6 @@
 # P15C · Full macOS application E2E
 
-**Ready for offline testing · 2026-12-14.** SwiftUI supports P0–P14. [P15A and P15B passed](../P15.md#p15b-adapter-results) for Core `e2e2ac6` and OmniKit `166f8ea`. The desktop agent owns this phase. The application journey is pending.
+**2026-12-15 · Partial offline coverage.** [Reconciled results](../P15C.md) include two bounded live successes on the baseline and the LF2 follow-up. The checklist below requires confirmation on the integrated app. The [current UI handoff](../SWIFTUI-INTEGRATION.md) supersedes the original entry prompt.
 
 ## User journey
 
@@ -12,7 +12,7 @@
 
 ## Live verification · separate authorization required
 
-- [ ] With explicit live-run authorization, repeat a bounded happy path on signed-in CLIs using a disposable project. Record provider versions and observations separately. Keep quota faults synthetic. No paid API, integration, push or publication.
+- [x] The UI owner recorded two bounded happy paths on signed-in CLIs using a disposable project. [Versions, results and exclusions](../P15C.md#live-cli-evidence) apply to the earlier build. Keep quota faults synthetic. No further live action without explicit authorization.
 
 ## SwiftUI agent prompt
 

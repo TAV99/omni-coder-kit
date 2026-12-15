@@ -1,8 +1,8 @@
 # Omni Native Core handoff · 2026-12-15
 
-**Reliability worktree only.** [P16 Core preparation](P16.md) verified release identity, a two-binary rollback and private data handling on macOS arm64. Preserve the [P15C baseline](P15.md) while the desktop owner tests. A candidate change requires matching P15B and application evidence. Distribution is blocked. See [RELEASE.md](RELEASE.md) for the isolated commands and offline prerequisites. [SUPPORT.md](SUPPORT.md) covers the single-daemon soak and privacy-filtered report. The optional health check requires explicit service and executable paths.
+**Integration branch · codex/native-integration.** The branch starts at `28d941b` with the LF2 Core correction from `7d4ded5` and the app and presentation contract from `ba48c66`. Keep the source worktrees separate. Read [the reconciled P15C report](P15C.md) and [SwiftUI brief](SWIFTUI-INTEGRATION.md). The desktop owner reported two bounded live successes on the previous build. The new build still needs offline app and accessibility checks.
 
-**Next milestone · P15C offline.** The desktop agent can use the [offline application prompt](plans/P15C-full-application.md#swiftui-agent-prompt) with the [verified builds](P15.md#p15b-adapter-results). Exercise the built app with a disposable Rust daemon and offline CLI doubles. GUI, accessibility and live results remain open. Live provider prompts require separate approval.
+**New Core behavior.** Read [terminal error codes and service refusals](IPC.md#terminal-error-codes). Test the `p08-multiple` and `p15-auth` goals with CLI doubles only. [Release checks](P16.md) and [support pins](SUPPORT.md) cover the previous candidate. Preserve them until a new build has independently reviewed evidence. No release approval.
 
 **P15B complete.** Core `e2e2ac6` and OmniKit `166f8ea` matched ten scenarios across 39 passing tests in each of two strict runs. Swift verified the delivery receipt and stale base refusal. The second window refreshes its recovery action even when the parent cursor stays unchanged. Use the [contract runner](DESKTOP.md#offline-contract-check) to repeat the comparison after relevant changes.
 

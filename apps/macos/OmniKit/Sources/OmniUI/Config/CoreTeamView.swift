@@ -1,0 +1,291 @@
+import OmniCore
+import SwiftUI
+
+/// Saved presets on the Rust Core. Saving affects future runs only; a running job keeps its snapshot.
+struct CoreTeamView: View {
+    let workspace: WorkspaceModel
+    @Binding var selection: String?
+    @State private var name = ""
+    @State private var team: [CoreIPC.Agent] = []
+    @State private var saved: [CoreIPC.Agent] = []
+    @State private var status: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Preset", selection: $selection) {
+                    Text("Preset mới").tag(String?.none)
+                    ForEach(workspace.teams, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                TextField("Tên preset", text: $name)
+                    .disabled(selection != nil)
+                if let facts = workspace.model.desktop?.facts, facts.isActive {
+                    Label("Run #\(workspace.model.run?.id ?? "") đang chạy với đội đã chụp lúc tạo. Lưu ở đây chỉ áp dụng cho run mới.",
+                          systemImage: "lock")
+                        .font(.callout).foregroundStyle(Palette.secondaryText)
+                }
+            }
+            ForEach(Array(team.enumerated()), id: \.offset) { index, agent in
+                Section {
+                    AgentEditor(agent: agentBinding(index, shown: agent))
+                    Button("Bỏ \(agent.name)", role: .destructive) {
+                        if team.indices.contains(index) { team.remove(at: index) }
+                    }
+                }
+            }
+            Section {
+                Button("Thêm agent") {
+                    team.append(CoreIPC.Agent(name: "Worker\(team.count + 1)", role: .worker, provider: .claude))
+                }
+                ForEach(problems, id: \.self) { Label($0, systemImage: "exclamationmark.circle").foregroundStyle(Tone.error.text) }
+                if let status { Text(status).font(.callout).foregroundStyle(Palette.secondaryText) }
+                if let error = workspace.readError { Text(error).font(.callout).foregroundStyle(Tone.error.text) }
+            } footer: {
+                Text("Chỉ kết nối CLI. Model là tên cấu hình cho CLI; Omni không kiểm tra model có sẵn hay hạn mức.")
+                    .foregroundStyle(Palette.secondaryText)
+            }
+        }
+        .formStyle(.grouped)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Lưu preset") { Task { await save() } }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(!problems.isEmpty || team == saved && selection != nil)
+            }
+        }
+        .task(id: selection) { await load() }
+    }
+
+    /// Core repeats these checks; the editor keeps invalid input so it can be fixed.
+    private var problems: [String] {
+        var issues: [String] = []
+        let preset = (selection ?? name).trimmingCharacters(in: .whitespaces)
+        if !Self.validName(preset) { issues.append("Tên preset: chữ, số, khoảng trắng giữa, gạch ngang, gạch dưới; tối đa 80 byte.") }
+        let names = team.map { $0.name.lowercased() }
+        if team.contains(where: { !Self.validName($0.name) }) { issues.append("Tên agent không hợp lệ.") }
+        if Set(names).count != names.count || names.contains("core") { issues.append("Tên agent phải khác nhau và không dùng “Core”.") }
+        if team.filter({ $0.role == .lead }).count != 1 { issues.append("Cần đúng một Lead.") }
+        if !team.contains(where: { $0.role == .reviewer }) { issues.append("Cần một reviewer.") }
+        if !team.contains(where: { $0.role == .worker }) { issues.append("Cần ít nhất một worker.") }
+        if let agent = team.first(where: { !$0.pinsMatchSkills }) {
+            issues.append("Skill đã ghim của \(agent.name) không khớp danh sách skill. Ghim lại bằng lệnh pin-skills trong terminal.")
+        }
+        return issues
+    }
+
+    /// A removed row may still be read once while SwiftUI tears it down; it then shows its last value.
+    private func agentBinding(_ index: Int, shown: CoreIPC.Agent) -> Binding<CoreIPC.Agent> {
+        Binding { team.indices.contains(index) ? team[index] : shown } set: {
+            if team.indices.contains(index) { team[index] = $0 }
+        }
+    }
+
+    static func validName(_ text: String) -> Bool {
+        !text.isEmpty && text.utf8.count <= 80 && text == text.trimmingCharacters(in: .whitespaces)
+            && text.allSatisfy { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" || $0 == "_" }
+    }
+
+    private func load() async {
+        status = nil
+        guard let selection else {
+            name = ""
+            team = [CoreIPC.Agent(name: "Lead", role: .lead, provider: .codex),
+                    CoreIPC.Agent(name: "Worker", role: .worker, provider: .claude),
+                    CoreIPC.Agent(name: "Reviewer", role: .reviewer, provider: .codex)]
+            saved = []
+            return
+        }
+        name = selection
+        team = await workspace.team(named: selection) ?? []
+        saved = team
+    }
+
+    private func save() async {
+        let preset = (selection ?? name).trimmingCharacters(in: .whitespaces)
+        if await workspace.saveTeam(preset, team: team) {
+            saved = team
+            selection = preset
+            status = "Đã lưu \(preset). Run mới sẽ dùng đội này."
+        }
+    }
+}
+
+/// One agent of a preset. Provider is always a local CLI; no paid API switch exists.
+struct AgentEditor: View {
+    @Binding var agent: CoreIPC.Agent
+
+    var body: some View {
+        TextField("Tên", text: $agent.name)
+        Picker("Vai trò", selection: $agent.role) {
+            ForEach([CoreIPC.Role.lead, .worker, .reviewer], id: \.self) { Text($0.title).tag($0) }
+        }
+        .onChange(of: agent.role) { _, role in
+            // Only the Lead and reviewer take CLI routes; workers use worker fallbacks.
+            if role == .worker { agent.fallbackClis = nil } else { agent.fallbackWorkers = nil }
+        }
+        Picker("CLI", selection: $agent.provider) {
+            ForEach(Runtime.allCases, id: \.self) { Text($0.displayName).tag($0) }
+        }
+        .onChange(of: agent.provider) { _, provider in
+            // Routes must differ from the primary CLI.
+            agent.fallbackClis?.removeAll { $0.provider == provider }
+            if agent.fallbackClis?.isEmpty == true { agent.fallbackClis = nil }
+        }
+        Picker("Quyền", selection: $agent.permission) {
+            ForEach([CoreIPC.Permission.prompt, .read, .propose, .edit], id: \.self) { Text($0.title).tag($0) }
+        }
+        .disabled(agent.role != .worker)
+        .help(agent.role == .worker ? "" : "Lead và reviewer chỉ trả lời.")
+        optional("Model cấu hình", \.model, prompt: "mặc định của CLI")
+        optional("Tệp chính", \.scope, prompt: "src/app.js", mono: true)
+        optional("Chỉ dẫn", \.instructions, prompt: "không bắt buộc")
+        list("Skills", \.skills)
+        if let pins = agent.skillPins, !pins.isEmpty {
+            LabeledContent("Skill đã ghim") {
+                Text(agent.pinsMatchSkills ? "\(pins.count) skill, kiểm theo SHA-256" : "Không khớp danh sách skill")
+                    .foregroundStyle(agent.pinsMatchSkills ? Palette.secondaryText : Tone.error.text)
+            }
+        }
+        if agent.role == .worker {
+            list("Sửa thêm", \.editFiles, mono: true)
+            list("Tạo mới", \.createFiles, mono: true)
+            list("Dùng chung", \.sharedFiles, mono: true)
+            list("Worker dự phòng", \.fallbackWorkers)
+        } else {
+            fallbackRoutes
+        }
+    }
+
+    /// Ordered CLI routes for this role. Each one receives this role's prompt and material.
+    @ViewBuilder
+    private var fallbackRoutes: some View {
+        let routes = agent.fallbackClis ?? []
+        LabeledContent("CLI dự phòng") {
+            VStack(alignment: .trailing, spacing: 2) {
+                ForEach(Runtime.allCases.filter { $0 != agent.provider }, id: \.self) { provider in
+                    let index = routes.firstIndex { $0.provider == provider }
+                    Toggle(isOn: Binding {
+                        index != nil
+                    } set: { on in
+                        var next = agent.fallbackClis ?? []
+                        if on { next.append(CoreIPC.FallbackCLI(provider: provider, model: nil)) }
+                        else { next.removeAll { $0.provider == provider } }
+                        agent.fallbackClis = next.isEmpty ? nil : next
+                    }) {
+                        Text("\(index.map { "\($0 + 1). " } ?? "")\(provider.displayName)\(index.flatMap { routes[$0].model }.map { " · \($0)" } ?? "")")
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+        }
+        if !routes.isEmpty {
+            Text("Theo thứ tự đã chọn, chỉ khi CLI trước lỗi. Mỗi CLI ở đây nhận prompt và dữ liệu của vai trò này.")
+                .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    private func optional(_ title: String, _ path: WritableKeyPath<CoreIPC.Agent, String?>, prompt: String, mono: Bool = false) -> some View {
+        LabeledContent(title) {
+            TextField(title, text: Binding { agent[keyPath: path] ?? "" } set: { agent[keyPath: path] = $0.isEmpty ? nil : $0 },
+                      prompt: Text(prompt))
+                .labelsHidden()
+                .monospaced(mono)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func list(_ title: String, _ path: WritableKeyPath<CoreIPC.Agent, [String]?>, mono: Bool = false) -> some View {
+        LabeledContent(title) {
+            TextField(title, text: Binding {
+                (agent[keyPath: path] ?? []).joined(separator: ", ")
+            } set: { text in
+                let items = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                agent[keyPath: path] = items.isEmpty ? nil : items
+            }, prompt: Text("cách nhau bằng dấu phẩy"))
+            .labelsHidden()
+            .monospaced(mono)
+            .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+/// What Core's probe can prove: the CLI printed a version. Login, models and quota stay unknown.
+struct CoreProvidersView: View {
+    let workspace: WorkspaceModel
+
+    /// Core's probe notes are English; the known ones get a Vietnamese line,
+    /// and the common "detected" note is dropped because the footnote says it.
+    static func detail(_ text: String) -> String? {
+        switch text.trimmingCharacters(in: .whitespaces) {
+        case "": nil
+        case "CLI detected. Login and quota unchecked.": nil
+        default: text
+        }
+    }
+
+    /// What one run observed. Nothing here is inferred from a version or a single success.
+    static func observed(_ report: CoreIPC.ProviderReport, run: Int64?) -> String {
+        guard run != nil else { return "Đăng nhập và hạn mức: chưa rõ" }
+        let auth = switch report.auth {
+        case "sign_in_required": "cần đăng nhập"
+        case "response_observed": "đã thấy phản hồi"
+        default: "chưa rõ"
+        }
+        let quota = report.quota == "exhausted" ? "hết trong run này" : "chưa rõ"
+        let calls = report.observations.map { "\($0) lượt gọi" } ?? "chưa gọi"
+        let model = report.lastModel.map { $0.isEmpty ? "model mặc định" : $0 }.map { " · \($0)" } ?? ""
+        return "Đăng nhập: \(auth) · hạn mức: \(quota) · \(calls)\(model)"
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                if let providers = workspace.providers {
+                    ForEach(providers, id: \.provider) { provider in
+                        LabeledContent {
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(provider.available ? provider.version : "Không tìm thấy").monospaced(provider.available)
+                                if let detail = Self.detail(provider.detail) {
+                                    Text(detail).font(.callout).foregroundStyle(Palette.secondaryText).lineLimit(2)
+                                }
+                                if let report = workspace.reports?[provider.provider] {
+                                    Text(Self.observed(report, run: workspace.reportsRun))
+                                        .font(.callout)
+                                        .foregroundStyle(report.quota == "exhausted" || report.auth == "sign_in_required"
+                                                         ? Tone.attention.text : Palette.secondaryText)
+                                        .multilineTextAlignment(.trailing)
+                                }
+                            }
+                        } label: {
+                            Label {
+                                Text(provider.provider.displayName)
+                            } icon: {
+                                Image(systemName: provider.available ? "checkmark.circle.fill" : "xmark.circle")
+                                    .foregroundStyle(provider.available ? Tone.evidence.mark : Tone.error.mark)
+                            }
+                        }
+                    }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            } header: {
+                Text("CLI trên máy này")
+            } footer: {
+                Text(workspace.reportsRun == nil
+                     ? "“Có” nghĩa là CLI in ra phiên bản. Đăng nhập, model có sẵn và hạn mức: không rõ. Không có API trả phí."
+                     : "“Có” nghĩa là CLI in ra phiên bản. Đăng nhập và hạn mức chỉ là điều run #\(workspace.reportsRun!) quan sát được, không phải số dư hay giờ hồi. Không có API trả phí.")
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            if let error = workspace.readError {
+                Section { Text(error).foregroundStyle(Tone.error.text) }
+            }
+        }
+        .formStyle(.grouped)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Kiểm tra lại", systemImage: "arrow.clockwise") { Task { await workspace.probe() } }
+            }
+        }
+        .task { if workspace.providers == nil { await workspace.probe() } }
+    }
+}

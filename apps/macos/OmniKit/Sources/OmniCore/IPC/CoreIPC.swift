@@ -1,0 +1,269 @@
+import Darwin
+import Foundation
+
+/// Wire types for native/IPC.md. Mock-only presentation types never cross the socket.
+public enum CoreIPC {
+    public struct Health: Decodable, Sendable {
+        public let `protocol`: Int
+        public let pid, running: Int
+        public let version: String
+        public let methods: [String]?
+        public func supports(_ method: String) -> Bool {
+            self.protocol == 1 && methods?.contains(method) == true
+        }
+    }
+
+    public struct Provider: Decodable, Sendable {
+        public let provider: Runtime
+        public let version, detail: String
+        /// The binary printed a version. Login, models and quota remain unknown.
+        public let available: Bool
+    }
+
+    public enum Role: String, Codable, Sendable { case lead, worker, reviewer }
+    public enum Permission: String, Codable, Sendable { case prompt, read, propose, edit }
+
+    public struct Agent: Codable, Sendable, Equatable {
+        public var name: String
+        public var role: Role
+        public var provider: Runtime
+        public var permission: Permission
+        public let connection: String
+        public var model, scope, instructions: String?
+        public var editFiles, createFiles, sharedFiles, fallbackWorkers, skills: [String]?
+        /// Ordered CLI routes for a Lead or reviewer (IPC P1). Carried through untouched.
+        public var fallbackClis: [FallbackCLI]?
+        /// Skill name to SHA-256 of its exact bytes (IPC P2). Carried through untouched;
+        /// the app never computes or replaces a pin.
+        public var skillPins: [String: String]?
+
+        /// Core rejects a partial pin map, so an edited skill list must be pinned again
+        /// in the terminal before it can be saved or submitted.
+        public var pinsMatchSkills: Bool {
+            guard let pins = skillPins, !pins.isEmpty else { return true }
+            return Set(pins.keys.map { $0.lowercased() }) == Set((skills ?? []).map { $0.lowercased() })
+        }
+
+        public init(name: String, role: Role, provider: Runtime, permission: Permission = .prompt) {
+            self.name = name
+            self.role = role
+            self.provider = provider
+            self.permission = permission
+            connection = "cli"
+        }
+    }
+
+    public struct FallbackCLI: Codable, Sendable, Equatable {
+        public var provider: Runtime
+        public var model: String?
+
+        public init(provider: Runtime, model: String? = nil) {
+            self.provider = provider
+            self.model = model
+        }
+    }
+
+    static func requireCLI(_ team: [Agent]) throws {
+        guard team.allSatisfy({ $0.connection == "cli" }) else { throw IPCError.cliOnly }
+    }
+
+    public enum Mode: Equatable, Sendable {
+        case rehearse, live, develop(test: String), coordinate(test: String)
+    }
+
+    /// Keep this value and its key intact if the submission response is lost.
+    public struct Job: Encodable, Sendable {
+        public let key, project, goal: String
+        public let team: [Agent]
+        public let rehearsal, coordinated: Bool
+        public let test: String?
+        public let allowPaid = false
+        public let interactive, manualRecovery: Bool?
+        /// P8: lets the Lead ask typed questions before planning. Omitted when false.
+        public let interactiveQuestions: Bool?
+        /// P12: the Lead may ask for read-only local lookups while planning. Omitted when false.
+        public let localTools: Bool?
+        /// P13: the Lead may restructure unfinished tasks between waves after review. Omitted when false.
+        public let structuralReplans: Bool?
+        /// P14: exact reviewed note versions for the Lead, in priority order. Omitted when empty.
+        public let leadNotes: [NoteRef]?
+        public let parent: Int64?
+        public let shareHandoff: Bool
+
+        public init(key: String, project: URL, goal: String, team: [Agent], mode: Mode,
+                    parent: Int64? = nil, shareHandoff: Bool = false,
+                    interactive: Bool = false, manualRecovery: Bool = false,
+                    interactiveQuestions: Bool = false, localTools: Bool = false,
+                    structuralReplans: Bool = false, leadNotes: [NoteRef] = []) throws {
+            try CoreIPC.requireCLI(team)
+            guard project.isFileURL, !shareHandoff || parent != nil, !interactiveQuestions || interactive,
+                  !localTools || (interactive && mode != .rehearse) else {
+                throw IPCError.invalidRequest
+            }
+            if structuralReplans {
+                guard interactive, case .coordinate = mode else { throw IPCError.invalidRequest }
+            }
+            self.structuralReplans = structuralReplans ? true : nil
+            guard leadNotes.isEmpty || (mode != .rehearse && leadNotes.count <= CoreIPC.maxLeadNotes
+                                        && Set(leadNotes.map(\.id)).count == leadNotes.count) else {
+                throw IPCError.invalidRequest
+            }
+            self.leadNotes = leadNotes.isEmpty ? nil : leadNotes
+            self.localTools = localTools ? true : nil
+            self.interactive = interactive ? true : nil
+            self.interactiveQuestions = interactiveQuestions ? true : nil
+            self.manualRecovery = manualRecovery ? true : nil
+            self.key = key
+            // Foundation normalizes /private/tmp to /tmp. Rust compares the
+            // submitted directory against the canonical POSIX path byte for byte.
+            guard let resolved = realpath(project.path, nil) else { throw IPCError.invalidRequest }
+            defer { free(resolved) }
+            self.project = String(cString: resolved)
+            self.goal = goal
+            self.team = team
+            self.parent = parent
+            self.shareHandoff = shareHandoff
+            rehearsal = mode == .rehearse
+            switch mode {
+            case .rehearse, .live: coordinated = false; test = nil
+            case .develop(let path): coordinated = false; test = path
+            case .coordinate(let path): coordinated = true; test = path
+            }
+        }
+    }
+
+    public struct Started: Decodable, Sendable {
+        public let id: Int64
+        public let replayed: Bool
+    }
+
+    public struct ControlResult: Decodable, Sendable {
+        public let id: Int64
+        public let status: String
+    }
+
+    public struct Summary: Decodable, Sendable, Identifiable, Equatable {
+        public let id: Int64
+        public let project, status, phase, goal: String
+        public let started: Date
+        public let rehearsal: Bool
+        /// P1 fields; nil from an older Core.
+        public let mode: String?
+        public let parent: Int64?
+        public let finished: Date?
+        public let throughSeq: Int64?
+    }
+
+    public struct Run: Decodable, Sendable, Identifiable {
+        public let id: Int64
+        public let key, project, goal, status, phase: String
+        public let started: Date
+        public let finished: Date?
+        public let output, error, test: String?
+        public let parent: Int64?
+        public let team: [Agent]
+        public let rehearsal: Bool
+        public let coordinated, shareHandoff, allowPaid, interactive, manualRecovery, interactiveQuestions: Bool?
+        /// P12: the submitted local tools flag. Nil from an older Core.
+        public let localTools: Bool?
+        /// P13: the submitted structural replanning flag.
+        public let structuralReplans: Bool?
+        /// P14: the frozen note references, in priority order.
+        public let leadNotes: [NoteRef]?
+
+        public var mode: Mode {
+            if rehearsal { return .rehearse }
+            guard let test else { return .live }
+            return coordinated == true ? .coordinate(test: test) : .develop(test: test)
+        }
+
+        public var reviewer: Agent? { team.first { $0.role == .reviewer } }
+    }
+
+    public struct Snapshot: Decodable, Sendable {
+        public let run: Run
+        public let graph: Graph?
+        public let throughSeq: Int64
+        public let gate: Gate?
+        public let turns: [Turn]?
+        public let chatOpen: Bool?
+        /// The CLI currently serving the Lead and reviewer (P1).
+        public let roles: Roles?
+        /// Agent name to skill name to SHA-256, as resolved before any model call (P2).
+        public let skillManifest: [String: [String: String]]?
+        /// P10: unstarted task IDs that may be steered now, and whether a request is pending. Advisory.
+        public let steeringTasks: [String]?
+        public let steeringBusy: Bool?
+        /// P13: a structural request may be submitted now. Absent unless the run opted in.
+        public let canProposeReplan: Bool?
+    }
+
+    public struct Graph: Decodable, Sendable {
+        public let id: Int64
+        public let status: String
+        public let attempt: Int
+        public let revision, retriesRemaining: Int?
+        public let exhaustedProviders: [Runtime]?
+        public let tasks: [Node]
+        public let sharedFiles: [String: Overlap]
+        public let workspaceDigest: String?
+        /// Core's own topology (P1). Prefer these over values derived from depends_on.
+        public let edges: [Edge]?
+        public let waves: [Wave]?
+        /// P13: 1 for the first graph, plus one per accepted structural change.
+        public let graphVersion: Int?
+    }
+
+    public struct Overlap: Decodable, Sendable {
+        public let path, first, second, status: String
+        public let digest, method: String?
+    }
+
+    public struct Node: Decodable, Sendable, Identifiable {
+        public let id, worker, task, status: String
+        public let dependsOn, writes: [String]
+        public let wave: Int
+        public let taskAttempt: Int?
+        public let summary, reason: String?
+        /// Unfinished prerequisites, as Core computed them (P1).
+        public let blockedBy: [String]?
+        private let assigned: String?
+        private let restored: Bool?
+        public var executor: String { assigned ?? worker }
+        public var reused: Bool { restored ?? false }
+
+        enum CodingKeys: String, CodingKey {
+            case id, worker, task, status, dependsOn, writes, wave, taskAttempt, summary, reason, blockedBy
+            case assigned = "executor", restored = "reused"
+        }
+    }
+
+    public struct Event: Decodable, Sendable {
+        public let seq: Int64
+        public let at: Date
+        public let phase, agent, kind: String
+        /// Untrusted, possibly private source. Never forward verbatim to the visible log.
+        public let message: String
+    }
+
+    /// The persistent cursor is local to a run. Gaps in global SQLite seq are normal.
+    public struct Cursor: Sendable {
+        public let runID: Int64
+        public private(set) var after: Int64
+
+        public init(runID: Int64, after: Int64 = 0) {
+            self.runID = runID
+            self.after = after
+        }
+
+        public mutating func consume(_ page: [Event], runID: Int64, through: Int64) throws -> [Event] {
+            guard self.runID == runID, after >= 0, through >= after, page.count <= 8,
+                  zip(page, page.dropFirst()).allSatisfy({ $0.seq < $1.seq }),
+                  page.allSatisfy({ $0.seq > 0 && $0.seq <= through })
+            else { throw IPCError.invalidCursor }
+            let fresh = page.filter { $0.seq > after }
+            if let last = fresh.last { after = last.seq }
+            return fresh
+        }
+    }
+}

@@ -378,6 +378,8 @@ impl Graph {
                         "invalid_output"
                     } else if message.ends_with("Provider timed out") {
                         "timeout"
+                    } else if message.ends_with("Check CLI sign-in") {
+                        "auth_required"
                     } else {
                         "worker_error"
                     };

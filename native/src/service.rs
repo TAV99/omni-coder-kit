@@ -693,7 +693,15 @@ fn respond(mut stream: UnixStream, shared: &Shared) -> Result<()> {
         Ok(value) => response["result"] = value,
         Err(e) => {
             response["error"] =
-                json!({"code":code,"message":e.to_string().chars().take(512).collect::<String>()})
+                json!({"code":code,"message":e.to_string().chars().take(512).collect::<String>()});
+            if e.is::<crate::store::NoCapacity>() {
+                let reason = if shared.restart_required.load(Ordering::Acquire) {
+                    "restart_required"
+                } else {
+                    "service_busy"
+                };
+                response["error"]["data"] = json!({"reason":reason});
+            }
         }
     }
     let mut data = serde_json::to_vec(&response)?;

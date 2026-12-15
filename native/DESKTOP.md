@@ -1,5 +1,23 @@
 # macOS desktop connection
 
+## One-command launch
+
+From the integrated checkout on macOS, run `./native/start.sh`. The launcher builds both Release targets locally, starts or reuses the development Core and opens a new OmniNative window. It requires Xcode, Rust with the locked dependencies cached and Python 3.9+. Opening the window does not submit a goal.
+
+The launcher keeps the service in `~/.omni-native-dev/state` and a small JavaScript project in `~/.omni-native-dev/Demo`. It ignores inherited Core home and run selections. Missing demo files and a missing Demo preset are created on startup. Existing files, team edits and history persist across launches.
+
+Press Shift-Command-N and choose **Diễn tập** for an offline rehearsal. For a live trial with Node and signed-in Codex and Claude CLIs on PATH, select **Điều phối**, choose **Demo** and enter `test.js`. The test initially fails by design. Try the goal “Make a.js export 1 and b.js export 2 so their sum equals 3.” Submitting a live goal sends data to the configured providers and can consume quota. Review the plan before approving it.
+
+| Command | Effect |
+| --- | --- |
+| `./native/start.sh --check` | Build and prepare the development Core and demo without opening a window. Leave the service running. |
+| `./native/start.sh --status` | Check the development daemon and show its PID and active run count. |
+| `./native/start.sh --stop` | Ask the idle development daemon to shut down. Existing windows will disconnect. |
+
+Closing the window leaves Core running. Before switching Core builds, finish active work and stop the development daemon from the original checkout. To test the launcher against an isolated home after building, run `/usr/bin/python3 -I -B native/tests/support/launcher_checks.py`.
+
+## Separate checkouts
+
 The app and the Rust service may live in different worktrees. Run these commands in the Rust repository root. The example path matches the design checkout used for P0. Substitute the OmniKit package directory if it moves.
 
 ## Offline contract check

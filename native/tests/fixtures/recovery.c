@@ -80,6 +80,10 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"p15-auth") && strstr(argv[0],"claude") && strstr(prompt,"\"id\":\"b\"")) {
+        puts("{\"type\":\"result\",\"api_error_status\":401,\"is_error\":true,\"result\":\"Failed to authenticate PRIVATE_FIXTURE_MARKER\"}");
+        return 1;
+    }
     if (strstr(prompt,"p15-typescript")) {
         typescript(prompt);
         return 0;
@@ -181,12 +185,15 @@ int main(int argc, char **argv) {
         }
     }
     if (!strstr(prompt, "Omni SDLC") || getenv("OPENAI_API_KEY")) return 2;
-    if ((strstr(prompt, "p08-live") || strstr(prompt,"p08-repeat")) && strstr(prompt,"Prior validated answers")) {
+    const int multiple = strstr(prompt,"p08-multiple") != NULL;
+    if ((multiple || strstr(prompt, "p08-live") || strstr(prompt,"p08-repeat")) && strstr(prompt,"Prior validated answers")) {
         if (!strstr(prompt, "\"answers\"") || strstr(prompt,"p08-repeat")) {
-            reply("{\"questions\":[{\"id\":\"methods\",\"type\":\"single\",\"label\":\"Method?\",\"required\":true,\"choices\":[{\"id\":\"email\",\"label\":\"Email\"},{\"id\":\"apple\",\"label\":\"Apple\"}]}]}",1);
+            if (multiple) {
+                reply("{\"questions\":[{\"id\":\"methods\",\"type\":\"multiple\",\"label\":\"Methods?\",\"required\":true,\"choices\":[{\"id\":\"email\",\"label\":\"Email\"},{\"id\":\"apple\",\"label\":\"Apple\"},{\"id\":\"phone\",\"label\":\"Phone\"}]}]}",1);
+            } else reply("{\"questions\":[{\"id\":\"methods\",\"type\":\"single\",\"label\":\"Method?\",\"required\":true,\"choices\":[{\"id\":\"email\",\"label\":\"Email\"},{\"id\":\"apple\",\"label\":\"Apple\"}]}]}",1);
             return 0;
         }
-        if (!strstr(prompt, "\"selected\":[\"email\"]")) return 11;
+        if (!multiple && !strstr(prompt, "\"selected\":[\"email\"]")) return 11;
         if (strstr(prompt, "Assign one distinct")) {
             reply("{\"assignments\":[{\"worker\":\"Backend\",\"task\":\"API\"},{\"worker\":\"Frontend\",\"task\":\"UI\"}]}",1);
             return 0;
