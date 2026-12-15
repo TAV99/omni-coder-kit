@@ -35,6 +35,10 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | [P15C](plans/P15C-full-application.md) | Full application E2E | Two bounded live routes passed on the baseline. Offline cases, accessibility and the integrated desktop retest remain open. Further live use requires separate authorization. |
 | [P16](plans/P16-production-readiness.md) | Production Readiness | [Core preparation](P16.md) includes offline verification, rollback, privacy, [soak and diagnostics](SUPPORT.md) on arm64. Desktop upgrade, distribution checks and release approval remain open. |
 
+### Product design under review
+
+[One Lead conversation across design and execution](plans/lead-design-and-delegation.md) describes the OmniKit planning preview and proposed pre-run conversation. Keep this work separate from the P15C candidate and P16 release decision. No new IPC method is available yet.
+
 ### How to advance a phase
 
 1. Read the dependencies, run the proposed failing test and implement one checklist item at a time. Update the checkboxes only with verified evidence.

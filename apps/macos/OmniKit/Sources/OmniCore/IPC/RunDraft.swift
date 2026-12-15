@@ -43,11 +43,14 @@ public struct RunDraft: Sendable, Equatable {
         var issues: [String] = []
         let goal = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         if goal.isEmpty { issues.append("Nhập mục tiêu.") }
+        if goal.contains("\0") { issues.append("Mục tiêu chứa ký tự không hợp lệ.") }
         if goal.utf8.count > 8192 { issues.append("Mục tiêu dài quá 8192 byte.") }
         if team.contains(where: { $0.connection != "cli" }) { issues.append("Mọi agent phải dùng CLI.") }
         if team.filter({ $0.role == .lead }).count != 1 { issues.append("Đội cần đúng một Lead.") }
-        if !team.contains(where: { $0.role == .reviewer }) { issues.append("Đội cần một reviewer.") }
-        if !team.contains(where: { $0.role == .worker }) { issues.append("Đội cần ít nhất một worker.") }
+        if team.filter({ $0.role == .reviewer }).count != 1 { issues.append("Đội cần đúng một reviewer.") }
+        let workerCount = team.filter { $0.role == .worker }.count
+        if workerCount == 0 { issues.append("Đội cần ít nhất một worker.") }
+        if workerCount > 4 { issues.append("Đội có tối đa bốn worker.") }
         if let agent = team.first(where: { !$0.pinsMatchSkills }) {
             issues.append("Skill đã ghim của \(agent.name) không khớp danh sách skill. Ghim lại bằng lệnh pin-skills trong terminal.")
         }
