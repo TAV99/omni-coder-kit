@@ -73,7 +73,7 @@ struct CoreFlowPresentationTests {
         return try decoder.decode(CoreIPC.Extensions.AgentInventory.self, from: json)
     }
 
-    @Test func pinsOnlyACompleteReadySelectionThatIsNotPinnedYet() throws {
+    @MainActor @Test func pinsOnlyACompleteReadySelectionThatIsNotPinnedYet() throws {
         let ready = try entry(skills: ["a", "b"], current: ["a": "1", "b": "2"])
         #expect(CoreExtensionsView.pins(for: ready, saved: [:]) == ["a": "1", "b": "2"])
         // A saved pin is never replaced in one step: remove it first, then pin again.
