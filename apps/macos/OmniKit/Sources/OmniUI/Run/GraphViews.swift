@@ -47,7 +47,8 @@ struct GraphNodeRow: View {
     private var people: String {
         let executor = node.executor == node.owner ? node.owner : "\(node.executor) chạy thay \(node.owner)"
         let attempt = node.attempt.map { " · lần bắt đầu \($0)" } ?? ""
-        return "Phụ trách: \(executor) · đợt \(node.wave)\(attempt)"
+        let depth = node.criticalDepth.map { " · chuỗi dài nhất \($0) tác vụ" } ?? ""
+        return "Phụ trách: \(executor) · đợt \(node.wave)\(attempt)\(depth)"
     }
 
     private var sharedHere: [SharedPath] {
@@ -96,7 +97,7 @@ enum FailureReason {
         case "worker_error": "Worker lỗi"
         case "auth_required": "CLI cần đăng nhập"
         case RunStore.restartReason: "Core khởi động lại"
-        default: reason
+        default: ExecutionText.reason(reason) ?? reason
         }
     }
 }

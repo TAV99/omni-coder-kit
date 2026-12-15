@@ -53,6 +53,17 @@ struct PlanView: View {
                 RunSectionHeader(title: "Thay đổi so với v\(previous)")
             }
         }
+        if let policy = plan.executionPolicy {
+            Section {
+                ExecutionPolicySummary(policy: policy)
+                Text(plan.plannedWaves == nil
+                     ? "Các đợt dưới đây tính từ phụ thuộc giữa tác vụ."
+                     : "Các đợt dưới đây là lịch Core lập theo chính sách này. Sau khi duyệt, đồ thị hiện thứ tự thực tế, kể cả khi đổi worker hay đổi cấu trúc.")
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
+            } header: {
+                RunSectionHeader(title: "Lịch thực thi đã duyệt khi tạo run")
+            }
+        }
         ForEach(Array(plan.waves.enumerated()), id: \.offset) { index, wave in
             Section {
                 ForEach(wave, id: \.id) { task in

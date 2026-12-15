@@ -148,6 +148,9 @@ struct RunQuotaInspector: View {
             LocalToolsSection(model: model)
             ContextBudgetSection(budget: model.desktop?.contextBudget, selected: model.desktop?.leadNotes ?? [],
                                  newRun: { model.newRunRequested = true })
+            if model.desktop?.canReadExecutionReport == true, model.desktop?.executionPolicy != nil {
+                ExecutionUsageSection(model: model)
+            }
             Text("Chọn một tác vụ để xem chi tiết, phạm vi và lệnh.").font(.callout).foregroundStyle(Palette.secondaryText)
         } actions: {
             EmptyView()

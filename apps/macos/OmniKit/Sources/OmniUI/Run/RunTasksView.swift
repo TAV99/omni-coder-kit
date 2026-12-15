@@ -61,6 +61,13 @@ struct RunTasksView: View {
                 .selectionDisabled()
             }
             if layout == .graph, let graph = model.desktop?.graph, !graph.nodes.isEmpty {
+                if let policy = graph.executionPolicy {
+                    Section {
+                        ExecutionPolicySummary(policy: policy).selectionDisabled().listRowSeparator(.hidden)
+                    } header: {
+                        RunSectionHeader(title: "Lịch thực thi", detail: "đợt theo thứ tự Core đang chạy")
+                    }
+                }
                 ForEach(Array(graph.waves.enumerated()), id: \.offset) { index, wave in
                     Section {
                         ForEach(wave) { node in

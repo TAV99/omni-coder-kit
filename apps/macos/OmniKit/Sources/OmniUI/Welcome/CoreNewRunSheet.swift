@@ -74,6 +74,7 @@ struct CoreNewRunSheet: View {
         var next = RunDraft(preset: teamName, team: team, mode: draft?.mode ?? .rehearse, test: draft?.test ?? "")
         // The sheet belongs to one project; a team change keeps the reviewed selection.
         next.leadNotes = draft?.leadNotes ?? []
+        next.executionPolicy = draft?.executionPolicy
         draft = next
     }
 
@@ -143,6 +144,11 @@ struct CoreNewRunSheet: View {
             if draft?.mode == .coordinate {
                 Toggle("Khôi phục thủ công (bạn chọn worker khi một tác vụ lỗi)", isOn: binding(shown, \.manualRecovery))
             }
+        }
+        if workspace.session.supportsExecutionPolicy {
+            ExecutionPolicySection(policy: binding(shown, \.executionPolicy), mode: draft?.mode ?? .rehearse,
+                                   providers: Runtime.allCases.filter { p in shown.team.contains { $0.role == .worker && $0.provider == p } },
+                                   worktrees: workspace.session.supportsTaskWorktrees)
         }
         Section("Đội gửi cho Core") {
             ForEach(Array(shown.team.enumerated()), id: \.offset) { index, agent in

@@ -20,6 +20,8 @@ struct AgentCardsGroup: View {
     let links: CardLinks
     /// Scrolls to a card by card ID.
     var reveal: (String) -> Void = { _ in }
+    /// F: file statistics of completed attempts. Reloaded when another task completes.
+    @State private var workspaces: CoreIPC.TaskWorkspaces?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
@@ -29,7 +31,8 @@ struct AgentCardsGroup: View {
                 Text(summary).font(.callout).foregroundStyle(Palette.secondaryText)
             }
             ForEach(deck.cards) { card in
-                AgentCardRow(card: card, expanded: expansion(card), links: links, lineage: lineage)
+                AgentCardRow(card: card, expanded: expansion(card), links: links, lineage: lineage,
+                             proposals: proposals(card), loadDiff: { await model.taskDiff(seq: $0, path: $1) })
                     .id(card.cardId)
             }
             Text("Thẻ chỉ là lịch sử. Dừng, giao lại hay sửa vẫn làm ở Tác vụ theo trạng thái hiện tại của Core.")
@@ -41,6 +44,20 @@ struct AgentCardsGroup: View {
         .background(Palette.secondaryText.opacity(0.08), in: .rect(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Việc \(deck.lead) đã giao, \(summary)")
+        .task(id: workspaceKey) {
+            guard model.desktop?.canReadTaskWorkspaces == true else { workspaces = nil; return }
+            if let fresh = await model.taskWorkspaces(), fresh.id == deck.runID { workspaces = fresh }
+        }
+    }
+
+    private var workspaceKey: String {
+        "\(deck.runID)/\(deck.cards.filter { $0.status == "completed" }.count)/\(model.desktop?.canReadTaskWorkspaces == true)"
+    }
+
+    /// Completed attempts of this card's task. A replaced card keeps only its own task's attempts.
+    private func proposals(_ card: CoreIPC.AgentCard) -> [CoreIPC.TaskWorkspace] {
+        guard let task = card.taskId, let workspaces, workspaces.enabled else { return [] }
+        return workspaces.items.filter { $0.taskId == task }
     }
 
     private var summary: String {
@@ -71,6 +88,8 @@ struct AgentCardRow: View {
     @Binding var expanded: Bool
     let links: CardLinks
     var lineage: (String) -> Void = { _ in }
+    var proposals: [CoreIPC.TaskWorkspace] = []
+    var loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome = { _, _ in .unavailable("") }
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
@@ -94,6 +113,7 @@ struct AgentCardRow: View {
                 if card.attempts.isEmpty {
                     Text("Chưa có lần chạy nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
+                if !proposals.isEmpty { TaskProposalSection(items: proposals, loadDiff: loadDiff) }
                 HStack(spacing: Metrics.md) {
                     if let task = card.taskId, card.status != "replaced" {
                         Button("Mở ở Tác vụ") { links.openTask(task) }
@@ -267,7 +287,7 @@ struct AttemptView: View {
         case "provider_error": "lỗi nhà cung cấp"
         case "incomplete": "chưa xong"
         case "refused": "bị từ chối"
-        default: value
+        default: ExecutionText.reason(value) ?? value
         }
     }
 

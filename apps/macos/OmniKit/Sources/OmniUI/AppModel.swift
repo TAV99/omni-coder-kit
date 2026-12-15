@@ -202,6 +202,49 @@ public final class AppModel {
         await perform { try await $0.exportPatch(runID: runID, to: url) }
     }
 
+    // MARK: D/E/F reads. Results go to the caller only; nothing here is cached or logged.
+
+    /// The run's usage report. Nil, with the reason in `commandError`, when Core cannot answer.
+    public func executionReport() async -> CoreIPC.ExecutionReport? {
+        guard let rust, let runID = run?.id else { return nil }
+        do { return try await rust.executionReport(runID: runID) }
+        catch { commandError = Self.readMessage(for: error); return nil }
+    }
+
+    /// Per-attempt file statistics. No source text.
+    public func taskWorkspaces() async -> CoreIPC.TaskWorkspaces? {
+        guard let rust, let runID = run?.id else { return nil }
+        return try? await rust.taskWorkspaces(runID: runID)
+    }
+
+    public enum TaskDiffOutcome: Sendable {
+        case diff(String)
+        /// Core refused, e.g. the project's base changed since the task ran. Statistics still hold.
+        case unavailable(String)
+    }
+
+    /// One file of a task proposal, after the person selected it. The text is returned, never kept here.
+    public func taskDiff(seq: Int64, path: String) async -> TaskDiffOutcome {
+        guard let rust, let runID = run?.id else { return .unavailable("Chưa kết nối với Core.") }
+        do { return .diff(try await rust.taskDiff(runID: runID, seq: seq, path: path).diff) }
+        catch IPCError.remote(_, let message) where message.contains("Task base changed") {
+            return .unavailable("Tệp trong dự án đã đổi sau khi tác vụ chạy, nên diff riêng của tác vụ không còn dựng được. Số dòng thêm, bớt vẫn đúng với lúc tác vụ hoàn tất.")
+        } catch IPCError.remote(_, let message) where message.contains("Project moved") {
+            return .unavailable("Thư mục dự án đã bị di chuyển. Core không dựng diff cho đường dẫn mới.")
+        } catch {
+            return .unavailable(Self.readMessage(for: error))
+        }
+    }
+
+    static func readMessage(for error: any Error) -> String {
+        switch error as? IPCError {
+        case .unsupported: "Core này chưa hỗ trợ thông tin này."
+        case .remote(_, let message): "Core không trả được thông tin: \(message)"
+        case .invalidResponse: "Core trả về dữ liệu không hợp lệ. App không hiển thị."
+        default: message(for: error)
+        }
+    }
+
     /// The P7 thread for the displayed run, when Core offers one.
     public var conversation: ChatThread? { store.desktop?.conversation }
 
