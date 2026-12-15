@@ -39,8 +39,12 @@ struct ExecutionPolicySection: View {
         Picker("Thứ tự trong mỗi đợt", selection: field(\.order, default: .criticalPath)) {
             ForEach(CoreIPC.ExecutionPolicy.Order.allCases, id: \.self) { Text(ExecutionText.order($0)).tag($0) }
         }
-        Stepper(value: field(\.maxParallel, default: 4), in: CoreIPC.ExecutionPolicy.parallelRange) {
-            LabeledContent("Song song tối đa", value: "\(policy?.effectiveParallel ?? 4) tác vụ")
+        LabeledContent("Song song tối đa") {
+            HStack(spacing: Metrics.sm) {
+                Text("\(policy?.effectiveParallel ?? 4) tác vụ").monospacedDigit()
+                Stepper("Song song tối đa", value: field(\.maxParallel, default: 4), in: CoreIPC.ExecutionPolicy.parallelRange)
+                    .labelsHidden()
+            }
         }
         ForEach(providers, id: \.self) { provider in
             Picker("Tối đa cho \(provider.displayName)", selection: limit(provider)) {

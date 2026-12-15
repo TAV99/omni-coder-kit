@@ -36,6 +36,10 @@ struct RunRetryInspector: View {
                     Text("Tác vụ đang chọn: \(task.id) · \(task.title)").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
                 QuotaSection(model: model)
+                // A stopped run is where a worker input limit is explained and a new reviewed run is offered.
+                if model.desktop?.canReadExecutionReport == true, model.desktop?.facts.mode != .rehearse {
+                    ExecutionUsageSection(model: model, explainsLimit: false)
+                }
                 if let status = desktop.sessionRecovery {
                     SessionRecoverySection(status: status, problem: desktop.recoveryProblem,
                                            enabled: workspace != nil && model.canSendCommands,

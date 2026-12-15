@@ -139,6 +139,10 @@ struct LeadInspector: View {
         InspectorPane(title: "AI Lead", subtitle: model.run.map { "Kế hoạch hiện tại: v\(model.desktop?.plan?.version ?? $0.planVersion)" }) {
             section("Các phiên bản kế hoạch", plans)
             section("Quyết định của bạn", decisions)
+            // Every stage reaches this tab, so the report stays readable before approval and after the run ends.
+            if model.desktop?.canReadExecutionReport == true, model.desktop?.facts.mode != .rehearse {
+                ExecutionUsageSection(model: model)
+            }
         }
     }
 

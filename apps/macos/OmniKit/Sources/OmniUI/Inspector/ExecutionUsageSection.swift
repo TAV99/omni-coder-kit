@@ -5,6 +5,8 @@ import SwiftUI
 /// Kept apart from the Lead's context budget. Sizes are estimates, never billing or quota.
 struct ExecutionUsageSection: View {
     let model: AppModel
+    /// False where the run's failure is already explained above, so only the way out is kept.
+    var explainsLimit = true
     @State private var report: CoreIPC.ExecutionReport?
     @State private var loading = false
 
@@ -14,7 +16,9 @@ struct ExecutionUsageSection: View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Text("Mức dùng của các CLI").bold()
             if limitHit, let text = ExecutionText.failure("worker_context_limit") {
-                Label(text, systemImage: "ruler").font(.callout).foregroundStyle(Tone.attention.text)
+                if explainsLimit {
+                    Label(text, systemImage: "ruler").font(.callout).foregroundStyle(Tone.attention.text)
+                }
                 Button("Run mới với giới hạn khác…") { model.newRunRequested = true }
             }
             if let report {
