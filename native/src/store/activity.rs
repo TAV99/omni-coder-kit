@@ -290,6 +290,14 @@ impl Timeline {
                 &parse()?,
                 &["version", "task_id", "worker", "turn_id", "finding_ids"],
             ),
+            "worker_question"
+            | "worker_lead_answer"
+            | "worker_peer_checked"
+            | "worker_escalated"
+            | "worker_answer" => fields(
+                &parse()?,
+                &["task_id", "turn_id", "request_id", "peer", "confirmed"],
+            ),
             "task_graph" => {
                 let graph: crate::graph::Graph = serde_json::from_str(message)?;
                 for t in graph.tasks {

@@ -188,6 +188,7 @@ impl WorkerTurn<'_> {
         prompt: &str,
         emit: &Emit<'_>,
         cancel: &AtomicBool,
+        context: Option<(&str, &[Agent])>,
     ) -> Result<String> {
         let input: Value = serde_json::from_str(self.snapshot)?;
         let files = input["source"]
@@ -196,22 +197,51 @@ impl WorkerTurn<'_> {
             .unwrap_or_default();
         let started = std::time::Instant::now();
         let mut turn_id = None;
-        let result = ui.worker_identified(self.id, cancel, |stop,id| {
-            turn_id=Some(id);
-            emit(self.stage,&self.executor.name,"turn_started",
-                &json!({"id":self.id,"turn_id":id,"provider":self.executor.provider,"model":self.executor.model}).to_string());
+        let result = ui.worker_identified(self.id, cancel, |stop, id| {
+            turn_id = Some(id);
+            let started = json!({
+                "id": self.id, "turn_id": id,
+                "provider": self.executor.provider, "model": self.executor.model
+            });
+            emit(
+                self.stage,
+                &self.executor.name,
+                "turn_started",
+                &started.to_string(),
+            );
 
-            turn(
-                self.executor,
-                self.snapshot,
-                prompt,
-                &|a, p| {
-                    ui.routes.invoke_required(a, p, self.stage, emit, stop, &|a, p| {
-                        crate::provider::invoke(a, p, stop)
-                    })
-                },
-                stop,
-            )
+            let ask = |request: &str| {
+                turn(
+                    self.executor,
+                    self.snapshot,
+                    request,
+                    &|a, p| {
+                        ui.routes
+                            .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
+                                crate::provider::invoke(a, p, stop)
+                            })
+                    },
+                    stop,
+                )
+            };
+            if ui.worker_questions
+                && let Some((goal, team)) = context
+            {
+                let broker = crate::interaction::dialogue::Broker {
+                    ui,
+                    task: self.id,
+                    turn: id,
+                    stage: self.stage,
+                    executor: &self.executor.name,
+                    goal,
+                    team,
+                    emit,
+                    stop,
+                };
+                broker.run(prompt, ask)
+            } else {
+                ask(prompt)
+            }
         });
         let meta = json!({
             "id":self.id,"turn_id":turn_id,"provider":self.executor.provider,"model":self.executor.model,
@@ -842,7 +872,7 @@ fn execute(
                                  job.task, turn_limit_kib(agent));
                             if let Some(ui) = interactive {
                                 let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, stage };
-                                task.run(ui, &request, emit, cancelled)?
+                                task.run(ui, &request, emit, cancelled,None)?
                             } else {
                                 turn(agent, snapshot, &request, &|a,p|route(stage,a,p), cancelled)?
                             }
@@ -1238,6 +1268,7 @@ mod tests {
                 Job {
                     interactive: false,
                     interactive_questions: false,
+                    worker_questions: false,
                     structural_replans: false,
                     lead_notes: Vec::new(),
                     local_tools: false,

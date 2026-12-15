@@ -646,3 +646,109 @@ mod reliability;
 
 #[path = "e2e/discovery.rs"]
 mod discovery;
+
+#[test]
+fn worker_dialogue_is_targeted_durable_and_private() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("dialogue", "dialogue-human");
+    job["worker_questions"] = json!(true);
+    let mut bad = job.clone();
+    bad["interactive"] = json!(false);
+    assert!(f.try_rpc("start", bad).is_err());
+    let id = f.start(job);
+    f.approve(id);
+    let s = f.wait("snapshot", json!({"id":id}), |v| {
+        v["worker_questions"][0]["task_id"] == "a"
+            && v["turns"].as_array().unwrap().len() == 1
+            && f.launches(".gemini") == 1
+    });
+    let g = &s["worker_questions"][0];
+    assert!(s["gate"].is_null());
+    assert_eq!(g["questions"][0]["type"], "single");
+    let p = json!({"id":id,"task_id":"a","turn_id":g["turn_id"],"request_id":g["request_id"],"key":"answer-private","answers":[{"id":"method","selected":["one"]}]});
+    for (field, bad) in [
+        ("task_id", json!("b")),
+        ("turn_id", json!(987)),
+        ("request_id", json!("expired")),
+        ("answers", json!([])),
+    ] {
+        let mut other = p.clone();
+        other[field] = bad;
+        assert!(f.try_rpc("worker_answer", other).is_err());
+    }
+    let task = json!({"id":id,"task_id":"a","turn_id":g["turn_id"]});
+    f.rpc("pause_task", task.clone());
+    assert!(f.try_rpc("worker_answer", p.clone()).is_err());
+    f.rpc("resume_task", task);
+    f.db().execute_batch("CREATE TRIGGER block_answer BEFORE INSERT ON events WHEN NEW.kind='worker_answer' BEGIN SELECT RAISE(ABORT,'blocked answer'); END;").unwrap();
+    assert!(f.try_rpc("worker_answer", p.clone()).is_err());
+    assert_eq!(f.get("snapshot", id)["worker_questions"][0], *g);
+    assert_eq!(f.launches(".claude"), 1);
+    f.db().execute_batch("DROP TRIGGER block_answer").unwrap();
+    assert_eq!(f.rpc("worker_answer", p.clone())["replayed"], false);
+    assert_eq!(f.rpc("worker_answer", p.clone())["replayed"], true);
+    let mut wrong = p.clone();
+    wrong["answers"][0]["selected"] = json!(["two"]);
+    assert!(f.try_rpc("worker_answer", wrong).is_err());
+    f.status(id, "awaiting_human");
+    assert_eq!(f.launches(".claude"), 2);
+    let log = f.cli(&["worker-dialogue", &id.to_string(), "a"]);
+    assert_eq!(log["items"].as_array().unwrap().len(), 3);
+    assert!(log.to_string().contains("private-method"));
+    for view in [
+        f.get("timeline", id),
+        f.get("handoff", id),
+        f.get("agents", id),
+    ] {
+        assert!(!view.to_string().contains("private-method"));
+    }
+    f.interrupt();
+    f.launch().unwrap();
+    assert_eq!(f.rpc("worker_answer", p)["replayed"], true);
+    assert_eq!(f.get("worker_dialogue", id)["items"], log["items"]);
+}
+
+#[test]
+fn worker_dialogue_lead_quote_requires_valid_evidence_and_peer_confirmation() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    for mode in ["peer", "invalid", "veto", "both"] {
+        let mut job = f.job(mode, &format!("dialogue-{mode} Use one unit"));
+        job["worker_questions"] = json!(true);
+        let id = f.start(job);
+        f.approve(id);
+        if mode == "peer" {
+            f.status(id, "awaiting_human");
+            let h = f.get("worker_dialogue", id);
+            assert_eq!(h["items"][1]["kind"], "worker_peer_checked");
+            assert_eq!(h["items"][2]["kind"], "worker_lead_answer");
+            assert_eq!(f.launches(".gemini"), 2);
+        } else {
+            let n = if mode == "both" { 2 } else { 1 };
+            let s = f.wait("snapshot", json!({"id":id}), |v| {
+                v["worker_questions"]
+                    .as_array()
+                    .is_some_and(|a| a.len() == n)
+            });
+            let g = &s["worker_questions"][0];
+            if mode == "both" {
+                f.interrupt();
+                f.launch().unwrap();
+                f.status(id, "interrupted");
+                assert_eq!(f.get("recovery_status", id)["state"], "retry_required");
+            } else {
+                if mode == "veto" {
+                    assert_eq!(f.get("worker_dialogue", id)["items"][1]["confirmed"], false);
+                }
+                f.cancel(id);
+            }
+            assert!(f.try_rpc("worker_answer",json!({"id":id,"task_id":"a","turn_id":g["turn_id"],"request_id":g["request_id"],"key":"late","answers":[{"id":"method","text":"x"}]})).is_err());
+            assert!(
+                f.get("snapshot", id)["worker_questions"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+            );
+        }
+    }
+}

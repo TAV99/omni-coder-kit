@@ -36,6 +36,7 @@ fn explicit_retry_reuses_only_a_matching_interrupted_snapshot() {
         let job = Job {
             interactive: false,
             interactive_questions: false,
+            worker_questions: false,
             structural_replans: false,
             lead_notes: Vec::new(),
             local_tools: false,
@@ -146,6 +147,7 @@ fn recovery_survives_a_second_crash_before_restored_outputs_are_republished() {
     let job = Job {
         interactive: false,
         interactive_questions: false,
+        worker_questions: false,
         structural_replans: false,
         lead_notes: Vec::new(),
         local_tools: false,

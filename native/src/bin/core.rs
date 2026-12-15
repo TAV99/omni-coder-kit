@@ -21,6 +21,11 @@ use std::{
 const HELP: &str = r#"Omni Core · native workspace service
   serve                                      own the local socket in the foreground
   up | health | stop                         manage a background Core
+  thread-timeline THREAD [AFTER [THROUGH]]     unified event references
+  thread-search PROJECT QUERY [active|archived] [BEFORE]
+  thread-rename THREAD VERSION KEY TITLE
+  thread-archive THREAD VERSION KEY on|off
+  thread-fork THREAD VERSION KEY AT_VERSION TITLE
   discovery-open PROJECT PROVIDER KEY [MODEL]  open a private Lead thread (no call)
   discovery-list PROJECT [BEFORE]              list threads for a project
   discovery-read THREAD [BEFORE [LIMIT]]       read current state and recent entries
@@ -30,7 +35,9 @@ const HELP: &str = r#"Omni Core · native workspace service
   design-propose THREAD VERSION KEY            ask for a shareable design
   design-edit THREAD VERSION KEY FILE          revise design locally and request review
   design-decide THREAD VERSION KEY DIGEST approve|reject
-  team-propose THREAD VERSION KEY PRESET TEST [WORKER ...]
+  provider-registry THREAD PRESET
+  team-route THREAD VERSION KEY PRESET TEST ROUTING_JSON_FILE [--worker-questions]
+  team-propose THREAD VERSION KEY PRESET TEST [--worker-questions] [WORKER ...]
   design-start-plan THREAD VERSION KEY DIGEST  start interactive planning only
   probe                                      check installed provider binaries
   providers [ID]                             CLI discovery and observed run outcomes
@@ -69,7 +76,7 @@ const HELP: &str = r#"Omni Core · native workspace service
   retry ID KEY [PRESET] [--share-handoff] [--allow-paid]
   run ID | handoff ID | pause ID | resume ID | cancel ID
   events ID [AFTER] | watch ID               read durable activity
-  interactive [--manual-recovery] [--questions] [--local-tools] [--structural-replans] START...   require approval for a new run or retry
+  interactive [--manual-recovery] [--questions] [--worker-questions] [--local-tools] [--structural-replans] START...   require approval for a new run or retry
   approve-plan ID VERSION | request-plan-change ID VERSION NOTE
   quota ID                                   inspect observed quota and waits
   quota-policy ID KEY MAX_WAIT_SECONDS        opt in, or use zero to disable
@@ -81,6 +88,8 @@ const HELP: &str = r#"Omni Core · native workspace service
   decide-replan ID REQUEST VERSION accept|reject KEY
   tools ID | tool-request ID REQUEST
   decide-tool ID REQUEST VERSION allow_once|deny KEY
+  worker-dialogue ID [TASK]
+  worker-answer ID TASK TURN REQUEST KEY ANSWERS_JSON_FILE
   questions ID [THROUGH]                     read private clarification history
   answer-questions ID QUESTION VERSION KEY FILE
   chat ID KEY TEXT                           queue one Lead message, safe to replay
@@ -157,6 +166,7 @@ fn main() -> Result<()> {
     let mut notes = None;
     let mut manual = false;
     let mut questions = false;
+    let mut worker_questions = false;
     let mut tools = false;
     let mut structural = false;
     if interactive {
@@ -167,6 +177,7 @@ fn main() -> Result<()> {
             matches!(
                 s.as_str(),
                 "--manual-recovery"
+                    | "--worker-questions"
                     | "--questions"
                     | "--local-tools"
                     | "--structural-replans"
@@ -191,6 +202,11 @@ fn main() -> Result<()> {
             if args[0] == "--local-tools" {
                 args.remove(0);
                 tools = true;
+                continue;
+            }
+            if args[0] == "--worker-questions" {
+                args.remove(0);
+                worker_questions = true;
                 continue;
             }
             if args[0] == "--questions" {
@@ -219,6 +235,9 @@ fn main() -> Result<()> {
         }
         if method == "start" && interactive {
             params["interactive_questions"] = json!(questions);
+            if worker_questions {
+                params["worker_questions"] = json!(true);
+            }
             if structural {
                 params["structural_replans"] = json!(true);
             }
@@ -243,6 +262,29 @@ fn main() -> Result<()> {
         }
         "serve" if args.len() == 1 => return serve(&h),
         "up" if args.len() == 1 => up(&h)?,
+        "thread-timeline" if (2..=4).contains(&args.len()) => {
+            let mut p = json!({"thread":number(1)?});
+            if args.len() > 2 {
+                p["after"] = json!(number(2)?);
+            }
+            if args.len() > 3 {
+                p["through"] = json!(number(3)?);
+            }
+            call("thread_timeline", p)?
+        }
+        "thread-search" if (3..=5).contains(&args.len()) => {
+            let archived = match args.get(3).map(String::as_str) {
+                None | Some("active") => false,
+                Some("archived") => true,
+                _ => bail!("Expected active or archived"),
+            };
+            let mut p =
+                json!({"project":fs::canonicalize(arg(1)?)?,"query":arg(2)?,"archived":archived});
+            if args.len() == 5 {
+                p["before"] = json!(number(4)?);
+            }
+            call("discovery_list", p)?
+        }
         "discovery-open" if (4..=5).contains(&args.len()) => call(
             "discovery_open",
             json!({"project":fs::canonicalize(arg(1)?)?,"provider":arg(2)?,"key":arg(3)?,"model":args.get(4).map_or("",String::as_str)}),
@@ -264,14 +306,36 @@ fn main() -> Result<()> {
             }
             call("discovery_read", p)?
         }
+        "provider-registry" if args.len() == 3 => call(
+            "provider_registry",
+            json!({"thread":number(1)?,"preset":arg(2)?}),
+        )?,
         "discovery-cancel" if args.len() == 3 => call(
             "discovery_cancel",
             json!({"thread":number(1)?,"version":number(2)?}),
         )?,
-        "discovery-send" | "discovery-answer" | "design-propose" | "design-edit"
-        | "design-decide" | "team-propose" | "design-start-plan" => {
+        "thread-rename" | "thread-archive" | "thread-fork" | "discovery-send"
+        | "discovery-answer" | "design-propose" | "design-edit" | "design-decide"
+        | "team-route" | "team-propose" | "design-start-plan" => {
             let mut p = json!({"thread":number(1)?,"version":number(2)?,"key":arg(3)?});
             let method = match (command, args.len()) {
+                ("thread-rename", 5) => {
+                    p["title"] = json!(arg(4)?);
+                    "thread_rename"
+                }
+                ("thread-archive", 5) => {
+                    p["archived"] = json!(match arg(4)?.as_str() {
+                        "on" => true,
+                        "off" => false,
+                        _ => bail!("Expected on or off"),
+                    });
+                    "thread_archive"
+                }
+                ("thread-fork", 6) => {
+                    p["at_version"] = json!(number(4)?);
+                    p["title"] = json!(arg(5)?);
+                    "thread_fork"
+                }
                 ("discovery-send", 5) => {
                     p["text"] = json!(arg(4)?);
                     "discovery_send"
@@ -290,11 +354,26 @@ fn main() -> Result<()> {
                     p["decision"] = json!(arg(5)?);
                     "design_decide"
                 }
+                ("team-route", 7..=8) => {
+                    if args.len() == 8 {
+                        ensure!(args[7] == "--worker-questions", "Invalid option");
+                        p["worker_questions"] = json!(true);
+                    }
+                    p["preset"] = json!(arg(4)?);
+                    p["test"] = json!(arg(5)?);
+                    p["routing"] = json_input(Path::new(arg(6)?))?;
+                    "team_route"
+                }
                 ("team-propose", 6..) => {
                     p["preset"] = json!(arg(4)?);
                     p["test"] = json!(arg(5)?);
-                    if args.len() > 6 {
-                        p["workers"] = json!(&args[6..]);
+                    let mut start = 6;
+                    if args.get(6).is_some_and(|s| s == "--worker-questions") {
+                        p["worker_questions"] = json!(true);
+                        start = 7;
+                    }
+                    if args.len() > start {
+                        p["workers"] = json!(&args[start..]);
                     }
                     "team_propose"
                 }
@@ -520,6 +599,17 @@ fn main() -> Result<()> {
             }
             call("agents", p)?
         }
+        "worker-dialogue" if (2..=3).contains(&args.len()) => {
+            let mut p = json!({"id":number(1)?});
+            if args.len() == 3 {
+                p["task_id"] = json!(arg(2)?);
+            }
+            call("worker_dialogue", p)?
+        }
+        "worker-answer" if args.len() == 7 => call(
+            "worker_answer",
+            json!({"id":number(1)?,"task_id":arg(2)?,"turn_id":number(3)?,"request_id":arg(4)?,"key":arg(5)?,"answers":json_input(Path::new(arg(6)?))?}),
+        )?,
         "questions" if (2..=3).contains(&args.len()) => {
             let mut p = json!({"id":number(1)?});
             if args.len() == 3 {

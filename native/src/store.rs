@@ -3,6 +3,7 @@ use crate::{Agent, label, validate_team, workspace};
 mod activity;
 mod agents;
 mod conversation;
+mod dialogue;
 pub(crate) mod discovery;
 pub(crate) mod memory;
 mod questions;
@@ -31,6 +32,8 @@ pub(crate) struct Job {
     pub interactive: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interactive_questions: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worker_questions: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub local_tools: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -461,6 +464,10 @@ impl Store {
             "Interactive runs require CLI only"
         );
         ensure!(
+            !job.worker_questions || (job.interactive && job.coordinated && !job.rehearsal),
+            "Worker questions require live interactive coordination"
+        );
+        ensure!(
             !job.manual_recovery || job.interactive && job.coordinated,
             "Manual recovery requires interactive coordination"
         );
@@ -562,7 +569,7 @@ impl Store {
                 && !prev.share_handoff
                 && !self
                     .0
-                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested','replan_applied')")?
+                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested','worker_question','replan_applied')")?
                     .exists([parent])?
             {
                 resume = self.replay(parent, &job.team)?.resume().map(|graph| {
@@ -614,7 +621,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('worker_question','worker_lead_answer','worker_peer_checked','worker_escalated','worker_answer','context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];
@@ -970,6 +977,7 @@ mod tests {
                 Job {
                     interactive: false,
                     interactive_questions: false,
+                    worker_questions: false,
                     structural_replans: false,
                     lead_notes: Vec::new(),
                     local_tools: false,

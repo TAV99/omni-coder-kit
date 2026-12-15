@@ -80,9 +80,49 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"dialogue-")) {
+        const int mode=strstr(argv[0],"agy") ? 2 : strstr(argv[0],"claude") ? 0 : 1;
+        if (strstr(prompt,"Clarify worker requirement") || strstr(prompt,"Check Lead quote")) {
+            if (strstr(prompt,"BASE_A") || strstr(prompt,"BASE_B")) return 32;
+            if (strstr(prompt,"Check Lead quote")) {
+                if (mode!=2) return 33;
+                reply(strstr(prompt,"dialogue-veto") ? "{\"confirmed\":false}" : "{\"confirmed\":true}",mode);
+            } else if (strstr(prompt,"dialogue-both")) reply("{\"escalate\":true}",mode);
+            else if (strstr(prompt,"dialogue-invalid")) reply("{\"quote\":\"fabricated requirement\"}",mode);
+            else reply("{\"quote\":\"Use one unit\",\"consult\":\"Frontend\"}",mode);
+            return 0;
+        }
+        if (strstr(prompt,"Judge this candidate")) {
+            if (!strstr(prompt,"passed count 1") || strstr(prompt,"private-method")) return 34;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"Sum checked\"}",mode);
+            return 0;
+        }
+        if (strstr(prompt,"If a requirement is genuinely missing")) {
+            if (mode==2 && !strstr(prompt,"dialogue-both")) {
+                reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);
+            } else if (strstr(prompt,"dialogue-human")) {
+                reply("{\"questions\":[{\"id\":\"method\",\"type\":\"single\",\"label\":\"private-method\",\"required\":true,\"choices\":[{\"id\":\"one\",\"label\":\"One\"},{\"id\":\"two\",\"label\":\"Two\"}]}]}",mode);
+            } else reply("{\"questions\":[{\"id\":\"method\",\"type\":\"text\",\"label\":\"private-method\",\"required\":true}]}",mode);
+            return 0;
+        }
+        if (strstr(prompt,"Clarification data")) {
+            if (strstr(prompt,"answer-private") || !strstr(prompt,"BASE_A") || strstr(prompt,"BASE_B")) return 35;
+            if (!strstr(prompt,"\"selected\":[\"one\"]") && !strstr(prompt,"\"text\":\"Use one unit\"")) return 36;
+            reply("{\"summary\":\"first\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",mode);
+            return 0;
+        }
+    }
     if (strstr(prompt,"Omni discovery")) {
         if (!strstr(argv[0],"codex")) return 19;
         if (strstr(prompt,"slow-discovery")) sleep(8);
+        if (strstr(prompt,"continue-from-run")) {
+            if (!strstr(prompt,"review_approved") || !strstr(prompt,"tests_passed")) return 24;
+            reply("{\"reply\":\"Prior run verified\"}",1);return 0;
+        }
+        if (strstr(prompt,"verify-branch")) {
+            if (!strstr(prompt,"private discovery phrase") || strstr(prompt,"Two modules")) return 25;
+            reply("{\"reply\":\"Branch verified\"}",1);return 0;
+        }
         if (strstr(prompt,"inject-grant")) {
             reply("{\"reply\":\"PRIVATE_FIXTURE_MARKER\",\"permission\":\"edit\"}",1);
         } else if (strstr(prompt,"Omni discovery / team")) {

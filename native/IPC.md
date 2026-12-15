@@ -16,6 +16,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Lead Discovery, Design Review and Dynamic Team Assembly](LEAD-DISCOVERY.md#wire-contract) are additive on `codex/lead-design`. Negotiate `v1.discovery_open`, `v1.discovery_list`, `v1.discovery_read`, `v1.discovery_send`, `v1.discovery_cancel`, `v1.design_propose`, `v1.design_edit`, `v1.design_decide`, `v1.team_propose` and `v1.design_start_plan`. A discovery thread ID and a run ID belong to separate namespaces. Only the last command creates a run. Its receipt has the existing start shape. Approving the displayed plan remains a separate run decision.
 
+[Thread continuity, routing and worker dialogue](LEAD-CONTINUITY.md) add `v1.thread_timeline`, `v1.thread_rename`, `v1.thread_archive`, `v1.thread_fork`, `v1.provider_registry`, `v1.team_route`, `v1.worker_dialogue` and `v1.worker_answer`. Require the thread capabilities before using `query` and `archived` on `v1.discovery_list`. Require both worker methods before offering `worker_questions` on a start or assembly request. Use live `snapshot.worker_questions` for pending input. The thread cursor, discovery version, task turn ID and run event sequence serve different purposes.
+
 ### Service health and final writes
 
 `v1.health` reads service counters independently of the SQLite writer. Treat `running` as occupied execution slots, including pending Lead discovery turns and slots reserved for final database retries. A run can temporarily retain its last journal status while its execution controls are closed. Refresh the snapshot after a rejected control. The final status and its event commit together. A failed final write can leave the run `interrupted` even when the daemon stays up.

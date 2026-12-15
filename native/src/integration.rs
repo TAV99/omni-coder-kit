@@ -605,6 +605,7 @@ mod tests {
         let job = Job {
             interactive: false,
             interactive_questions: false,
+            worker_questions: false,
             structural_replans: false,
             lead_notes: Vec::new(),
             local_tools: false,

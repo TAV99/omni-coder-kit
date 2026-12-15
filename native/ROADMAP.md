@@ -44,6 +44,9 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | Lead Discovery | Project threads, bounded chat, typed clarification, cancellation, paging and restart handling | Pre-run composer, thread list, receipt recovery and pending question views |
 | Design Review | Generated and local revisions with explicit digest-bound decisions | Review and edit the shared design, show pending and historical states |
 | Dynamic Team Assembly | Preset subset recommendation, manual selection, grant validation and atomic run link | Roster review, shared goal preview and handoff into the existing plan gate |
+| A · Persistent conversations | [Linked runs, unified cursor, fork, search and archive](LEAD-CONTINUITY.md#a--a-conversation-spanning-runs) | Project library, reconnect, thread navigation and linked run history |
+| B · Provider registry and routing | [Passive CLI evidence, profile preference rules and grant checks](LEAD-CONTINUITY.md#b--passive-provider-inventory-and-reviewable-routing) | Profile picker, unknown states and review of the resolved team |
+| C · Worker questions | [Opt-in typed questions, Lead evidence, peer confirmation and durable answers](LEAD-CONTINUITY.md#c--worker-questions) | Task-linked questions in the Lead composer, answer receipts and stale input handling |
 
 ### How to advance a phase
 

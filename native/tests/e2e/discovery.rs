@@ -82,6 +82,11 @@ fn discovery_review_and_assembly_end_to_end() {
     f.status(id, "awaiting_human");
     assert_eq!(f.launches(".claude"), 2);
     assert_eq!(f.launches(".gemini"), 1);
+    let r = f.rpc("provider_registry", json!({"thread":t,"preset":"Pool"}));
+    assert_eq!(r["profiles"][1]["primary"]["responses"], 2);
+    assert_eq!(r["profiles"][2]["primary"]["last_outcome"], "quota");
+    assert!(r["profiles"][2]["primary"]["quota"]["observed_at"].is_number());
+    assert!(!r.to_string().contains("private discovery phrase"));
     assert!(
         !f.get("run", id)
             .to_string()
@@ -430,4 +435,313 @@ fn discovery_four_busy_slots_replay_and_release() {
         );
     }
     assert_eq!(f.health()["running"], 0);
+}
+
+#[test]
+fn thread_links_runs_pages_and_reopens_without_disclosing_transcripts() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut proposal = approve(&f, t);
+    proposal["workers"] = json!(["Backend", "Frontend"]);
+    f.rpc("team_propose", proposal);
+    let digest = read(&f, t)["assembly"]["digest"].clone();
+    let start = f.rpc(
+        "design_start_plan",
+        json!({"thread":t,"version":4,"key":"start","digest":digest}),
+    );
+    let id = start["id"].as_i64().unwrap();
+    f.gate(id, "plan");
+    assert!(
+        f.try_rpc(
+            "thread_archive",
+            json!({"thread":t,"version":5,"key":"hide","archived":true})
+        )
+        .is_err()
+    );
+    let page = f.rpc("thread_timeline", json!({"thread":t,"limit":2}));
+    assert_eq!(page["has_more"], true);
+    let bound = page["through"].clone();
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    f.rpc(
+        "discovery_send",
+        json!({"thread":t,"version":5,"key":"next","text":"continue-from-run"}),
+    );
+    let next = read(&f, t);
+    assert_eq!(next["entries"][5]["output"]["reply"], "Prior run verified");
+    let old = f.rpc(
+        "thread_timeline",
+        json!({"thread":t,"after":page["next_after"],"through":bound}),
+    );
+    assert!(
+        old["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["kind"] != "review_approved")
+    );
+    let page = f.rpc(
+        "thread_timeline",
+        json!({"thread":t,"after":bound,"limit":100}),
+    );
+    assert!(!page.to_string().contains("private discovery phrase"));
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["kind"] == "review_approved" && x["run_id"] == id)
+    );
+    f.interrupt();
+    f.launch().unwrap();
+    assert_eq!(read(&f, t)["runs"][0]["id"], id);
+    assert_eq!(
+        f.rpc(
+            "thread_timeline",
+            json!({"thread":t,"after":bound,"limit":100})
+        ),
+        page
+    );
+    // Continue on the same thread after reconnect, with a new reviewed roster.
+    f.rpc("design_edit",json!({"thread":t,"version":6,"key":"edit-next","design":{"goal":"dialogue-human","approach":"Two modules","acceptance":"Sum is 3"}}));
+    let design = read(&f, t)["design"]["digest"].clone();
+    f.rpc(
+        "design_decide",
+        json!({"thread":t,"version":7,"key":"accept-next","digest":design,"decision":"approve"}),
+    );
+    let routing = f.home.join("routes.json");
+    fs::write(&routing,json!([{"specialty":"API","prefer":["Backend"],"paths":["a.js"]},{"specialty":"Page","prefer":["Frontend"],"paths":["b.js"]}]).to_string()).unwrap();
+    f.cli(&[
+        "team-route",
+        &t.to_string(),
+        "8",
+        "team-next",
+        "Pool",
+        "test.js",
+        routing.to_str().unwrap(),
+        "--worker-questions",
+    ]);
+    let a = read(&f, t)["assembly"].clone();
+    assert_eq!(a["worker_questions"], true);
+    let second = f.rpc(
+        "design_start_plan",
+        json!({"thread":t,"version":9,"key":"start-next","digest":a["digest"]}),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    assert_ne!(id, second);
+    f.approve(second);
+    let pending = f.wait("snapshot", json!({"id":second}), |s| {
+        s["worker_questions"][0]["task_id"] == "a"
+    });
+    let req = &pending["worker_questions"][0];
+    let file = f.home.join("answer.json");
+    fs::write(&file, r#"[{"id":"method","selected":["one"]}]"#).unwrap();
+    f.cli(&[
+        "worker-answer",
+        &second.to_string(),
+        "a",
+        &req["turn_id"].to_string(),
+        req["request_id"].as_str().unwrap(),
+        "second-answer",
+        file.to_str().unwrap(),
+    ]);
+    f.status(second, "awaiting_human");
+    let runs = read(&f, t)["runs"].clone();
+    assert_eq!(runs[0]["id"], second);
+    assert_eq!(runs[1]["id"], id);
+    let page = f.rpc(
+        "thread_timeline",
+        json!({"thread":t,"after":page["through"],"limit":100}),
+    );
+    assert!(
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["run_id"] == second && v["kind"] == "worker_answer" && v["task_id"] == "a")
+    );
+    assert!(!page.to_string().contains("private-method"));
+    assert_eq!(f.changed_projects(), 0);
+    // Simulate opening a store created before the thread index existed.
+    f.interrupt();
+    f.db()
+        .execute_batch(
+            "DROP TRIGGER thread_event; DROP TRIGGER thread_run_child;
+        DROP TRIGGER thread_step_finish; DROP TRIGGER thread_step_insert;
+        DROP TABLE thread_feed; DROP TABLE thread_runs;",
+        )
+        .unwrap();
+    f.launch().unwrap();
+    assert_eq!(read(&f, t)["runs"], runs);
+    let mut ids = vec![];
+    let mut after = json!(0);
+    loop {
+        let page = f.rpc("thread_timeline", json!({"thread":t,"after":after}));
+        for v in page["items"].as_array().unwrap() {
+            if v["kind"] == "review_approved" {
+                ids.push(v["run_id"].as_i64().unwrap());
+            }
+        }
+        if page["has_more"] == false {
+            break;
+        }
+        after = page["next_after"].clone();
+    }
+    assert_eq!(ids, vec![id, second]);
+}
+
+#[test]
+fn thread_library_forks_only_a_reviewable_prefix() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    approve(&f, t);
+    let id = t.to_string();
+    f.cli(&["thread-rename", &id, "3", "name", "Sign-in feature"]);
+    let fork =
+        json!({"thread":t,"version":4,"key":"branch","at_version":1,"title":"Separate trial"});
+    let receipt = f.rpc("thread_fork", fork.clone());
+    let child = receipt["child"].as_i64().unwrap();
+    assert_eq!(f.rpc("thread_fork", fork)["child"], child);
+    let state = read(&f, child);
+    assert_eq!(state["origin"]["thread"], t);
+    assert_eq!(state["version"], 0);
+    assert_eq!(state["approved"], false);
+    assert!(state["design"].is_null() && state["run_id"].is_null());
+    assert_eq!(f.launches(".codex"), 2);
+    f.rpc(
+        "discovery_send",
+        json!({"thread":child,"version":0,"key":"fork-chat","text":"verify-branch"}),
+    );
+    assert_eq!(
+        read(&f, child)["entries"][0]["output"]["reply"],
+        "Branch verified"
+    );
+    let archive = json!({"thread":t,"version":5,"key":"hide","archived":true});
+    f.rpc("thread_archive", archive.clone());
+    assert_eq!(f.rpc("thread_archive", archive)["replayed"], true);
+    let search = json!({"project":f.home.join("project"),"query":"SIGN-IN"});
+    assert_eq!(f.rpc("discovery_list", search.clone()), json!([]));
+    assert!(
+        f.try_rpc(
+            "discovery_send",
+            json!({"thread":t,"version":6,"key":"no","text":"hidden"})
+        )
+        .is_err()
+    );
+    f.cli(&["thread-archive", &id, "6", "show", "off"]);
+    assert_eq!(f.rpc("discovery_list", search)[0]["thread"], t);
+    assert_eq!(
+        f.rpc(
+            "discovery_list",
+            json!({"project":f.home.join("project"),"query":"private discovery"})
+        )
+        .as_array()
+        .unwrap()
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn registry_is_passive_and_routes_only_authorized_profiles() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut p = approve(&f, t);
+    let before = f.launches(".codex");
+    let r = f.cli(&["provider-registry", &t.to_string(), "Pool"]);
+    assert_eq!(r["profiles"][1]["primary"]["installed"], true);
+    assert_eq!(r["profiles"][1]["primary"]["auth_evidence"], "unknown");
+    assert!(r["profiles"][1]["primary"]["quota"].is_null());
+    assert_eq!(r["profiles"][2]["fallback_workers"], json!(["Backend"]));
+    for names in [
+        json!(["Ghost", "Backend"]),
+        json!(["Lead"]),
+        json!(["Backend", "Backend"]),
+        json!(["Frontend"]),
+    ] {
+        p["routing"] = json!([{"specialty":"API","prefer":names,"paths":["a.js"]}]);
+        assert!(f.try_rpc("team_route", p.clone()).is_err());
+    }
+    p["routing"] = json!([{"specialty":"API","prefer":["Frontend","Backend"],"paths":["a.js"]}]);
+    f.rpc("team_route", p.clone());
+    assert_eq!(f.rpc("team_route", p)["replayed"], true);
+    let a = &read(&f, t)["assembly"];
+    assert_eq!(a["team"].as_array().unwrap().len(), 3);
+    assert_eq!(a["team"][1]["name"], "Backend");
+    assert!(a["reason"].as_str().unwrap().contains("Frontend"));
+    assert_eq!(before, f.launches(".codex"));
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+}
+
+#[test]
+fn registry_routes_around_known_resets_and_rejected_sign_in() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    approve(&f, t);
+    let reset = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let edit = |version: i64, goal: String| {
+        f.rpc("design_edit",json!({"thread":t,"version":version,"key":format!("edit-{version}"),"design":{"goal":goal,"approach":"Two modules","acceptance":"Sum is 3"}}));
+        let digest = read(&f, t)["design"]["digest"].clone();
+        f.rpc("design_decide",json!({"thread":t,"version":version+1,"key":format!("accept-{version}"),"digest":digest,"decision":"approve"}));
+    };
+    edit(3, format!("p11-worker {reset} p15-auth"));
+    f.rpc("team_propose",json!({"thread":t,"version":5,"key":"pair","preset":"Pool","test":"test.js","workers":["Backend","Frontend"]}));
+    let digest = read(&f, t)["assembly"]["digest"].clone();
+    let id = f.rpc(
+        "design_start_plan",
+        json!({"thread":t,"version":6,"key":"start","digest":digest}),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(id);
+    let run = f.wait("run", json!({"id":id}), |r| r["status"] != "running");
+    assert_eq!(run["status"], "failed");
+    let profiles =
+        f.rpc("provider_registry", json!({"thread":t,"preset":"Pool"}))["profiles"].clone();
+    assert_eq!(profiles[2]["primary"]["quota"]["reset_at"], reset);
+    assert_eq!(profiles[2]["primary"]["blocked"], "quota_until_reset");
+    assert_eq!(profiles[1]["primary"]["blocked"], "auth_required");
+    edit(7, "new attempt".into());
+    let mut route = json!({"thread":t,"version":9,"key":"replace","preset":"Pool","test":"test.js",
+        "routing":[{"specialty":"Implementation","prefer":["Frontend","Backend"]}]});
+    assert!(f.try_rpc("team_route", route.clone()).is_err());
+    let mut team = f.team.clone();
+    let mut extra = team[1].clone();
+    extra.name = "Alternate".into();
+    extra.scope = "extra.js".into();
+    extra.provider = "codex".into();
+    team.push(extra);
+    f.rpc("save_team", json!({"name":"Expanded","team":team}));
+    route["preset"] = json!("Expanded");
+    route["routing"][0]["prefer"] = json!(["Frontend", "Backend", "Alternate"]);
+    let calls = f.launches(".codex");
+    f.rpc("team_route", route);
+    let assembly = read(&f, t)["assembly"].clone();
+    assert!(
+        assembly["team"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "Alternate")
+    );
+    assert_eq!(f.launches(".codex"), calls);
+    let other = f.rpc(
+        "discovery_open",
+        json!({"project":f.home.join("project"),"key":"unrelated","provider":"codex"}),
+    );
+    let empty = f.rpc(
+        "provider_registry",
+        json!({"thread":other["thread"],"preset":"Pool"}),
+    );
+    assert_eq!(empty["profiles"][1]["primary"]["auth_evidence"], "unknown");
+    assert!(empty["profiles"][2]["primary"]["quota"].is_null());
 }

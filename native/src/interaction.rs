@@ -1,5 +1,6 @@
 //! A single in-flight decision per run. The service persists each command before
 //! waking the engine. Never call emit or a provider while holding this mutex.
+pub(crate) mod dialogue;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +18,8 @@ pub struct Interaction {
     wake: Condvar,
     pub manual_recovery: bool,
     pub questions: bool,
+    pub worker_questions: bool,
+    mediation: Mutex<()>,
     pub structural_replans: bool,
     pub tools: Option<(i64, std::path::PathBuf)>,
     pub tool_catalog: std::sync::OnceLock<Vec<Value>>,
@@ -32,6 +35,7 @@ struct State {
     count: u32,
     closed: bool,
     turn_id: u64,
+    exchanges: BTreeMap<String, u8>,
     turns: BTreeMap<String, Turn>,
 }
 impl State {
@@ -46,6 +50,8 @@ struct Turn {
     stop: Arc<AtomicBool>,
     paused: bool,
     cancelled: bool,
+    question: Option<Value>,
+    answers: Option<Value>,
 }
 
 fn note(value: &Value, optional: bool) -> Result<()> {
@@ -95,6 +101,16 @@ impl Interaction {
                 .collect::<Vec<_>>()
         );
         snapshot["chat_open"] = json!(!state.closed && state.count < 32);
+        if self.worker_questions {
+            snapshot["worker_questions"] = json!(
+                state
+                    .turns
+                    .values()
+                    .filter(|t| !t.stop.load(Ordering::SeqCst))
+                    .filter_map(|t| t.question.as_ref())
+                    .collect::<Vec<_>>()
+            );
+        }
         snapshot["turns"]=json!(state.turns.iter().map(|(id,t)|json!({"task_id":id,"turn_id":t.id,"paused":t.paused,"stopping":t.stop.load(Ordering::SeqCst)})).collect::<Vec<_>>());
     }
     pub fn publish(&self, message: &str) {
@@ -154,6 +170,36 @@ impl Interaction {
         let id = &p["id"];
         let ack = json!({"id":id,"accepted":true});
         match name {
+            "v1.worker_answer" => {
+                fields(&["task_id", "turn_id", "request_id", "key", "answers"])?;
+                let turn = state
+                    .turns
+                    .get_mut(task()?)
+                    .context("No active worker turn")?;
+                ensure!(
+                    !turn.paused && !turn.stop.load(Ordering::SeqCst) && p["turn_id"] == turn.id,
+                    "Inactive worker turn"
+                );
+                let question = turn.question.as_ref().context("No open question")?;
+                ensure!(
+                    p["request_id"] == question["request_id"],
+                    "Stale worker request"
+                );
+                let answers = crate::questions::validate(
+                    &json!({"questions":question["questions"]}),
+                    &p["answers"],
+                )?;
+                save(
+                    "worker_answer",
+                    &json!({"task_id":p["task_id"],"turn_id":turn.id,"request_id":p["request_id"],
+                    "key_digest":crate::workspace::hash(p["key"].as_str().context("Expected key")?),
+                    "input_digest":crate::workspace::hash(serde_json::to_vec(p)?),"answers":answers}),
+                )?;
+                turn.question = None;
+                turn.answers = Some(answers);
+                self.wake.notify_all();
+                return Ok(Self::worker_receipt(p, false));
+            }
             "v1.chat" | "v1.send_lead_message" => {
                 let keyed = name == "v1.chat";
                 let message_id = state.count + 1;

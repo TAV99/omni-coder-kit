@@ -51,7 +51,11 @@ rpc_methods! {
     ContextBudget => "v1.context_budget", Memory => "v1.memory", SaveNote => "v1.save_note", ForgetNote => "v1.forget_note",
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
+    WorkerDialogue => "v1.worker_dialogue", WorkerAnswer => "v1.worker_answer",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
+    ThreadRename => "v1.thread_rename", ThreadArchive => "v1.thread_archive", ThreadFork => "v1.thread_fork",
+    ProviderRegistry => "v1.provider_registry", TeamRoute => "v1.team_route",
+    ThreadTimeline => "v1.thread_timeline",
     DiscoveryOpen => "v1.discovery_open", DiscoveryRead => "v1.discovery_read",
     DiscoveryList => "v1.discovery_list", DiscoverySend => "v1.discovery_send",
     DiscoveryCancel => "v1.discovery_cancel", DesignPropose => "v1.design_propose",
@@ -164,6 +168,12 @@ fn execute(shared: Shared, launch: Launch, cancel: Arc<AtomicBool>) {
             if let Some(ui) = &state.active[&id].interactive {
                 ui.abort();
             }
+        }
+        if kind == "worker_escalated"
+            && !cancel.load(Ordering::SeqCst)
+            && let Some(ui) = &interactive
+        {
+            ui.publish_worker(message);
         }
         if matches!(
             kind,
@@ -531,6 +541,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 .db
                 .events(page.id, page.after, page.through.unwrap_or(i64::MAX))
         }
+        Method::WorkerDialogue => state.db.worker_dialogue(from_value(params)?),
         Method::Snapshot => {
             let id = id()?;
             let mut view = state.db.snapshot(id)?;
@@ -562,6 +573,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::ApprovePlan
         | Method::RequestPlanChange
         | Method::DecideSteering
+        | Method::WorkerAnswer
         | Method::AnswerQuestions
         | Method::Chat
         | Method::SendLeadMessage
@@ -585,6 +597,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             if matches!(method, Method::Chat)
                 && let Some(receipt) = state.db.chat_replay(id, &params)?
+            {
+                return Ok(receipt);
+            }
+            if matches!(method, Method::WorkerAnswer)
+                && let Some(receipt) = state.db.worker_replay(id, &params)?
             {
                 return Ok(receipt);
             }
@@ -666,6 +683,8 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             Ok(json!(recovery.status))
         }
         Method::DiscoveryOpen => state.db.discovery_open(from_value(params)?),
+        Method::ProviderRegistry => state.db.provider_registry(from_value(params)?),
+        Method::ThreadTimeline => state.db.thread_timeline(from_value(params)?),
         Method::DiscoveryRead => state.db.discovery_read(from_value(params)?),
         Method::DiscoveryList => state.db.discovery_list(from_value(params)?),
         Method::DiscoveryCancel => {
@@ -687,9 +706,13 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Start
         | Method::Recover
         | Method::DiscoverySend
+        | Method::ThreadRename
+        | Method::ThreadArchive
+        | Method::ThreadFork
         | Method::DesignEdit
         | Method::DesignPropose
         | Method::DesignDecide
+        | Method::TeamRoute
         | Method::TeamPropose
         | Method::DesignStartPlan => {
             let started = if matches!(method, Method::Recover) {
@@ -730,6 +753,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             let interactive = launch.job.interactive.then(|| {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
                 ui.questions = launch.job.interactive_questions;
+                ui.worker_questions = launch.job.worker_questions;
                 ui.structural_replans = launch.job.structural_replans;
                 if launch.job.local_tools {
                     ui.tools = Some((id, state.home.clone()));

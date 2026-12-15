@@ -48,6 +48,14 @@ fn binary(provider: &str) -> Result<PathBuf> {
         .map_err(Into::into)
 }
 
+pub(crate) fn installed(provider: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    binary(provider)
+        .ok()
+        .and_then(|p| p.metadata().ok())
+        .is_some_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 fn probe_one(provider: &str) -> ProviderInfo {
     let result = guard::command(provider, "", "probe").and_then(|(cmd, owner)| {
         let text = execute_observed(

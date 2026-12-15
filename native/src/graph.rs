@@ -286,7 +286,13 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
                 snapshot,
                 stage: self.stage,
             };
-            dispatch.run(ui, &prompt, self.emit, self.cancel)?
+            dispatch.run(
+                ui,
+                &prompt,
+                self.emit,
+                self.cancel,
+                Some((self.goal, self.team)),
+            )?
         } else {
             turn(executor, snapshot, &prompt, self.invoke, self.cancel)?
         };
