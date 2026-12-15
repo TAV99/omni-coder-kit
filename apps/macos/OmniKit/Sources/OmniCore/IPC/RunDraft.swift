@@ -17,6 +17,8 @@ public struct RunDraft: Sendable, Equatable {
     public var structuralReplans: Bool = false
     /// P14: reviewed note versions the Lead may read, in priority order. Empty on every new draft.
     public var leadNotes: [CoreIPC.NoteRef] = []
+    /// D/E/F: scheduling, worker context and workspace. Nil on every new draft, so nothing is sent.
+    public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
 
     public init(goal: String = "", preset: String, team: [CoreIPC.Agent], mode: DesktopMode = .rehearse,
                 test: String = "", manualRecovery: Bool = false, askQuestions: Bool = false, localTools: Bool = false) {
@@ -96,6 +98,16 @@ public struct RunDraft: Sendable, Equatable {
         if !leadNotes.isEmpty && mode == .rehearse { issues.append("Diễn tập không gửi ghi chú cho Lead. Chọn chế độ khác hoặc bỏ ghi chú.") }
         if leadNotes.count > CoreIPC.maxLeadNotes { issues.append("Chọn tối đa \(CoreIPC.maxLeadNotes) ghi chú.") }
         if structuralReplans && mode != .coordinate { issues.append("Đổi cấu trúc đồ thị chỉ có ở chế độ Điều phối.") }
+        if let policy = executionPolicy {
+            if mode != .coordinate { issues.append("Lịch thực thi chỉ có ở chế độ Điều phối.") }
+            if let n = policy.maxParallel, !CoreIPC.ExecutionPolicy.parallelRange.contains(n) { issues.append("Số tác vụ song song phải từ 1 đến 4.") }
+            if let n = policy.maxWorkerBytes, !CoreIPC.ExecutionPolicy.workerBytesRange.contains(n) {
+                issues.append("Giới hạn đầu vào worker phải từ 1024 đến 262144 byte.")
+            }
+            if !(policy.providerLimits ?? [:]).allSatisfy({ Runtime(rawValue: $0.key) != nil && CoreIPC.ExecutionPolicy.parallelRange.contains($0.value) }) {
+                issues.append("Giới hạn theo CLI phải từ 1 đến 4 tác vụ.")
+            }
+        }
         if localTools && mode == .rehearse { issues.append("Diễn tập không chạy công cụ cục bộ. Tắt tuỳ chọn tra cứu hoặc chọn chế độ khác.") }
         return issues
     }
@@ -122,6 +134,7 @@ public struct RunDraft: Sendable, Equatable {
                                manualRecovery: manualRecovery && mode == .coordinate,
                                interactiveQuestions: askQuestions, localTools: localTools,
                                structuralReplans: structuralReplans && mode == .coordinate,
-                               leadNotes: mode == .rehearse ? [] : leadNotes)
+                               leadNotes: mode == .rehearse ? [] : leadNotes,
+                               executionPolicy: mode == .coordinate ? executionPolicy : nil)
     }
 }

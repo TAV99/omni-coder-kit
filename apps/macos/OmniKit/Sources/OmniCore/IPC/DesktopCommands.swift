@@ -18,6 +18,9 @@ extension CoreIPC {
         public let adapter, operation, transport: String?
         /// P12: lookups a plan relied on, in order, bound by digests.
         public let toolResults: [ToolResultRef]?
+        /// D: the normalized policy and Core's planned waves on a plan gate.
+        public var executionPolicy: ExecutionPolicy? = nil
+        public var waves: [Wave]? = nil
     }
 
     public struct Turn: Codable, Sendable, Equatable {

@@ -87,6 +87,8 @@ public enum CoreIPC {
         public let structuralReplans: Bool?
         /// P14: exact reviewed note versions for the Lead, in priority order. Omitted when empty.
         public let leadNotes: [NoteRef]?
+        /// D/E/F: the reviewed scheduling, context and workspace policy. Omitted unless the person opted in.
+        public let executionPolicy: ExecutionPolicy?
         public let parent: Int64?
         public let shareHandoff: Bool
 
@@ -94,7 +96,8 @@ public enum CoreIPC {
                     parent: Int64? = nil, shareHandoff: Bool = false,
                     interactive: Bool = false, manualRecovery: Bool = false,
                     interactiveQuestions: Bool = false, localTools: Bool = false,
-                    structuralReplans: Bool = false, leadNotes: [NoteRef] = []) throws {
+                    structuralReplans: Bool = false, leadNotes: [NoteRef] = [],
+                    executionPolicy: ExecutionPolicy? = nil) throws {
             try CoreIPC.requireCLI(team)
             guard project.isFileURL, !shareHandoff || parent != nil, !interactiveQuestions || interactive,
                   !localTools || (interactive && mode != .rehearse) else {
@@ -104,6 +107,11 @@ public enum CoreIPC {
                 guard interactive, case .coordinate = mode else { throw IPCError.invalidRequest }
             }
             self.structuralReplans = structuralReplans ? true : nil
+            // Core binds a policy only to an interactive coordinated run with a test.
+            if let executionPolicy {
+                guard interactive, case .coordinate = mode, executionPolicy.isValid else { throw IPCError.invalidRequest }
+            }
+            self.executionPolicy = executionPolicy?.submitted
             guard leadNotes.isEmpty || (mode != .rehearse && leadNotes.count <= CoreIPC.maxLeadNotes
                                         && Set(leadNotes.map(\.id)).count == leadNotes.count) else {
                 throw IPCError.invalidRequest
@@ -170,6 +178,10 @@ public enum CoreIPC {
         public let structuralReplans: Bool?
         /// P14: the frozen note references, in priority order.
         public let leadNotes: [NoteRef]?
+        /// D/E/F: the normalized policy Core bound to the job. Nil when the run has none.
+        public let executionPolicy: ExecutionPolicy?
+        /// A localizable terminal cause (IPC "Terminal error codes"). Nil when absent or unknown.
+        public let errorCode: String?
 
         public var mode: Mode {
             if rehearsal { return .rehearse }
@@ -212,6 +224,8 @@ public enum CoreIPC {
         public let waves: [Wave]?
         /// P13: 1 for the first graph, plus one per accepted structural change.
         public let graphVersion: Int?
+        /// D/E/F: the policy this graph runs under. Nil for a run without one.
+        public let executionPolicy: ExecutionPolicy?
     }
 
     public struct Overlap: Decodable, Sendable {
@@ -227,13 +241,15 @@ public enum CoreIPC {
         public let summary, reason: String?
         /// Unfinished prerequisites, as Core computed them (P1).
         public let blockedBy: [String]?
+        /// D: tasks on the longest downstream chain, this one included. Only under a policy.
+        public let criticalDepth: Int?
         private let assigned: String?
         private let restored: Bool?
         public var executor: String { assigned ?? worker }
         public var reused: Bool { restored ?? false }
 
         enum CodingKeys: String, CodingKey {
-            case id, worker, task, status, dependsOn, writes, wave, taskAttempt, summary, reason, blockedBy
+            case id, worker, task, status, dependsOn, writes, wave, taskAttempt, summary, reason, blockedBy, criticalDepth
             case assigned = "executor", restored = "reused"
         }
     }

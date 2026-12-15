@@ -248,6 +248,10 @@ public actor RustSession: OmniCore {
         state.contextBudget = budget.flatMap { $0.id == snapshot?.run.id ? $0 : nil }
         state.leadNotes = snapshot?.run.leadNotes ?? []
         state.canUseMemory = client.supportsMemory
+        state.executionPolicy = snapshot?.run.executionPolicy
+        state.runErrorCode = snapshot?.run.errorCode
+        state.canReadExecutionReport = client.supportsExecutionPolicy
+        state.canReadTaskWorkspaces = client.supportsTaskWorktrees && snapshot?.run.executionPolicy?.usesWorktrees == true
         state.canProposeReplan = client.supportsStructuralReplans && snapshot?.canProposeReplan == true
             && snapshot?.run.status == "running" && state.pendingReplanProposal == nil
         state.draft = draft.flatMap { $0.digest == ship?.digest && ship?.state == "ready" ? $0 : nil }
@@ -799,6 +803,26 @@ public actor RustSession: OmniCore {
     /// All four P14 methods. Without them the app never offers notes or budgets.
     public nonisolated var supportsMemory: Bool { client.supportsMemory }
 
+    /// D/E: Core accepts an execution policy and reports usage.
+    public nonisolated var supportsExecutionPolicy: Bool { client.supportsExecutionPolicy }
+    /// F: private task worktrees and their read methods.
+    public nonisolated var supportsTaskWorktrees: Bool { client.supportsTaskWorktrees }
+
+    /// Read on demand only. Never contacts a provider.
+    public func executionReport(runID: String) async throws -> CoreIPC.ExecutionReport {
+        try await client.executionReport(current(runID).run.id)
+    }
+
+    /// File statistics per completed attempt. No source text.
+    public func taskWorkspaces(runID: String) async throws -> CoreIPC.TaskWorkspaces {
+        try await client.taskWorkspaces(current(runID).run.id)
+    }
+
+    /// One file's diff after an explicit selection. The caller shows it and keeps no copy.
+    public func taskDiff(runID: String, seq: Int64, path: String) async throws -> CoreIPC.TaskDiff {
+        try await client.taskDiff(current(runID).run.id, seq: seq, path: path)
+    }
+
     /// Counts and IDs only; Core never returns the prompt. A failed read keeps the last value.
     private func loadBudget(_ fresh: CoreIPC.Snapshot, generation started: Int) async {
         guard client.supportsMemory else {
@@ -1139,6 +1163,12 @@ public actor RustSession: OmniCore {
         if !draft.leadNotes.isEmpty, !client.supportsMemory {
             throw CoreError.invalidState("Core này chưa hỗ trợ ghi chú dự án. Bỏ ghi chú đã chọn hoặc cập nhật Core.")
         }
+        if draft.executionPolicy != nil, draft.mode == .coordinate, !client.supportsExecutionPolicy {
+            throw CoreError.invalidState("Core này chưa hỗ trợ lịch thực thi. Tắt tuỳ chọn hoặc cập nhật Core.")
+        }
+        if draft.executionPolicy?.usesWorktrees == true, draft.mode == .coordinate, !client.supportsTaskWorktrees {
+            throw CoreError.invalidState("Core này chưa hỗ trợ worktree riêng cho tác vụ. Chọn ảnh chụp chung hoặc cập nhật Core.")
+        }
         if draft.structuralReplans, !client.supportsStructuralReplans {
             throw CoreError.invalidState("Core này chưa hỗ trợ đổi cấu trúc đồ thị. Tắt tuỳ chọn hoặc cập nhật Core.")
         }
@@ -1154,7 +1184,7 @@ public actor RustSession: OmniCore {
            pending.test == job.test, pending.rehearsal == job.rehearsal, pending.coordinated == job.coordinated,
            pending.manualRecovery == job.manualRecovery, pending.interactiveQuestions == job.interactiveQuestions,
            pending.localTools == job.localTools, pending.structuralReplans == job.structuralReplans,
-           pending.leadNotes == job.leadNotes, pending.parent == nil {
+           pending.leadNotes == job.leadNotes, pending.executionPolicy == job.executionPolicy, pending.parent == nil {
             return try await launch(pending)
         }
         return try await launch(job)

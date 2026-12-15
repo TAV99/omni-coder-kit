@@ -79,6 +79,12 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public var leadNotes: [CoreIPC.NoteRef] = []
     /// Core offers all four P14 methods.
     public var canUseMemory = false
+    /// D/E/F: the policy bound to the run, and which reads Core offers.
+    public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
+    /// Core's terminal cause for the run, when it has a known one.
+    public var runErrorCode: String? = nil
+    public var canReadExecutionReport = false
+    public var canReadTaskWorkspaces = false
     /// Subagent cards (P9). History only; controls still come from the live snapshot.
     public var agents: AgentDeck? = nil
     /// Session recovery facts for an interrupted run (P6).
@@ -316,16 +322,22 @@ struct Projection: Sendable {
     private func proposal(_ gate: CoreIPC.Gate) -> PlanProposal {
         let tasks = gate.tasks ?? []
         guard let previous = plans[gate.version - 1] else {
-            return PlanProposal(version: gate.version, reviewer: gate.reviewer, tasks: tasks, added: [], removed: [], changed: [],
-                                previousVersion: nil, toolResults: gate.toolResults ?? [])
+            var plan = PlanProposal(version: gate.version, reviewer: gate.reviewer, tasks: tasks, added: [], removed: [], changed: [],
+                                    previousVersion: nil, toolResults: gate.toolResults ?? [])
+            plan.executionPolicy = gate.executionPolicy
+            plan.plannedWaves = gate.waves?.sorted { $0.wave < $1.wave }.map(\.tasks)
+            return plan
         }
         let old = Dictionary(previous.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let new = Set(tasks.map(\.id))
-        return PlanProposal(version: gate.version, reviewer: gate.reviewer, tasks: tasks,
-                            added: tasks.map(\.id).filter { old[$0] == nil },
-                            removed: previous.map(\.id).filter { !new.contains($0) },
-                            changed: tasks.filter { task in old[task.id].map { $0 != task } ?? false }.map(\.id),
-                            previousVersion: gate.version - 1, toolResults: gate.toolResults ?? [])
+        var plan = PlanProposal(version: gate.version, reviewer: gate.reviewer, tasks: tasks,
+                                added: tasks.map(\.id).filter { old[$0] == nil },
+                                removed: previous.map(\.id).filter { !new.contains($0) },
+                                changed: tasks.filter { task in old[task.id].map { $0 != task } ?? false }.map(\.id),
+                                previousVersion: gate.version - 1, toolResults: gate.toolResults ?? [])
+        plan.executionPolicy = gate.executionPolicy
+        plan.plannedWaves = gate.waves?.sorted { $0.wave < $1.wave }.map(\.tasks)
+        return plan
     }
 
     func render(_ snapshot: CoreIPC.Snapshot, manifest: CoreIPC.Manifest?, files: [FileChange],
@@ -394,16 +406,18 @@ struct Projection: Sendable {
                 attempt: graph.attempt, revision: graph.revision, retriesRemaining: graph.retriesRemaining,
                 exhausted: graph.exhaustedProviders ?? [],
                 nodes: graph.tasks.map {
-                    GraphNodeView(id: $0.id, task: $0.task, owner: $0.worker, executor: $0.executor, status: $0.status,
-                                  wave: $0.wave, attempt: $0.taskAttempt, reused: $0.reused, dependsOn: $0.dependsOn,
-                                  writes: $0.writes, reason: $0.reason,
-                                  blockedBy: $0.blockedBy ?? $0.dependsOn.filter { statuses[$0] != "completed" })
+                    var node = GraphNodeView(id: $0.id, task: $0.task, owner: $0.worker, executor: $0.executor, status: $0.status,
+                                             wave: $0.wave, attempt: $0.taskAttempt, reused: $0.reused, dependsOn: $0.dependsOn,
+                                             writes: $0.writes, reason: $0.reason,
+                                             blockedBy: $0.blockedBy ?? $0.dependsOn.filter { statuses[$0] != "completed" })
+                    node.criticalDepth = $0.criticalDepth
+                    return node
                 },
                 shared: graph.sharedFiles.values.sorted { $0.path < $1.path }.map {
                     SharedPath(path: $0.path, first: $0.first, second: $0.second, status: $0.status, method: $0.method ?? merges[$0.path])
                 },
                 workspaceDigest: graph.workspaceDigest, order: graph.waves?.sorted { $0.wave < $1.wave }.map(\.tasks),
-                graphVersion: graph.graphVersion)
+                graphVersion: graph.graphVersion, executionPolicy: graph.executionPolicy)
         }
 
         func owners(_ path: String) -> [String] {
@@ -452,7 +466,7 @@ struct Projection: Sendable {
                             gate: gate, turns: snapshot.turns ?? [],
                             testReport: evidence?.report ?? (job.status == "integrated" ? passedReport : nil),
                             textResult: job.test == nil ? job.output : nil, candidateDigest: manifest?.digest,
-                            problem: problem ?? job.error, chatOpen: snapshot.chatOpen == true,
+                            problem: problem ?? ExecutionText.failure(job.errorCode) ?? job.error, chatOpen: snapshot.chatOpen == true,
                             facts: facts, plan: plan.map(proposal), graph: graph, recovery: recovery, lead: lead,
                             assessments: assessments, validation: validation, telemetry: turns, candidate: candidate,
                             candidateRejected: rejected || job.status == "rejected")

@@ -32,9 +32,17 @@ public struct PlanProposal: Codable, Equatable, Sendable {
     public let previousVersion: Int?
     /// P12: lookups this plan relied on, bound by request and result digests.
     public var toolResults: [CoreIPC.ToolResultRef] = []
+    /// D: the normalized policy on the gate, and Core's planned waves under it.
+    public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
+    public var plannedWaves: [[String]]? = nil
 
-    /// Dependency waves: wave 1 has no prerequisites inside the plan.
+    /// Core's planned waves when the gate carries them; otherwise dependency levels,
+    /// where wave 1 has no prerequisites inside the plan.
     public var waves: [[CoreIPC.Assignment]] {
+        if let plannedWaves {
+            let byID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return plannedWaves.map { $0.compactMap { byID[$0] } }.filter { !$0.isEmpty }
+        }
         let levels = PlanWaves.levels(tasks.map { ($0.id, $0.dependsOn) })
         let count = levels.values.max() ?? 0
         return count == 0 ? [] : (1...count).map { wave in tasks.filter { levels[$0.id] == wave } }
@@ -69,6 +77,8 @@ public struct GraphNodeView: Codable, Equatable, Sendable, Identifiable {
     public let reason: String?
     /// Prerequisites that have not completed.
     public let blockedBy: [String]
+    /// D: tasks on the longest downstream chain, this one included. Nil without a policy.
+    public var criticalDepth: Int? = nil
 }
 
 public struct SharedPath: Codable, Equatable, Sendable, Identifiable {
@@ -89,6 +99,8 @@ public struct GraphSummary: Codable, Equatable, Sendable {
     public var order: [[String]]? = nil
     /// P13 graph version. Nil unless the run opted in to structural replanning.
     public var graphVersion: Int? = nil
+    /// D/E/F: the policy this graph runs under.
+    public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
 
     public var waves: [[GraphNodeView]] {
         if let order {
