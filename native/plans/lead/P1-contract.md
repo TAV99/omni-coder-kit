@@ -49,8 +49,12 @@ assert_eq!(a["worker_questions"], true);
 
 - [x] Require a nonzero targeted test count. Run `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh` against the intended kit. Confirm the [P0](P0-retry.md) suite runs when present. Keep the ten shared JSON cases unchanged unless a coordinated contract revision is approved.
 - [x] Check `native/tests/support/swift_contract.py` before requiring new suite names in older kits. Report missing suites separately.
-- [ ] Desktop owner follow-up — adopt the six D/E/F checks in `apps/macos/OmniKit/Tests/OmniCoreTests/RustExecutionTests.swift` and run the shared contract against that kit. Keep [P0](P0-retry.md) in its own suite.
+- [x] Desktop owner follow-up — adopt the six D/E/F checks in `apps/macos/OmniKit/Tests/OmniCoreTests/RustExecutionTests.swift` and run the shared contract against that kit. Keep [P0](P0-retry.md) in its own suite.
 - [x] Record the tested revisions, changes and results in [Core handoff](../../HANDOFF.md). Pass the verified request shapes and failure cases to [P2](P2-discovery.md) and [P3](P3-design-team.md).
+
+## Desktop follow-up · 2026-12-16
+
+The [P0 review](P0-retry.md#offline-verification--2026-12-16) verified all six permanent `RustExecutionTests` from `01ac3e25` alongside the separate retry suite. The P1 and readiness Rust filters passed 39 tests. Use [P2](P2-discovery.md) for the next split-client check.
 
 ## Core results · 2026-12-16
 

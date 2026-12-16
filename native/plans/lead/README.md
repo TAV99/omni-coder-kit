@@ -1,6 +1,6 @@
 # Lead P0–P5 · Implementation handoff
 
-**2026-12-16 · Planned.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
+**2026-12-16 · P0 and P1 verified offline. P2 ready.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
 
 The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readiness` links the JSON-RPC examples, verification commands, library benchmark and disposable sandbox. These are separate from the P0 checkout and the ten P15 scenarios. Keep the desktop entry conditions below.
 
@@ -17,18 +17,21 @@ The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readines
 
 ## Source of truth
 
-- Combined checkout `codex/lead-design` at `8e44904` includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
-- The desktop checkout `claude/lead-execution-ui` at `3cd53b8` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. The seven D/E/F app changes are already present in both trees.
+- Core checkout `codex/lead-readiness` at `7c2129a3` includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
+- The desktop checkout `claude/lead-execution-ui` at `3b47c51c` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. Both trees have the seven original D/E/F app changes. The desktop tree also has the P0 fix and both contract suites. Use the [verified split setup](P0-retry.md#offline-verification--2026-12-16) for P2.
 - Keep `codex/native-integration`, `3.2.0`, the installed app and the user's service state untouched. Follow [Graphify](../../../GRAPHIFY.md) in each worktree. A UI reference is insufficient evidence of service support. Match `health.methods` per operation.
 - One chat belongs to a project thread. Thread version, feed cursor, plan version, run sequence and worker request identity are independent. Rust owns transitions, grants, persisted receipts and shared content. Do not synthesize approval from a message, a replay or a local preview.
 - Use isolated CLI doubles for offline checks. Any live follow-up requires explicit authorization. Keep provider APIs, uploads, automatic retries, candidate acceptance, export, push, merge and release out of scope. Record changes for review before any requested commit. Keep text, raw prompts, answers, notes, credentials and diffs out of logs.
 
 ## Shared checks
 
-Run from the combined root. For split validation, set `kit` to the desktop checkout's absolute `apps/macos/OmniKit` directory instead. Run `bash native/setup.sh` only when preparing missing prerequisites in the development checkout. Check [contract setup](../../DESKTOP.md) first.
+Run from the Core root. Set `kit` to the absolute package path of the desktop worktree under review. Use the bundled package only after integration. Run `bash native/setup.sh` only when preparing missing prerequisites in the development checkout. Check [contract setup](../../DESKTOP.md) first.
 
 ```sh
-kit="$PWD/apps/macos/OmniKit"
+# Change the desktop branch when testing another agent's revision.
+desktop=$(git worktree list --porcelain | awk '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/claude/lead-execution-ui" {print p}')
+test -n "$desktop" || exit 1
+kit="$desktop/apps/macos/OmniKit"
 git rev-parse HEAD
 git -C "$kit" rev-parse HEAD
 git status --short

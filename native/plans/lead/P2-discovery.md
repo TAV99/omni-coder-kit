@@ -12,6 +12,24 @@
 
 Desktop owner after [P0](P0-retry.md) with [P1](P1-contract.md) fixtures. Use the [discovery wire contract](../../LEAD-DISCOVERY.md). Paths below are relative to `apps/macos/OmniKit/`. Follow the [Lead handoff and shared checks](README.md). All paths start at the repository root unless scoped below.
 
+## Next work after the P0 review · 2026-12-16
+
+Start with desktop `3b47c51c` and Core `codex/lead-readiness` at `7c2129a3`. Use the desktop agent's own checkout. The P0 fix and the six D/E/F tests are already in that desktop revision. Run the contract script from the readiness checkout with the absolute desktop package path. A default invocation there exercises an older bundled client.
+
+| Order | Owner and deliverable | Evidence before proceeding |
+| --- | --- | --- |
+| 1 | Desktop builds the five discovery calls and typed models in section 1. | Decode the [20 discovery pairs](../../tests/lead/discovery.json). Check a fresh Core with no preset, worker or test selection. Make ordinary New Run usable when discovery is absent. |
+| 2 | Desktop builds session state before connecting the composer. | In `RustDiscoveryTests`, settle the same version after a pending response. Drop one reply after acceptance and retry manually with the original payload. Count exactly one Lead launch. Include 8,192 and 8,193 UTF-8 bytes. |
+| 3 | Desktop connects the project picker, one Lead composer and question controls. | In `RustDiscoveryWindowTests`, answer from competing windows, reconnect, cancel, change project and reject late results. Verify no run creation or worker calls. Check the P0 retry pane and keyboard shortcuts during the first desktop walkthrough. |
+| 4 | Core owner checks the supplied desktop revision against the same Rust build. | Run the [shared checks](README.md#shared-checks) on that pair. Report both P2 suites by name, all ten historical scenarios and the P0 and D/E/F suites. Keep P3 disabled until the thread is settled and all questions are resolved. |
+
+The [sandbox](READINESS.md#f--open-a-disposable-cli-sandbox) offers an independent CLI example via `./native/dev-sandbox.sh discovery`. Discover its thread and version from the printed JSON. Use fresh fixtures for automated tests. The [P3 handoff](P3-design-team.md) carries project identity, thread ID and the current server version. It must never submit a run from a chat send.
+
+### Core work in parallel
+
+- [ ] Extend the [xUnit checker](../../tests/support/swift_contract.py) and its tests to recognize `OmniCoreTests.RustDiscoveryTests` and `OmniUITests.RustDiscoveryWindowTests` in their respective modules. Test missing, filtered, skipped and failing cases. Keep older kits usable and require both suites explicitly for P2 sign-off.
+- [ ] Recheck the discovery samples and the [readiness races](../../tests/e2e/readiness.rs) on the pinned Core before changing any RPC. Reproduce any mismatch first. Preserve the ten original scenario files.
+
 ## 1. Decode the real thread
 
 - [ ] Create `Tests/OmniCoreTests/RustDiscoveryTests.swift`. Start a P15 fixture without selecting a team. Assert open returns version zero and listing, reading and opening spend no CLI calls. Add a missing-method fixture and require the ordinary New Run flow to remain available.
