@@ -18,23 +18,38 @@ Closing the window leaves Core running. Before switching Core builds, finish act
 
 ## Separate checkouts
 
-The app and the Rust service may live in different worktrees. Run these commands in the Rust repository root. The example path matches the design checkout used for P0. Substitute the OmniKit package directory if it moves.
+The app and the Rust service may live in different worktrees. Run these commands in the Rust repository root. Choose the desktop branch under review and check its working tree before running the tests.
 
 ## Offline contract check
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
-kit="$PWD/.claude/worktrees/omni-native-macos-design-9f0893/apps/macos/OmniKit"
-bash native/test-swift-contract.sh "$kit"
+branch=agy/lead-execution-ui
+desktop=$(git worktree list --porcelain | awk -v b="$branch" '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/" b {print p}')
+test -n "$desktop" || exit 1
+kit="$desktop/apps/macos/OmniKit"
+git -C "$kit" status --short --branch
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh "$kit"
 ```
 
 Install the pinned TypeScript tools using `bash setup.sh` from `native/` before the offline run. The script runs the Rust release delivery case and then Swift Testing over isolated services. It requires the ten [P15 scenario files](tests/scenarios/), Xcode tools including Python 3.9+ and a recent Node. No login, model prompt or GUI is needed.
 
-The runner validates SwiftPM xUnit results across modules. An empty XCTest report alongside valid Swift Testing reports is acceptable. Zero matching tests, missing required groups, skipped tests or missing scenario names fail the run. Test the checker separately with `/usr/bin/python3 -B native/tests/support/test_swift_contract.py` from the repository root.
+The runner schedules `RustQuotaTests` separately to protect its four-second reset window. It runs the remaining contracts against the same build and validates SwiftPM xUnit results from both invocations across modules. An empty XCTest report alongside valid Swift Testing reports is acceptable. Zero matching tests, missing required groups, skipped tests or missing scenario names fail the run. Test the checker separately with `/usr/bin/python3 -B native/tests/support/test_swift_contract.py` from the repository root.
 
 ### Lead contract coverage
 
-The runner also prints separate passing counts for `RustRetryPolicyTests` (Lead P0) and `RustExecutionTests` (D/E/F). Keep the suite and filename identical under `Tests/OmniCoreTests/`. When a kit supplies either file, its top-level suite must have a passing test in the xUnit report. An absent file keeps the older ten-case baseline runnable. A zero count never proves that feature. See [Lead P1](plans/lead/P1-contract.md) for the tested build and remaining desktop work.
+By default the runner checks each Lead suite supplied by the desktop package. Keep the filename identical to the top-level suite name under `Tests/<module>/`. Older kits can run the historical cases with missing Lead files. A zero count never proves coverage.
+
+| Module | Required for Lead P2 |
+| --- | --- |
+| OmniCoreTests | `RustRetryPolicyTests`, `RustExecutionTests`, `RustDiscoveryTests` |
+| OmniUITests | `RustDiscoveryWindowTests` |
+
+For [P2 sign-off](plans/lead/P2-discovery.md), require all four suites even when a source file is absent. Each fully qualified suite must report at least one passing case. A nested suite or the same name under another module cannot satisfy that check. Review individual cases against the plan as well.
+
+```sh
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"
+```
 
 ### Delivery fixture
 

@@ -1,6 +1,6 @@
 # Lead P0–P5 · Implementation handoff
 
-**2026-12-16 · P0 and P1 verified offline. P2 ready.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
+**2026-12-16 · P0 and P1 verified offline. P2 Core checks ready. Desktop verification in progress.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
 
 The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readiness` links the JSON-RPC examples, verification commands, library benchmark and disposable sandbox. These are separate from the P0 checkout and the ten P15 scenarios. Keep the desktop entry conditions below.
 
@@ -29,19 +29,20 @@ Run from the Core root. Set `kit` to the absolute package path of the desktop wo
 
 ```sh
 # Change the desktop branch when testing another agent's revision.
-desktop=$(git worktree list --porcelain | awk '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/claude/lead-execution-ui" {print p}')
+desktop=$(git worktree list --porcelain | awk '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/agy/lead-execution-ui" {print p}')
 test -n "$desktop" || exit 1
 kit="$desktop/apps/macos/OmniKit"
 git rev-parse HEAD
 git -C "$kit" rev-parse HEAD
 git status --short
 git -C "$kit" status --short
-(cd native && cargo test --locked --offline --release --test e2e -- discovery:: execution:: worker_dialogue)
+(cd native && cargo test --locked --offline --release --test e2e -- discovery:: execution:: worker_dialogue readiness:: --test-threads=2)
+/usr/bin/python3 -B native/tests/support/test_swift_contract.py
 (cd "$kit" && swift build --build-tests -Xswiftc -warnings-as-errors && swift test)
-CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh "$kit"
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"
 ```
 
-Use the contract runner for `P15Fixture` suites. It builds a temporary release service view, prepares the delivery case, checks xUnit output and cleans up. Expect all ten historical scenarios and each new suite to run. A filtered zero, skip or mock-only success cannot count. Check the new suite names in output because the original Python validator requires only the baseline groups. Run `npm test` in each changed checkout before commit. Run `scripts/graphify build` then `scripts/graphify check` after edits.
+Use the contract runner for `P15Fixture` suites. It builds a temporary release service view, prepares the delivery case, checks xUnit output and cleans up. Expect all ten historical scenarios and each new suite to run. A filtered zero, skip or mock-only success cannot count. The [P2 check](../../DESKTOP.md#lead-contract-coverage) requires both discovery suites plus retry and execution. Omit `--require-p2` for older clients or work in progress and record any missing suites. Verify future P3–P5 suites separately. Run `npm test` in each changed checkout before commit. Run `scripts/graphify build` then `scripts/graphify check` after edits.
 
 ## Handoff after each phase
 

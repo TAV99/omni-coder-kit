@@ -14,7 +14,7 @@ Desktop owner after [P0](P0-retry.md) with [P1](P1-contract.md) fixtures. Use th
 
 ## Next work after the P0 review · 2026-12-16
 
-Start with desktop `3b47c51c` and Core `codex/lead-readiness` at `7c2129a3`. Use the desktop agent's own checkout. The P0 fix and the six D/E/F tests are already in that desktop revision. Run the contract script from the readiness checkout with the absolute desktop package path. A default invocation there exercises an older bundled client.
+The P0 baseline is desktop `3b47c51c` and Core `7c2129a3`. Use the current `codex/lead-readiness` runner for P2. Use the desktop agent's own checkout. The P0 fix and the six D/E/F tests are already in that desktop revision. Run the contract script from the readiness checkout with the absolute desktop package path. A default invocation there exercises an older bundled client.
 
 | Order | Owner and deliverable | Evidence before proceeding |
 | --- | --- | --- |
@@ -27,8 +27,34 @@ The [sandbox](READINESS.md#f--open-a-disposable-cli-sandbox) offers an independe
 
 ### Core work in parallel
 
-- [ ] Extend the [xUnit checker](../../tests/support/swift_contract.py) and its tests to recognize `OmniCoreTests.RustDiscoveryTests` and `OmniUITests.RustDiscoveryWindowTests` in their respective modules. Test missing, filtered, skipped and failing cases. Keep older kits usable and require both suites explicitly for P2 sign-off.
-- [ ] Recheck the discovery samples and the [readiness races](../../tests/e2e/readiness.rs) on the pinned Core before changing any RPC. Reproduce any mismatch first. Preserve the ten original scenario files.
+- [x] Extend the [xUnit checker](../../tests/support/swift_contract.py) and its tests to recognize `OmniCoreTests.RustDiscoveryTests` and `OmniUITests.RustDiscoveryWindowTests` in their respective modules. Test missing, filtered, skipped and failing cases. Keep older kits usable and require both suites explicitly for P2 sign-off.
+- [x] Recheck the discovery samples and the [readiness races](../../tests/e2e/readiness.rs) on the pinned Core before changing any RPC. Reproduce any mismatch first. Preserve the ten original scenario files.
+
+### Core verification · 2026-12-16
+
+On `codex/lead-readiness` based on `7cf9eb8d`, the initial offline selection passed 39 Rust tests including the discovery samples and readiness races. Two new [regressions](../../tests/e2e/readiness.rs) cover failed answers and invalidation of a reviewed design. The full release suite passed 255 tests with six opt-in checks ignored. Formatting, Clippy with warnings denied and all 12 Python checker tests passed. No production RPC, sample pair or historical scenario changed.
+
+With desktop `3b47c51c`, a quota reset test timed out during a concurrent Rust run. Both isolated reruns passed all 52 old tests and all ten scenarios. The strict runner then correctly rejected that kit for missing both P2 suites. The first P2 desktop snapshot also failed a cancellation assertion when the turn was cancelled before the CLI launched. The next desktop snapshot waited for the launch and passed both discovery suites. The quota test still timed out on both snapshots under concurrent fixture load. Its worker ran past the four-second deadline without reporting a wait. The runner now executes the two quota cases separately and includes their results in the same mandatory validation.
+
+### Desktop contract evidence · 2026-12-16
+
+An isolated copy of `agy/lead-execution-ui` at `3b47c51c` plus 14 working files passed `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"` twice with the release service. Both runs matched 10/10 scenarios across 62 passing tests. Separately, `swift test --skip-build` without the contract environment reported 216 passes and 54 skips. These totals overlap. SHA-256 prefixes identify the service (`02abe990cac3`), `RustDiscoveryTests.swift` (`811b2812f541`) and `RustDiscoveryWindowTests.swift` (`a4af117550f9`). This is interim CLI evidence. Repeat the check on the final desktop revision. The desktop owner still needs to inspect keyboard behavior, focus, privacy and the retry pane in the app.
+
+| Coverage | Passing cases | Observed behavior |
+| --- | ---: | --- |
+| P15B and prior contracts | 39 | All ten original scenarios including delivery. Both quota tests ran separately. |
+| RustRetryPolicyTests and RustExecutionTests | 7 + 6 | Existing P0 and D/E/F coverage retained. |
+| RustDiscoveryTests | 6 | All 20 pairs, zero-call startup, capability fallback, same-version settlement, paging, typed answers, explicit receipt recovery, UTF-8 limits, cancellation, failure and interruption. |
+| RustDiscoveryWindowTests | 4 | Stale competing answer, lost receipt, cancel and reconnect with draft, project replacement and late results. No run or worker launched. |
+
+### Offline discovery fixture for the desktop owner
+
+Use a fresh P15 fixture with the Codex double. The [fixture](../../tests/fixtures/p15.h) logs process counts under `.codex`, `.claude` and `.gemini` (AGY).
+
+1. Send `p2-brief` to a new thread. At version 1 require text `goal` and one `target` choice (`mac` recommended or `web`). Optional `extras` accepts `docs`, `tests` and custom text. Two targets must fail without a version change or a CLI call.
+2. With a valid target, set `goal` to `p2-quota` and then `p2-auth` in separate requests. Expect `quota` at version 2 and `auth_required` at version 3. Questions persist across restart. Recover an uncertain receipt with the exact original key and payload. Each intentional new answer needs a fresh key and the latest version.
+3. Answer with `sum` and a valid target. Expect settled version 4 with no open questions, four Lead calls, zero workers and an empty run history. Replaying the exact request must spend no call even if the journal reordered choices.
+4. Only a separate design request at the latest version produces an unapproved proposal. Reopening discussion clears a prior design and team immediately. Cancelling that turn and restarting cannot revive old approvals or start a run.
 
 ## 1. Decode the real thread
 
@@ -54,4 +80,4 @@ The [sandbox](READINESS.md#f--open-a-disposable-cli-sandbox) offers an independe
 ## 3. Exit checks
 
 - [ ] Add `Tests/OmniUITests/RustDiscoveryWindowTests.swift` using the real client. Cover two windows, stale answers, a lost receipt, project replacement, restart and a cancelled turn. Assert one provider call per accepted send, no worker calls and no new run.
-- [ ] From the combined root run `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh` with the intended kit per [shared checks](README.md#shared-checks). Confirm both suites executed. Verify keyboard-only interaction and that no private text reaches logs. Pass the latest settled thread to [P3](P3-design-team.md).
+- [ ] From the combined root run `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"` with the intended kit per [shared checks](README.md#shared-checks). Confirm both suites executed. Verify keyboard-only interaction and that no private text reaches logs. Pass the latest settled thread to [P3](P3-design-team.md).

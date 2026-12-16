@@ -54,3 +54,23 @@ static int dual_failure(const char *prompt, const char *exe) {
     } else return 53;
     return 0;
 }
+
+// P2 chat only. Match the current input so earlier turns cannot trigger another failure.
+static int discovery_brief(const char *prompt) {
+    if (strstr(prompt,"\"current\":{\"text\":")) {
+        reply("{\"reply\":\"Clarify the goal\",\"questions\":["
+              "{\"id\":\"goal\",\"type\":\"text\",\"label\":\"Goal?\",\"required\":true},"
+              "{\"id\":\"target\",\"type\":\"single\",\"label\":\"Target?\",\"required\":true,"
+              "\"choices\":[{\"id\":\"mac\",\"label\":\"Mac\",\"recommended\":true},{\"id\":\"web\",\"label\":\"Web\"}]},"
+              "{\"id\":\"extras\",\"type\":\"multiple\",\"label\":\"Extras?\",\"required\":false,\"allow_other\":true,"
+              "\"choices\":[{\"id\":\"docs\",\"label\":\"Docs\"},{\"id\":\"tests\",\"label\":\"Tests\"}]}]}",1);
+    } else if (strstr(prompt,"\"current\":{\"answers\":[{\"id\":\"goal\",\"text\":\"p2-quota\"}")) {
+        puts("{\"type\":\"turn.failed\",\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"PRIVATE_FIXTURE_MARKER\"}}");
+    } else if (strstr(prompt,"\"current\":{\"answers\":[{\"id\":\"goal\",\"text\":\"p2-auth\"}")) {
+        fputs("Authentication required PRIVATE_FIXTURE_MARKER\n",stderr);
+        return 1;
+    } else {
+        reply("{\"reply\":\"Ready to propose a design\"}",1);
+    }
+    return 0;
+}

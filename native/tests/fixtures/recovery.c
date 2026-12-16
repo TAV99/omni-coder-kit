@@ -142,6 +142,9 @@ int main(int argc, char **argv) {
     }
     if (strstr(prompt,"Omni discovery")) {
         if (!strstr(argv[0],"codex")) return 19;
+        if (strstr(prompt,"Omni discovery / chat") && strstr(prompt,"p2-brief") &&
+            (strstr(prompt,"\"current\":{\"text\":\"p2-brief\"}") || strstr(prompt,"\"current\":{\"answers\":")))
+            return discovery_brief(prompt);
         if (strstr(prompt,"slow-discovery")) sleep(8);
         if (strstr(prompt,"continue-from-run")) {
             if (!strstr(prompt,"review_approved") || !strstr(prompt,"tests_passed")) return 24;

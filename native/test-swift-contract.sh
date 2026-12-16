@@ -2,9 +2,14 @@
 # The Swift and Rust source trees may be in separate Git worktrees.
 set -euo pipefail
 native=$(cd "$(dirname "$0")" && pwd -P)
+require_p2=false
+if [[ ${1:-} == --require-p2 ]]; then
+    require_p2=true
+    shift
+fi
 kit=${1:-"$native/../apps/macos/OmniKit"}
-if [[ ! -f "$kit/Tests/OmniCoreTests/RustContractTests.swift" ]]; then
-    echo 'Usage: bash native/test-swift-contract.sh /path/to/apps/macos/OmniKit' >&2
+if [[ $# -gt 1 || $kit == -* || ! -f "$kit/Tests/OmniCoreTests/RustContractTests.swift" ]]; then
+    echo 'Usage: bash native/test-swift-contract.sh [--require-p2] [/path/to/apps/macos/OmniKit]' >&2
     exit 2
 fi
 kit=$(cd "$kit" && pwd -P)
@@ -57,7 +62,15 @@ export OMNI_CONTRACT_DELIVERY_PID="$daemon"
 /usr/bin/python3 -B "$check" ready "$core"
 
 cd "$kit"
-swift test --filter 'IPCContractTests|Rust[A-Za-z]+Tests' \
+# The quota suite sets a four-second reset before plan approval. Run it
+# without competing CLI fixtures, then validate both reports together.
+quota_suite='OmniCoreTests[.]RustQuotaTests'
+swift test --filter "$quota_suite" --xunit-output "$scratch/results-quota.xml"
+swift test --skip-build --filter 'IPCContractTests|Rust[A-Za-z]+Tests' --skip "$quota_suite" \
     --xunit-output "$scratch/results.xml"
 /usr/bin/python3 -B "$check" restored "$core"
-/usr/bin/python3 -B "$check" results "$scratch" "$kit"
+set -- results "$scratch" "$kit"
+if [[ $require_p2 == true ]]; then
+    set -- "$@" --require-p2
+fi
+/usr/bin/python3 -B "$check" "$@"

@@ -1,6 +1,8 @@
 """Regression checks for the macOS contract runner, independent of SwiftPM."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -34,6 +36,20 @@ class ContractTests(unittest.TestCase):
         (self.root / "results.xml").write_text('<testsuite tests="0"/>')
         self.assertEqual(self.check(), [])
 
+    def test_separate_quota_report_is_required_and_validated(self):
+        quota = "OmniCoreTests.RustQuotaTests"
+        case = self.suite.find(f"testcase[@classname='{quota}']")
+        self.suite.remove(case)
+        self.assertIn("Missing passing suite " + quota, self.check())
+        report = ET.Element("testsuite")
+        report.append(case)
+        path = self.root / "results-quota-swift-testing.xml"
+        ET.ElementTree(report).write(path)
+        self.assertEqual(self.check(), [])
+        ET.SubElement(case, "failure")
+        ET.ElementTree(report).write(path)
+        self.assertIn(quota + ".feature failure", self.check())
+
     def test_no_results_or_zero_matches(self):
         self.assertTrue(check_cases(self.root)[0])
         self.suite.clear()
@@ -51,22 +67,95 @@ class ContractTests(unittest.TestCase):
         for name in ["memory", "delivery", "quota"]:
             self.assertIn(name, errors)
 
+    lead_cases = {
+        "RustRetryPolicyTests": "OmniCoreTests",
+        "RustExecutionTests": "OmniCoreTests",
+        "RustDiscoveryTests": "OmniCoreTests",
+        "RustDiscoveryWindowTests": "OmniUITests",
+    }
+
     def test_lead_suites_only_required_in_kits_that_supply_them(self):
-        tests = self.root / "Tests/OmniCoreTests"
-        tests.mkdir(parents=True)
         self.assertEqual(self.check(), [])
         errors, _, _, counts = check_cases(self.root, self.root)
         self.assertEqual(errors, [])
-        self.assertEqual(counts, {"RustRetryPolicyTests": 0, "RustExecutionTests": 0})
-        for name in counts:
+        self.assertEqual(counts, dict.fromkeys(self.lead_cases, 0))
+        for name, module in self.lead_cases.items():
+            tests = self.root / "Tests" / module
+            tests.mkdir(parents=True, exist_ok=True)
             (tests / (name + ".swift")).touch()
-            group = "OmniCoreTests." + name
+            group = module + "." + name
             self.assertIn("Missing passing suite " + group, check_cases(self.root, self.root)[0])
             self.add(group, "throughRust")
             self.check()
             errors, _, _, updated = check_cases(self.root, self.root)
             self.assertEqual(errors, [])
             self.assertEqual(updated[name], 1)
+
+    def test_window_requires_its_own_module_and_top_level_suite(self):
+        folder = self.root / "Tests/OmniUITests"
+        folder.mkdir(parents=True)
+        (folder / "RustDiscoveryWindowTests.swift").touch()
+        self.add("OmniCoreTests.RustDiscoveryWindowTests", "wrongModule")
+        self.add("OmniUITests.RustDiscoveryWindowTests.Nested", "wrongSuite")
+        self.add("OmniCoreTests.RustDiscoveryTests", "throughRust")
+        self.check()
+        errors, _, _, counts = check_cases(self.root, self.root)
+        self.assertIn("Missing passing suite OmniUITests.RustDiscoveryWindowTests", errors)
+        self.assertEqual(counts["RustDiscoveryWindowTests"], 0)
+        self.assertEqual(counts["RustDiscoveryTests"], 1)
+
+    def test_discovery_issue_fails_even_with_a_passing_sibling(self):
+        for group in ("OmniCoreTests.RustDiscoveryTests", "OmniUITests.RustDiscoveryWindowTests"):
+            self.add(group, "passing")
+            for issue in ("skipped", "failure", "error"):
+                with self.subTest(group=group, issue=issue):
+                    case = self.add(group, "problem")
+                    ET.SubElement(case, issue)
+                    self.assertIn(f"{group}.problem {issue}", self.check())
+                    self.suite.remove(case)
+
+    def test_p2_signoff_requires_all_four_suites_across_reports(self):
+        self.check()
+        errors, _, _, _ = check_cases(self.root, require_p2=True)
+        self.assertEqual(len(errors), 4)
+        for name, module in self.lead_cases.items():
+            self.assertIn(f"Missing passing suite {module}.{name}", errors)
+        ui = ET.Element("testsuite")
+        for name, module in self.lead_cases.items():
+            row = self.add(module + "." + name, "throughRust")
+            if module == "OmniUITests":
+                self.suite.remove(row)
+                ui.append(row)
+        self.check()
+        # SwiftPM may split modules across files or repeat the same report.
+        ET.ElementTree(ui).write(self.root / "results-ui.xml")
+        ET.ElementTree(ui).write(self.root / "results-ui-copy.xml")
+        errors, matched, _, counts = check_cases(self.root, require_p2=True)
+        self.assertEqual(errors, [])
+        self.assertEqual(matched, len(SCENARIOS))
+        self.assertEqual(counts, dict.fromkeys(self.lead_cases, 1))
+
+    def test_p2_command_rejects_filtered_window_and_reports_both_counts(self):
+        def results(*flags):
+            return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("swift_contract.py")),
+                                   "results", str(self.root), str(self.root), *flags],
+                                  capture_output=True, text=True, check=False)
+
+        for name, module in self.lead_cases.items():
+            if module == "OmniCoreTests":
+                self.add(module + "." + name, "throughRust")
+        self.check()
+        self.assertEqual(results().returncode, 0)
+        missing = results("--require-p2")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("Missing passing suite OmniUITests.RustDiscoveryWindowTests", missing.stderr)
+        self.add("OmniUITests.RustDiscoveryWindowTests", "throughRust")
+        self.check()
+        ok = results("--require-p2")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for name in self.lead_cases:
+            self.assertIn(f"{name} — 1 passing", ok.stdout)
+        self.assertNotEqual(results("--require-p22").returncode, 0)
 
     def test_pinned_compiler_is_mandatory(self):
         (self.root / "package.json").write_text('{"dependencies":{"typescript":"5.9.3"}}')

@@ -339,3 +339,124 @@ fn developer_sandbox() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+#[test]
+fn discovery_failed_answers_remain_open_until_an_explicit_retry_settles() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f, "brief");
+    let v = prompt(&f, t, "p2-brief");
+    let questions = &v["questions"];
+    assert_eq!(questions[0]["type"], "text");
+    assert_eq!(questions[1]["type"], "single");
+    assert_eq!(questions[2]["type"], "multiple");
+    assert_eq!(questions[2]["required"], false);
+    let answer = |version: i64, text: &str| {
+        json!({
+            "thread":t, "version":version, "key":format!("reply-{version}"),
+            "answers":[{"id":"target","selected":["mac"]},{"id":"goal","text":text}]
+        })
+    };
+    let mut invalid = answer(1, "sum");
+    invalid["answers"][0]["selected"] = json!(["mac", "web"]);
+    assert!(f.try_rpc("discovery_send", invalid).is_err());
+    assert_eq!(settled(&f, t), v);
+    assert_eq!(f.launches(".codex"), 1);
+
+    for (version, text, reason) in [(1, "p2-quota", "quota"), (2, "p2-auth", "auth_required")] {
+        let request = answer(version, text);
+        f.rpc("discovery_send", request.clone());
+        let failed = settled(&f, t);
+        let entry = failed["entries"].as_array().unwrap().last().unwrap();
+        assert_eq!(entry["state"], "failed");
+        assert_eq!(entry["output"], json!({"reason":reason}));
+        assert_eq!(failed["version"], version + 1);
+        assert_eq!(failed["questions"], *questions);
+        f.interrupt();
+        f.launch().unwrap();
+        assert_eq!(f.rpc("discovery_send", request)["replayed"], true);
+        assert!(f.try_rpc("discovery_send", answer(version, "sum")).is_err());
+        assert!(
+            f.try_rpc(
+                "design_propose",
+                json!({
+                    "thread":t, "version":version+1, "key":"draft"
+                })
+            )
+            .is_err()
+        );
+        assert_eq!(settled(&f, t), failed);
+        assert_eq!(f.launches(".codex"), (version + 1) as usize);
+    }
+
+    let mut accepted = answer(3, "sum");
+    accepted["answers"].as_array_mut().unwrap().push(json!({
+        "id":"extras", "selected":["tests","docs"], "other":"Accessibility"
+    }));
+    f.rpc("discovery_send", accepted.clone());
+    let done = settled(&f, t);
+    assert_eq!(done["entries"][3]["state"], "done");
+    assert!(done["questions"].is_null());
+    assert_eq!(
+        done["entries"][3]["input"]["answers"],
+        json!([
+            {"id":"goal","text":"sum"}, {"id":"target","selected":["mac"]},
+            {"id":"extras","selected":["docs","tests"], "other":"Accessibility"}
+        ])
+    );
+    // Replay the original payload. The journal has normalized both answer and choice order.
+    assert_eq!(f.rpc("discovery_send", accepted)["replayed"], true);
+    assert_eq!(f.launches(".codex"), 4);
+    assert!(
+        f.try_rpc(
+            "design_propose",
+            json!({"thread":t,"version":3,"key":"draft"})
+        )
+        .is_err()
+    );
+    f.rpc(
+        "design_propose",
+        json!({"thread":t,"version":4,"key":"draft"}),
+    );
+    let review = settled(&f, t);
+    assert_eq!(review["design"]["goal"], "sum");
+    assert_eq!(review["approved"], false);
+    assert!(review["assembly"].is_null() && review["run_id"].is_null());
+    assert_eq!(f.launches(".codex"), 5);
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+}
+
+#[test]
+fn discovery_reopening_discussion_revokes_review_even_after_cancel_and_restart() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f, "reopen");
+    let design = draft(&f, t);
+    let mut start = assemble(&f, t, &design);
+    let request = json!({"thread":t, "version":4, "key":"discuss", "text":"slow-discovery"});
+    f.rpc("discovery_send", request.clone());
+    let pending = f.wait("discovery_read", json!({"thread":t}), |v| {
+        v["pending"] == true && f.launches(".codex") == 3
+    });
+    assert_eq!(pending["version"], 5);
+    assert_eq!(pending["approved"], false);
+    assert!(pending["design"].is_null() && pending["assembly"].is_null());
+    assert!(f.try_rpc("design_start_plan", start.clone()).is_err());
+    f.rpc("discovery_cancel", json!({"thread":t,"version":5}));
+    let cancelled = settled(&f, t);
+    assert_eq!(cancelled["entries"][4]["state"], "cancelled");
+    f.interrupt();
+    f.launch().unwrap();
+    assert_eq!(f.rpc("discovery_send", request)["replayed"], true);
+    // Refreshing the thread version cannot make an obsolete digest valid.
+    start["version"] = json!(5);
+    assert!(f.try_rpc("design_start_plan", start).is_err());
+    assert!(f.try_rpc("design_decide", json!({
+        "thread":t, "version":5, "key":"old", "decision":"approve", "digest":design["design"]["digest"]
+    })).is_err());
+    assert_eq!(settled(&f, t), cancelled);
+    assert_eq!(f.launches(".codex"), 3);
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+}
