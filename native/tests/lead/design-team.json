@@ -1,0 +1,855 @@
+[
+  {
+    "case": "propose",
+    "request": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "v1.design_propose",
+      "params": {
+        "key": "design",
+        "thread": 1,
+        "version": 2
+      }
+    },
+    "response": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 3
+      }
+    }
+  },
+  {
+    "case": "draft",
+    "request": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": {
+          "acceptance": "The sum is 3",
+          "approach": "Two modules",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+          "goal": "sum"
+        },
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {},
+            "op": "design_propose",
+            "output": {
+              "acceptance": "The sum is 3",
+              "approach": "Two modules",
+              "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+              "goal": "sum"
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 3
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": 3,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 3
+      }
+    }
+  },
+  {
+    "case": "edit",
+    "request": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "method": "v1.design_edit",
+      "params": {
+        "design": {
+          "acceptance": "Sum is three",
+          "approach": "Two modules",
+          "goal": "Sum"
+        },
+        "key": "edit",
+        "thread": 1,
+        "version": 3
+      }
+    },
+    "response": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 4
+      }
+    }
+  },
+  {
+    "case": "edited",
+    "request": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": {
+          "acceptance": "Sum is three",
+          "approach": "Two modules",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+          "goal": "Sum"
+        },
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "design": {
+                "acceptance": "Sum is three",
+                "approach": "Two modules",
+                "goal": "Sum"
+              }
+            },
+            "op": "design_edit",
+            "output": {
+              "acceptance": "Sum is three",
+              "approach": "Two modules",
+              "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+              "goal": "Sum"
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 4
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": 4,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 4
+      }
+    }
+  },
+  {
+    "case": "reject-old-design",
+    "request": {
+      "id": 5,
+      "jsonrpc": "2.0",
+      "method": "v1.design_decide",
+      "params": {
+        "decision": "approve",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+        "key": "old",
+        "thread": 1,
+        "version": 4
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Stale design"
+      },
+      "id": 5,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "approve",
+    "request": {
+      "id": 6,
+      "jsonrpc": "2.0",
+      "method": "v1.design_decide",
+      "params": {
+        "decision": "approve",
+        "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+        "key": "accept",
+        "thread": 1,
+        "version": 4
+      }
+    },
+    "response": {
+      "id": 6,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 5
+      }
+    }
+  },
+  {
+    "case": "select",
+    "request": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "method": "v1.team_propose",
+      "params": {
+        "key": "select",
+        "preset": "Pool",
+        "test": "test.js",
+        "thread": 1,
+        "version": 5,
+        "workers": [
+          "Backend",
+          "Frontend"
+        ]
+      }
+    },
+    "response": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 6
+      }
+    }
+  },
+  {
+    "case": "selected",
+    "request": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": true,
+        "archived": false,
+        "assembly": {
+          "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+          "goal": "Sum\n\nThiết kế\nTwo modules\n\nTiêu chí nghiệm thu\nSum is three",
+          "preset": "Pool",
+          "preset_digest": "e76610b2e9d16b7bf265f833b5bd8f0d0c212b6ca3c212ae8bc5ec894d24d768",
+          "reason": "Explicit worker selection",
+          "team": [
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Lead",
+              "permission": "prompt",
+              "provider": "codex",
+              "role": "lead",
+              "scope": "",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Backend",
+              "permission": "edit",
+              "provider": "claude",
+              "role": "worker",
+              "scope": "a.js",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "fallback_workers": [
+                "Backend"
+              ],
+              "instructions": "",
+              "model": "",
+              "name": "Frontend",
+              "permission": "edit",
+              "provider": "agy",
+              "role": "worker",
+              "scope": "b.js",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Review",
+              "permission": "prompt",
+              "provider": "codex",
+              "role": "reviewer",
+              "scope": "",
+              "skills": []
+            }
+          ],
+          "test": "test.js"
+        },
+        "design": {
+          "acceptance": "Sum is three",
+          "approach": "Two modules",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+          "goal": "Sum"
+        },
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "preset": "Pool",
+              "test": "test.js",
+              "workers": [
+                "Backend",
+                "Frontend"
+              ]
+            },
+            "op": "team_propose",
+            "output": {
+              "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+              "goal": "Sum\n\nThiết kế\nTwo modules\n\nTiêu chí nghiệm thu\nSum is three",
+              "preset": "Pool",
+              "preset_digest": "e76610b2e9d16b7bf265f833b5bd8f0d0c212b6ca3c212ae8bc5ec894d24d768",
+              "reason": "Explicit worker selection",
+              "team": [
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Lead",
+                  "permission": "prompt",
+                  "provider": "codex",
+                  "role": "lead",
+                  "scope": "",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Backend",
+                  "permission": "edit",
+                  "provider": "claude",
+                  "role": "worker",
+                  "scope": "a.js",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "fallback_workers": [
+                    "Backend"
+                  ],
+                  "instructions": "",
+                  "model": "",
+                  "name": "Frontend",
+                  "permission": "edit",
+                  "provider": "agy",
+                  "role": "worker",
+                  "scope": "b.js",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Review",
+                  "permission": "prompt",
+                  "provider": "codex",
+                  "role": "reviewer",
+                  "scope": "",
+                  "skills": []
+                }
+              ],
+              "test": "test.js"
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 6
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": 6,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 6
+      }
+    }
+  },
+  {
+    "case": "profiles",
+    "request": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "method": "v1.provider_registry",
+      "params": {
+        "preset": "Pool",
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "result": {
+        "lead_matches": true,
+        "local_tools": "lead_opt_in",
+        "preset": "Pool",
+        "profiles": [
+          {
+            "create": [],
+            "edit": [],
+            "fallback_clis": [],
+            "fallback_workers": [],
+            "name": "Lead",
+            "permission": "prompt",
+            "primary": {
+              "auth_at": null,
+              "auth_evidence": "unknown",
+              "blocked": null,
+              "elapsed_ms": 0,
+              "failures": 0,
+              "installed": true,
+              "last_at": null,
+              "last_outcome": null,
+              "lead_preview": false,
+              "model": "",
+              "provider": "codex",
+              "quota": null,
+              "responses": 0
+            },
+            "role": "lead",
+            "scope": "",
+            "shared": []
+          },
+          {
+            "create": [],
+            "edit": [],
+            "fallback_clis": [],
+            "fallback_workers": [],
+            "name": "Backend",
+            "permission": "edit",
+            "primary": {
+              "auth_at": null,
+              "auth_evidence": "unknown",
+              "blocked": null,
+              "elapsed_ms": 0,
+              "failures": 0,
+              "installed": true,
+              "last_at": null,
+              "last_outcome": null,
+              "lead_preview": true,
+              "model": "",
+              "provider": "claude",
+              "quota": null,
+              "responses": 0
+            },
+            "role": "worker",
+            "scope": "a.js",
+            "shared": []
+          },
+          {
+            "create": [],
+            "edit": [],
+            "fallback_clis": [],
+            "fallback_workers": [
+              "Backend"
+            ],
+            "name": "Frontend",
+            "permission": "edit",
+            "primary": {
+              "auth_at": null,
+              "auth_evidence": "unknown",
+              "blocked": null,
+              "elapsed_ms": 0,
+              "failures": 0,
+              "installed": true,
+              "last_at": null,
+              "last_outcome": null,
+              "lead_preview": false,
+              "model": "",
+              "provider": "agy",
+              "quota": null,
+              "responses": 0
+            },
+            "role": "worker",
+            "scope": "b.js",
+            "shared": []
+          },
+          {
+            "create": [],
+            "edit": [],
+            "fallback_clis": [],
+            "fallback_workers": [],
+            "name": "Review",
+            "permission": "prompt",
+            "primary": {
+              "auth_at": null,
+              "auth_evidence": "unknown",
+              "blocked": null,
+              "elapsed_ms": 0,
+              "failures": 0,
+              "installed": true,
+              "last_at": null,
+              "last_outcome": null,
+              "lead_preview": false,
+              "model": "",
+              "provider": "codex",
+              "quota": null,
+              "responses": 0
+            },
+            "role": "reviewer",
+            "scope": "",
+            "shared": []
+          }
+        ],
+        "provider_tools": false,
+        "sample_limit": 512,
+        "structured_output": "core_validated",
+        "thread": 1
+      }
+    }
+  },
+  {
+    "case": "route",
+    "request": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "method": "v1.team_route",
+      "params": {
+        "execution_policy": {
+          "max_parallel": 2,
+          "worker_context": "task"
+        },
+        "key": "route",
+        "preset": "Pool",
+        "routing": [
+          {
+            "prefer": [
+              "Backend"
+            ],
+            "specialty": "API"
+          },
+          {
+            "prefer": [
+              "Frontend"
+            ],
+            "specialty": "Web"
+          }
+        ],
+        "test": "test.js",
+        "thread": 1,
+        "version": 6,
+        "worker_questions": true
+      }
+    },
+    "response": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 7
+      }
+    }
+  },
+  {
+    "case": "review",
+    "request": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": true,
+        "archived": false,
+        "assembly": {
+          "digest": "0000000000000000000000000000000000000000000000000000000000000004",
+          "execution_policy": {
+            "max_parallel": 2,
+            "order": "critical_path",
+            "provider_limits": {},
+            "worker_context": "task"
+          },
+          "goal": "Sum\n\nThiết kế\nTwo modules\n\nTiêu chí nghiệm thu\nSum is three",
+          "preset": "Pool",
+          "preset_digest": "e76610b2e9d16b7bf265f833b5bd8f0d0c212b6ca3c212ae8bc5ec894d24d768",
+          "reason": "API → selected Backend\nWeb → selected Frontend",
+          "team": [
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Lead",
+              "permission": "prompt",
+              "provider": "codex",
+              "role": "lead",
+              "scope": "",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Backend",
+              "permission": "edit",
+              "provider": "claude",
+              "role": "worker",
+              "scope": "a.js",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "fallback_workers": [
+                "Backend"
+              ],
+              "instructions": "",
+              "model": "",
+              "name": "Frontend",
+              "permission": "edit",
+              "provider": "agy",
+              "role": "worker",
+              "scope": "b.js",
+              "skills": []
+            },
+            {
+              "connection": "cli",
+              "instructions": "",
+              "model": "",
+              "name": "Review",
+              "permission": "prompt",
+              "provider": "codex",
+              "role": "reviewer",
+              "scope": "",
+              "skills": []
+            }
+          ],
+          "test": "test.js",
+          "worker_questions": true
+        },
+        "design": {
+          "acceptance": "Sum is three",
+          "approach": "Two modules",
+          "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+          "goal": "Sum"
+        },
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "execution_policy": {
+                "max_parallel": 2,
+                "worker_context": "task"
+              },
+              "preset": "Pool",
+              "routing": [
+                {
+                  "prefer": [
+                    "Backend"
+                  ],
+                  "specialty": "API"
+                },
+                {
+                  "prefer": [
+                    "Frontend"
+                  ],
+                  "specialty": "Web"
+                }
+              ],
+              "test": "test.js",
+              "worker_questions": true
+            },
+            "op": "team_route",
+            "output": {
+              "digest": "0000000000000000000000000000000000000000000000000000000000000004",
+              "execution_policy": {
+                "max_parallel": 2,
+                "order": "critical_path",
+                "provider_limits": {},
+                "worker_context": "task"
+              },
+              "goal": "Sum\n\nThiết kế\nTwo modules\n\nTiêu chí nghiệm thu\nSum is three",
+              "preset": "Pool",
+              "preset_digest": "e76610b2e9d16b7bf265f833b5bd8f0d0c212b6ca3c212ae8bc5ec894d24d768",
+              "reason": "API → selected Backend\nWeb → selected Frontend",
+              "team": [
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Lead",
+                  "permission": "prompt",
+                  "provider": "codex",
+                  "role": "lead",
+                  "scope": "",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Backend",
+                  "permission": "edit",
+                  "provider": "claude",
+                  "role": "worker",
+                  "scope": "a.js",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "fallback_workers": [
+                    "Backend"
+                  ],
+                  "instructions": "",
+                  "model": "",
+                  "name": "Frontend",
+                  "permission": "edit",
+                  "provider": "agy",
+                  "role": "worker",
+                  "scope": "b.js",
+                  "skills": []
+                },
+                {
+                  "connection": "cli",
+                  "instructions": "",
+                  "model": "",
+                  "name": "Review",
+                  "permission": "prompt",
+                  "provider": "codex",
+                  "role": "reviewer",
+                  "scope": "",
+                  "skills": []
+                }
+              ],
+              "test": "test.js",
+              "worker_questions": true
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 7
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": 7,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 7
+      }
+    }
+  },
+  {
+    "case": "reject-old-preview",
+    "request": {
+      "id": 12,
+      "jsonrpc": "2.0",
+      "method": "v1.design_start_plan",
+      "params": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000003",
+        "key": "stale",
+        "thread": 1,
+        "version": 7
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Preview or preset changed. Review the team again"
+      },
+      "id": 12,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "plan",
+    "request": {
+      "id": 13,
+      "jsonrpc": "2.0",
+      "method": "v1.design_start_plan",
+      "params": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000004",
+        "key": "plan",
+        "thread": 1,
+        "version": 7
+      }
+    },
+    "response": {
+      "id": 13,
+      "jsonrpc": "2.0",
+      "result": {
+        "id": 1,
+        "replayed": false
+      }
+    }
+  },
+  {
+    "case": "replay-plan",
+    "request": {
+      "id": 14,
+      "jsonrpc": "2.0",
+      "method": "v1.design_start_plan",
+      "params": {
+        "digest": "0000000000000000000000000000000000000000000000000000000000000004",
+        "key": "plan",
+        "thread": 1,
+        "version": 7
+      }
+    },
+    "response": {
+      "id": 14,
+      "jsonrpc": "2.0",
+      "result": {
+        "id": 1,
+        "replayed": true
+      }
+    }
+  }
+]

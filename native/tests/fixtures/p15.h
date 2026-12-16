@@ -23,3 +23,34 @@ static void typescript(const char *prompt) {
               "{\"path\":\"src/pricing/discount.ts\",\"content\":\"export const applyDiscount=(subtotal:number,count:number)=>count>=10?subtotal-Math.floor(subtotal/10):subtotal\"}]}",2);
     }
 }
+
+// Two CLIs fail before the slow sibling finishes its first and only turn.
+static int dual_failure(const char *prompt, const char *exe) {
+    if (strstr(exe,"agy")) {
+        puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED\"}}");
+    } else if (strstr(exe,"codex")) {
+        if (strstr(prompt,"dual-quota"))
+            puts("{\"type\":\"turn.failed\",\"error\":{\"type\":\"usage_limit_reached\"}}");
+        else reply("{}",1);
+    } else if (strstr(prompt,"Design the dependency graph")) {
+        reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
+              "{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[],\"writes\":[\"b.js\"]},"
+              "{\"id\":\"api_route\",\"worker\":\"Data\",\"task\":\"third\",\"depends_on\":[],\"writes\":[\"c.js\"]}]}",0);
+    } else if (strstr(prompt,"Replan the unfinished")) {
+        if (!strstr(prompt,"\"b\":\"quota\"") ||
+            !strstr(prompt,strstr(prompt,"dual-quota") ? "\"api_route\":\"quota\"" : "\"api_route\":\"invalid_output\"")) return 51;
+        reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]},"
+              "{\"id\":\"api_route\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]}]}",0);
+    } else if (strstr(prompt,"Judge this candidate")) {
+        if (!strstr(prompt,"passed count 1") || !strstr(prompt,"module.exports=3")) return 52;
+        reply("{\"verdict\":\"APPROVE\",\"notes\":\"Checked all three\"}",0);
+    } else if (strstr(prompt,"\"id\":\"b\"")) {
+        reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",0);
+    } else if (strstr(prompt,"\"id\":\"api_route\"")) {
+        reply("{\"summary\":\"third\",\"files\":[{\"path\":\"c.js\",\"content\":\"module.exports=3;\"}]}",0);
+    } else if (strstr(prompt,"\"id\":\"a\"")) {
+        usleep(350000);
+        reply("{\"summary\":\"first\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",0);
+    } else return 53;
+    return 0;
+}

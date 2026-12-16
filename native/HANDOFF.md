@@ -13,6 +13,15 @@ The [Lead P0–P5 plan index](plans/lead/README.md) tracks the next delivery seq
 
 Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.team_propose` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.
 
+## Lead P2–P4 · Offline Core readiness · 2026-12-16
+
+Worktree `codex/lead-readiness` starts from `codex/lead-design` at `cc4dcba`. It adds test assets and a CLI sandbox. It leaves the production Rust protocol, Swift sources, P0 worktree and ten original scenarios untouched. See the [readiness guide](plans/lead/READINESS.md) for commands, scenario inputs and measurements.
+
+- **Desktop owner after P0** — begin with [discovery](tests/lead/discovery.json), then [design and team](tests/lead/design-team.json) and [continuity](tests/lead/continuity.json). The 45 sample pairs use synthetic, normalized data. Verify mutations against a fresh service and its current versions. The sandbox uses local CLI doubles. Each printed home expires with its process.
+- **Core checks** — nine default readiness tests passed three consecutive runs. They cover lost receipts, change races, authorization drift, two simultaneous questions, two concurrent CLI failures, checkpoint retention during replanning and paging through a restart. The separate 1,000 and 10,000 thread profile found search sensitive to library size. Keep long-transcript profiling open.
+- **Verification** — from `native/`, `cargo test --locked --offline --release -j 3 -- --test-threads=2` passed 253 tests including 61 socket and CLI E2E cases. The six opt-in cases cover the library benchmark, the developer sandbox and four existing installed-version or release checks. Run the first two separately using the guide. Graphify indexes the added files. Its Swift parser reports partial extraction of `WorkspaceModel.swift` near line 204, so consult the file for UI work.
+- **Next joint check** — once the desktop owner supplies the P0 build and P1 tests, identify the exact pair and run the Swift contract runner. P2–P4 desktop sign-off and P5 are still pending. No live CLI or release action is implied.
+
 ## Lead P1 · Core evidence · 2026-12-16
 
 Combined Core and OmniKit at `be92681` plus the P1 test changes. No production RPC or storage change. The desktop worktree at `c393179` was left separate. The release Core SHA-256 was `bceccc49bbf5ffd0c5cd7d976353bf08285ded799cb09ba62940341345430f64`.

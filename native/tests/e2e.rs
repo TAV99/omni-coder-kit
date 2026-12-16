@@ -755,3 +755,6 @@ fn worker_dialogue_lead_quote_requires_valid_evidence_and_peer_confirmation() {
 
 #[path = "e2e/execution.rs"]
 mod execution;
+
+#[path = "e2e/readiness.rs"]
+mod readiness;

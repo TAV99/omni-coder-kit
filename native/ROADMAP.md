@@ -41,6 +41,8 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 
 [Lead P0–P5 implementation handoff](plans/lead/README.md) · 2026-12-16. These labels apply only to the Lead workflow. D/E/F were verified on a combined development build. Three signed-in CLI runs reached the human decision. The [handoff](HANDOFF.md) records the evidence and limits.
 
+[Offline preparation for P2–P4](plans/lead/READINESS.md) is isolated on `codex/lead-readiness` from P1 at `cc4dcba`. Use the 18-method sample set for client decoding and the five CLI scenarios for interactive checks. The desktop phases retain their existing entry criteria.
+
 | Lead phase | Status and next owner |
 | --- | --- |
 | [P0 · Preserve retry settings](plans/lead/P0-retry.md) | Reproduced, open. Desktop owner verifies cancellation and byte refusal. |

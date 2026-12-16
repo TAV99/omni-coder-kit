@@ -80,6 +80,8 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"dual-quota") || strstr(prompt,"dual-mixed"))
+        return dual_failure(prompt,argv[0]);
     if (strstr(prompt,"execution-split")) {
         if (strstr(prompt,"Design the dependency graph")) {
             reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"extra\",\"depends_on\":[],\"writes\":[\"c.js\"]},"
@@ -124,6 +126,14 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (strstr(prompt,"Clarification data")) {
+            if (mode==2 && strstr(prompt,"dialogue-both")) {
+                // agy wraps the prompt in a JSON message.
+                if (!strstr(prompt,"BASE_B") || strstr(prompt,"BASE_A") ||
+                    !strstr(prompt,"\\\"text\\\":\\\"Second unit\\\"") || strstr(prompt,"Use one unit")) return 37;
+                reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);
+                return 0;
+            }
+            if (strstr(prompt,"Second unit")) return 38;
             if (strstr(prompt,"answer-private") || !strstr(prompt,"BASE_A") || strstr(prompt,"BASE_B")) return 35;
             if (!strstr(prompt,"\"selected\":[\"one\"]") && !strstr(prompt,"\"text\":\"Use one unit\"")) return 36;
             reply("{\"summary\":\"first\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",mode);

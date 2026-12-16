@@ -1,0 +1,476 @@
+[
+  {
+    "case": "rename",
+    "request": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_rename",
+      "params": {
+        "key": "rename",
+        "thread": 1,
+        "title": "Sum",
+        "version": 8
+      }
+    },
+    "response": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 9
+      }
+    }
+  },
+  {
+    "case": "fork",
+    "request": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_fork",
+      "params": {
+        "at_version": 2,
+        "key": "fork",
+        "thread": 1,
+        "title": "Alternative",
+        "version": 9
+      }
+    },
+    "response": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "child": 3,
+        "replayed": false,
+        "thread": 1,
+        "version": 10
+      }
+    }
+  },
+  {
+    "case": "archive",
+    "request": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_archive",
+      "params": {
+        "archived": true,
+        "key": "archive",
+        "thread": 3,
+        "version": 0
+      }
+    },
+    "response": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 3,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "feed",
+    "request": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_timeline",
+      "params": {
+        "limit": 2,
+        "thread": 1,
+        "through": 4
+      }
+    },
+    "response": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "result": {
+        "has_more": true,
+        "items": [
+          {
+            "agent": null,
+            "at": 1700000000,
+            "cursor": 1,
+            "kind": "discovery_send",
+            "phase": null,
+            "run_id": null,
+            "seq": null,
+            "state": "pending",
+            "task_id": null,
+            "turn_id": null,
+            "version": 1
+          },
+          {
+            "agent": null,
+            "at": 1700000000,
+            "cursor": 2,
+            "kind": "discovery_send",
+            "phase": null,
+            "run_id": null,
+            "seq": null,
+            "state": "done",
+            "task_id": null,
+            "turn_id": null,
+            "version": 1
+          }
+        ],
+        "next_after": 2,
+        "thread": 1,
+        "through": 4
+      }
+    }
+  },
+  {
+    "case": "next",
+    "request": {
+      "id": 5,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_timeline",
+      "params": {
+        "after": 2,
+        "limit": 2,
+        "thread": 1,
+        "through": 4
+      }
+    },
+    "response": {
+      "id": 5,
+      "jsonrpc": "2.0",
+      "result": {
+        "has_more": false,
+        "items": [
+          {
+            "agent": null,
+            "at": 1700000000,
+            "cursor": 3,
+            "kind": "discovery_send",
+            "phase": null,
+            "run_id": null,
+            "seq": null,
+            "state": "pending",
+            "task_id": null,
+            "turn_id": null,
+            "version": 2
+          },
+          {
+            "agent": null,
+            "at": 1700000000,
+            "cursor": 4,
+            "kind": "discovery_send",
+            "phase": null,
+            "run_id": null,
+            "seq": null,
+            "state": "done",
+            "task_id": null,
+            "turn_id": null,
+            "version": 2
+          }
+        ],
+        "next_after": 4,
+        "thread": 1,
+        "through": 4
+      }
+    }
+  },
+  {
+    "case": "reject-cursor",
+    "request": {
+      "id": 6,
+      "jsonrpc": "2.0",
+      "method": "v1.thread_timeline",
+      "params": {
+        "after": 5,
+        "thread": 1,
+        "through": 4
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Invalid thread cursor"
+      },
+      "id": 6,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "question",
+    "request": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "method": "v1.worker_dialogue",
+      "params": {
+        "id": 2,
+        "task_id": "a"
+      }
+    },
+    "response": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "id": 2,
+        "items": [
+          {
+            "agent": "Backend",
+            "kind": "worker_question",
+            "questions": [
+              {
+                "allow_other": false,
+                "choices": [
+                  {
+                    "id": "one",
+                    "label": "One",
+                    "recommended": false
+                  },
+                  {
+                    "id": "two",
+                    "label": "Two",
+                    "recommended": false
+                  }
+                ],
+                "id": "method",
+                "label": "private-method",
+                "required": true,
+                "type": "single"
+              }
+            ],
+            "request_id": "w1",
+            "seq": 33,
+            "task_id": "a",
+            "turn_id": 1
+          },
+          {
+            "agent": "Core",
+            "executor": "Backend",
+            "kind": "worker_escalated",
+            "questions": [
+              {
+                "allow_other": false,
+                "choices": [
+                  {
+                    "id": "one",
+                    "label": "One",
+                    "recommended": false
+                  },
+                  {
+                    "id": "two",
+                    "label": "Two",
+                    "recommended": false
+                  }
+                ],
+                "id": "method",
+                "label": "private-method",
+                "required": true,
+                "type": "single"
+              }
+            ],
+            "request_id": "w1",
+            "seq": 34,
+            "task_id": "a",
+            "turn_id": 1
+          }
+        ],
+        "through_seq": 34
+      }
+    }
+  },
+  {
+    "case": "reject-expired",
+    "request": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "method": "v1.worker_answer",
+      "params": {
+        "answers": [
+          {
+            "id": "method",
+            "selected": [
+              "one"
+            ]
+          }
+        ],
+        "id": 2,
+        "key": "answer",
+        "request_id": "expired",
+        "task_id": "a",
+        "turn_id": 1
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Stale worker request"
+      },
+      "id": 8,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "answer",
+    "request": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "method": "v1.worker_answer",
+      "params": {
+        "answers": [
+          {
+            "id": "method",
+            "selected": [
+              "one"
+            ]
+          }
+        ],
+        "id": 2,
+        "key": "answer",
+        "request_id": "w1",
+        "task_id": "a",
+        "turn_id": 1
+      }
+    },
+    "response": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "result": {
+        "accepted": true,
+        "id": 2,
+        "replayed": false,
+        "request_id": "w1",
+        "task_id": "a",
+        "turn_id": 1
+      }
+    }
+  },
+  {
+    "case": "receipt",
+    "request": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "method": "v1.worker_answer",
+      "params": {
+        "answers": [
+          {
+            "id": "method",
+            "selected": [
+              "one"
+            ]
+          }
+        ],
+        "id": 2,
+        "key": "answer",
+        "request_id": "w1",
+        "task_id": "a",
+        "turn_id": 1
+      }
+    },
+    "response": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "result": {
+        "accepted": true,
+        "id": 2,
+        "replayed": true,
+        "request_id": "w1",
+        "task_id": "a",
+        "turn_id": 1
+      }
+    }
+  },
+  {
+    "case": "dialogue",
+    "request": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "method": "v1.worker_dialogue",
+      "params": {
+        "id": 2,
+        "task_id": "a"
+      }
+    },
+    "response": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "result": {
+        "id": 2,
+        "items": [
+          {
+            "agent": "Backend",
+            "kind": "worker_question",
+            "questions": [
+              {
+                "allow_other": false,
+                "choices": [
+                  {
+                    "id": "one",
+                    "label": "One",
+                    "recommended": false
+                  },
+                  {
+                    "id": "two",
+                    "label": "Two",
+                    "recommended": false
+                  }
+                ],
+                "id": "method",
+                "label": "private-method",
+                "required": true,
+                "type": "single"
+              }
+            ],
+            "request_id": "w1",
+            "seq": 33,
+            "task_id": "a",
+            "turn_id": 1
+          },
+          {
+            "agent": "Core",
+            "executor": "Backend",
+            "kind": "worker_escalated",
+            "questions": [
+              {
+                "allow_other": false,
+                "choices": [
+                  {
+                    "id": "one",
+                    "label": "One",
+                    "recommended": false
+                  },
+                  {
+                    "id": "two",
+                    "label": "Two",
+                    "recommended": false
+                  }
+                ],
+                "id": "method",
+                "label": "private-method",
+                "required": true,
+                "type": "single"
+              }
+            ],
+            "request_id": "w1",
+            "seq": 34,
+            "task_id": "a",
+            "turn_id": 1
+          },
+          {
+            "agent": "Human",
+            "answers": [
+              {
+                "id": "method",
+                "selected": [
+                  "one"
+                ]
+              }
+            ],
+            "kind": "worker_answer",
+            "request_id": "w1",
+            "seq": 35,
+            "task_id": "a",
+            "turn_id": 1
+          }
+        ],
+        "through_seq": 58
+      }
+    }
+  }
+]

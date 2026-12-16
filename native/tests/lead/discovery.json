@@ -1,0 +1,689 @@
+[
+  {
+    "case": "open",
+    "request": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_open",
+      "params": {
+        "key": "open",
+        "project": "/fixture/project",
+        "provider": "codex"
+      }
+    },
+    "response": {
+      "id": 1,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 0
+      }
+    }
+  },
+  {
+    "case": "empty",
+    "request": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 2,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [],
+        "has_chat": false,
+        "model": "",
+        "next_before": null,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 0
+      }
+    }
+  },
+  {
+    "case": "send",
+    "request": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "ask",
+        "text": "ask-choices",
+        "thread": 1,
+        "version": 0
+      }
+    },
+    "response": {
+      "id": 3,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "receipt",
+    "request": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "ask",
+        "text": "ask-choices",
+        "thread": 1,
+        "version": 0
+      }
+    },
+    "response": {
+      "id": 4,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": true,
+        "thread": 1,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "questions",
+    "request": {
+      "id": 5,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 5,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "text": "ask-choices"
+            },
+            "op": "discovery_send",
+            "output": {
+              "questions": [
+                {
+                  "allow_other": false,
+                  "choices": [
+                    {
+                      "id": "email",
+                      "label": "Email",
+                      "recommended": false
+                    },
+                    {
+                      "id": "apple",
+                      "label": "Apple",
+                      "recommended": false
+                    }
+                  ],
+                  "id": "methods",
+                  "label": "Methods?",
+                  "required": true,
+                  "type": "multiple"
+                }
+              ],
+              "reply": "Choose methods"
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 1
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": null,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": [
+          {
+            "allow_other": false,
+            "choices": [
+              {
+                "id": "email",
+                "label": "Email",
+                "recommended": false
+              },
+              {
+                "id": "apple",
+                "label": "Apple",
+                "recommended": false
+              }
+            ],
+            "id": "methods",
+            "label": "Methods?",
+            "required": true,
+            "type": "multiple"
+          }
+        ],
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "reject-duplicate-choice",
+    "request": {
+      "id": 6,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "answers": [
+          {
+            "id": "methods",
+            "selected": [
+              "email",
+              "email"
+            ]
+          }
+        ],
+        "key": "bad",
+        "thread": 1,
+        "version": 1
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Invalid selection"
+      },
+      "id": 6,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "answer",
+    "request": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "answers": [
+          {
+            "id": "methods",
+            "selected": [
+              "apple",
+              "email"
+            ]
+          }
+        ],
+        "key": "answer",
+        "thread": 1,
+        "version": 1
+      }
+    },
+    "response": {
+      "id": 7,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 1,
+        "version": 2
+      }
+    }
+  },
+  {
+    "case": "answered",
+    "request": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 1
+      }
+    },
+    "response": {
+      "id": 8,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "answers": [
+                {
+                  "id": "methods",
+                  "selected": [
+                    "email",
+                    "apple"
+                  ]
+                }
+              ]
+            },
+            "op": "discovery_send",
+            "output": {
+              "questions": null,
+              "reply": "Ready to propose a design"
+            },
+            "run_id": null,
+            "state": "done",
+            "version": 2
+          }
+        ],
+        "has_chat": true,
+        "model": "",
+        "next_before": 2,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 1,
+        "title": null,
+        "version": 2
+      }
+    }
+  },
+  {
+    "case": "history",
+    "request": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_list",
+      "params": {
+        "project": "/fixture/project"
+      }
+    },
+    "response": {
+      "id": 9,
+      "jsonrpc": "2.0",
+      "result": [
+        {
+          "archived": false,
+          "model": "",
+          "provider": "codex",
+          "thread": 1,
+          "title": null,
+          "version": 2
+        }
+      ]
+    }
+  },
+  {
+    "case": "open-slow",
+    "request": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_open",
+      "params": {
+        "key": "cancel-thread",
+        "project": "/fixture/project",
+        "provider": "codex"
+      }
+    },
+    "response": {
+      "id": 10,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 2,
+        "version": 0
+      }
+    }
+  },
+  {
+    "case": "slow",
+    "request": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "slow",
+        "text": "slow-discovery",
+        "thread": 2,
+        "version": 0
+      }
+    },
+    "response": {
+      "id": 11,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 2,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "pending",
+    "request": {
+      "id": 12,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "thread": 2
+      }
+    },
+    "response": {
+      "id": 12,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "text": "slow-discovery"
+            },
+            "op": "discovery_send",
+            "output": null,
+            "run_id": null,
+            "state": "pending",
+            "version": 1
+          }
+        ],
+        "has_chat": false,
+        "model": "",
+        "next_before": null,
+        "origin": null,
+        "pending": true,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 2,
+        "title": null,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "reject-stale-cancel",
+    "request": {
+      "id": 13,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_cancel",
+      "params": {
+        "thread": 2,
+        "version": 0
+      }
+    },
+    "response": {
+      "error": {
+        "code": -32000,
+        "message": "Stale discovery version"
+      },
+      "id": 13,
+      "jsonrpc": "2.0"
+    }
+  },
+  {
+    "case": "cancel",
+    "request": {
+      "id": 14,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_cancel",
+      "params": {
+        "thread": 2,
+        "version": 1
+      }
+    },
+    "response": {
+      "id": 14,
+      "jsonrpc": "2.0",
+      "result": {
+        "cancelling": true,
+        "thread": 2,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "cancelled",
+    "request": {
+      "id": 15,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "thread": 2
+      }
+    },
+    "response": {
+      "id": 15,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "text": "slow-discovery"
+            },
+            "op": "discovery_send",
+            "output": null,
+            "run_id": null,
+            "state": "cancelled",
+            "version": 1
+          }
+        ],
+        "has_chat": false,
+        "model": "",
+        "next_before": null,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 2,
+        "title": null,
+        "version": 1
+      }
+    }
+  },
+  {
+    "case": "second-send",
+    "request": {
+      "id": 16,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "interrupted",
+        "text": "slow-discovery",
+        "thread": 2,
+        "version": 1
+      }
+    },
+    "response": {
+      "id": 16,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 2,
+        "version": 2
+      }
+    }
+  },
+  {
+    "case": "interrupted",
+    "request": {
+      "id": 17,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 2
+      }
+    },
+    "response": {
+      "id": 17,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "text": "slow-discovery"
+            },
+            "op": "discovery_send",
+            "output": null,
+            "run_id": null,
+            "state": "interrupted",
+            "version": 2
+          }
+        ],
+        "has_chat": false,
+        "model": "",
+        "next_before": 2,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 2,
+        "title": null,
+        "version": 2
+      }
+    }
+  },
+  {
+    "case": "replay-interrupted",
+    "request": {
+      "id": 18,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "interrupted",
+        "text": "slow-discovery",
+        "thread": 2,
+        "version": 1
+      }
+    },
+    "response": {
+      "id": 18,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": true,
+        "thread": 2,
+        "version": 2
+      }
+    }
+  },
+  {
+    "case": "bad-output",
+    "request": {
+      "id": 19,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_send",
+      "params": {
+        "key": "invalid",
+        "text": "inject-grant",
+        "thread": 2,
+        "version": 2
+      }
+    },
+    "response": {
+      "id": 19,
+      "jsonrpc": "2.0",
+      "result": {
+        "replayed": false,
+        "thread": 2,
+        "version": 3
+      }
+    }
+  },
+  {
+    "case": "failed",
+    "request": {
+      "id": 20,
+      "jsonrpc": "2.0",
+      "method": "v1.discovery_read",
+      "params": {
+        "limit": 1,
+        "thread": 2
+      }
+    },
+    "response": {
+      "id": 20,
+      "jsonrpc": "2.0",
+      "result": {
+        "approved": false,
+        "archived": false,
+        "assembly": null,
+        "design": null,
+        "entries": [
+          {
+            "at": 1700000000,
+            "input": {
+              "text": "inject-grant"
+            },
+            "op": "discovery_send",
+            "output": {
+              "reason": "invalid_proposal"
+            },
+            "run_id": null,
+            "state": "failed",
+            "version": 3
+          }
+        ],
+        "has_chat": false,
+        "model": "",
+        "next_before": 3,
+        "origin": null,
+        "pending": false,
+        "project": "/fixture/project",
+        "provider": "codex",
+        "questions": null,
+        "run_id": null,
+        "runs": [],
+        "thread": 2,
+        "title": null,
+        "version": 3
+      }
+    }
+  }
+]
