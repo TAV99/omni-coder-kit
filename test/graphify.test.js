@@ -37,7 +37,11 @@ test('project Graphify keeps tracked docs, links RPC consumers and rejects stale
   put('apps/Example.swift', 'let method = "v1.recover"\n');
   put('.env', 'TEST=private\n');
   ok('git', 'add', '-f', 'docs', 'native', 'apps', '.env');
+  put('docs/P15C-OFFLINE-REPORT.md', '# Offline evidence\n');
+  put('docs/P15C-LIVE-REPORT.md', '# Live evidence\n');
+  put('docs/private.md', '# Unrelated notes\n');
   put('untracked.js', 'function unrelated() {}\n');
+  put('native/plans/lead/P0-retry.md', '# Retry policy\nSee v1.recover.\n');
   fs.mkdirSync(path.join(cwd, 'scripts'));
   for (const file of ['scripts/graphify', 'scripts/graphify_index.py']) {
     fs.copyFileSync(path.join(root, file), path.join(cwd, file));
@@ -51,12 +55,31 @@ test('project Graphify keeps tracked docs, links RPC consumers and rejects stale
     assert.ok(rpc.includes(file), rpc);
   }
   const index = JSON.parse(fs.readFileSync(path.join(cwd, 'graphify-out/index.json')));
+  assert.ok('docs/P15C-OFFLINE-REPORT.md' in index.inputs);
+  assert.ok('docs/P15C-LIVE-REPORT.md' in index.inputs);
+  assert.ok(!('docs/private.md' in index.inputs));
+  assert.ok('native/plans/lead/P0-retry.md' in index.inputs);
   assert.ok(!('.env' in index.inputs || 'untracked.js' in index.inputs));
   put('docs/guide.md', '# Revised\n');
   assert.equal(run(cli, 'check').status, 1);
   assert.equal(run(cli, 'explain', 'v1.recover').status, 1);
   ok(cli, 'build');
   assert.doesNotMatch(ok(cli, 'explain', 'v1.recover'), /guide\.md/);
+  fs.unlinkSync(path.join(cwd, 'native/src/service.rs'));
+  assert.equal(run(cli, 'build').status, 1, 'a damaged Core must not become a UI checkout');
+  fs.rmSync(path.join(cwd, 'native'), { recursive: true });
+  const client = 'apps/macos/OmniKit/Sources/OmniCore/IPC/RustCoreClient.swift';
+  put(client, 'let wire = "v1.recover"\n');
+  put('docs/guide.md', '# Client guide\nv1.recover and v1.future_method\n');
+  ok('git', 'add', client);
+  assert.match(ok(cli, 'build'), /1 client RPC/);
+  const uiGraph = JSON.parse(fs.readFileSync(path.join(cwd, 'graphify-out/graph.json')));
+  const method = uiGraph.nodes.find(n => n.label === 'v1.recover');
+  assert.equal(method.node_kind, 'rpc_reference');
+  assert.ok(!uiGraph.nodes.some(n => n.label === 'v1.future_method'));
+  const refs = ok(cli, 'explain', 'v1.recover');
+  for (const name of ['Example.swift', 'RustCoreClient.swift', 'guide.md']) assert.ok(refs.includes(name), refs);
+  assert.doesNotMatch(refs, /service\.rs/);
   put('graphify-out/graph.json', '{}');
   assert.equal(run(cli, 'check').status, 1);
 });

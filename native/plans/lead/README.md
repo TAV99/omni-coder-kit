@@ -1,0 +1,43 @@
+# Lead P0–P5 · Implementation handoff
+
+**2026-12-16 · Planned.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
+
+## Work order
+
+| Phase | Owner | Entry | Exit |
+| --- | --- | --- | --- |
+| [Lead P0 · Retry](P0-retry.md) | Desktop | Reproduced on the combined branch | Child and gate preserve the reviewed policy. Changing limits requires explicit input. |
+| [Lead P1 · Contracts](P1-contract.md) | Core | Start alongside P0 | Offline tests cover discovery through execution, replay and checkpoint eligibility. |
+| [Lead P2 · Discovery](P2-discovery.md) | Desktop | P0 verified, P1 fixture available | A project and one CLI Lead suffice to discuss and clarify a goal. |
+| [Lead P3 · Design and team](P3-design-team.md) | Desktop with Core review | P1 and P2 pass | Exact design and roster reviewed. Only plan approval releases workers. |
+| [Lead P4 · Continuity](P4-continuity.md) | Desktop with Core review | P3 linked run | A/B/C connect the library, provider routing and worker questions to the same thread. |
+| [Lead P5 · E2E](P5-e2e.md) | Core and desktop | P0–P4 on one identified build | CLI contracts, desktop offline verification and separately authorized live evidence are reported individually. |
+
+## Source of truth
+
+- Combined checkout `codex/lead-design` at `8e44904` includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
+- The desktop checkout `claude/lead-execution-ui` at `3cd53b8` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. The seven D/E/F app changes are already present in both trees.
+- Keep `codex/native-integration`, `3.2.0`, the installed app and the user's service state untouched. Follow [Graphify](../../../GRAPHIFY.md) in each worktree. A UI reference is insufficient evidence of service support. Match `health.methods` per operation.
+- One chat belongs to a project thread. Thread version, feed cursor, plan version, run sequence and worker request identity are independent. Rust owns transitions, grants, persisted receipts and shared content. Do not synthesize approval from a message, a replay or a local preview.
+- Use isolated CLI doubles for offline checks. Any live follow-up requires explicit authorization. Keep provider APIs, uploads, automatic retries, candidate acceptance, export, push, merge and release out of scope. Record changes for review before any requested commit. Keep text, raw prompts, answers, notes, credentials and diffs out of logs.
+
+## Shared checks
+
+Run from the combined root. For split validation, set `kit` to the desktop checkout's absolute `apps/macos/OmniKit` directory instead. Run `bash native/setup.sh` only when preparing missing prerequisites in the development checkout. Check [contract setup](../../DESKTOP.md) first.
+
+```sh
+kit="$PWD/apps/macos/OmniKit"
+git rev-parse HEAD
+git -C "$kit" rev-parse HEAD
+git status --short
+git -C "$kit" status --short
+(cd native && cargo test --locked --offline --release --test e2e -- discovery:: execution:: worker_dialogue)
+(cd "$kit" && swift build --build-tests -Xswiftc -warnings-as-errors && swift test)
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh "$kit"
+```
+
+Use the contract runner for `P15Fixture` suites. It builds a temporary release service view, prepares the delivery case, checks xUnit output and cleans up. Expect all ten historical scenarios and each new suite to run. A filtered zero, skip or mock-only success cannot count. Check the new suite names in output because the original Python validator requires only the baseline groups. Run `npm test` in each changed checkout before commit. Run `scripts/graphify build` then `scripts/graphify check` after edits.
+
+## Handoff after each phase
+
+Record date, phase, owner, both revisions and working changes, commands, executed case names, counts, failed assertions or skips, remaining risks and next owner. Attach sanitized evidence. Update [roadmap](../../ROADMAP.md) and the relevant handoff. Keep offline, desktop and signed-in results distinct. P5 does not confer [P16](../../P16.md) approval.

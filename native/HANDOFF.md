@@ -1,6 +1,21 @@
-# Omni Native Core handoff · 2026-12-15
+# Omni Native Core handoff · 2026-12-16
 
-**D/E/F desktop and review evidence · codex/lead-design · 2026-12-15 (latest).** The branch now carries the SwiftUI side of D/E/F on top of `01c5653`.
+## Lead workflow · next assignments
+
+The [Lead P0–P5 plan index](plans/lead/README.md) tracks the next delivery sequence. It has separate numbering from the original native phases. The [roadmap](ROADMAP.md#lead-workflow-on-codexlead-design) distinguishes completed D/E/F features from remaining desktop work. The six plans are ready for implementation. None of these new phases has been signed off.
+
+**Baseline.** Use `codex/lead-design` at `8e44904` for combined work. The desktop mirror `claude/lead-execution-ui` at `3cd53b8` contains its own `apps/macos/HANDOFF.md`. All seven app changes through reviewer read scope already exist in the combined checkout. Preserve the combined tree's stricter draft validation and local design preview. No cherry-pick is needed for those changes. Keep P15C evidence, the release branch and the installed app separate.
+
+1. **Desktop owner** — start [Lead P0](plans/lead/P0-retry.md). On this baseline the real Swift session with offline CLI doubles lost `execution_policy` after cancellation and after `worker_context_limit`. The child and plan gate each contained nil in both cases. Explicit policy submission to Core passed both controls. The gate still prevented worker dispatch. Fix the retry submission in [RustSession](../apps/macos/OmniKit/Sources/OmniCore/IPC/RustSession.swift), keeping fresh settings and `v1.recover` separate.
+2. **Core owner** — start [Lead P1](plans/lead/P1-contract.md) in parallel. The prior targeted run passed 23 discovery and execution cases plus four library checks. Extend coverage through the assembly, policy, worker questions, replay and checkpoint boundaries. Use the shared runner with the exact desktop path and record suite counts.
+3. **Desktop owner** — after the prerequisites, implement [Lead P2](plans/lead/P2-discovery.md), [Lead P3](plans/lead/P3-design-team.md) and [Lead P4](plans/lead/P4-continuity.md). Rust already provides discovery, design, team selection and A/B/C. Ordinary New Run and the D/E/F controls remain available.
+4. **Both owners** — [Lead P5](plans/lead/P5-e2e.md) starts with CLI verification on one integrated pair. The desktop owner verifies the app offline. Any new live run needs separate approval. No acceptance, merge, publication or release follows automatically.
+
+Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.team_propose` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.
+
+## Prior verification · 2026-12-15
+
+**D/E/F desktop and review evidence · codex/lead-design · 2026-12-15.** The branch now carries the SwiftUI side of D/E/F on top of `01c5653`.
 - **SwiftUI wiring.** `b278a01`, `cb66937`, `b8282ea`, `1d90cbf`, `2ca6496` and `dffd734` cover the following:
   - the execution policy section in the New Run sheet;
   - task proposals bound to their run;

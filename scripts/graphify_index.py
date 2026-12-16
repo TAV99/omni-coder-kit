@@ -13,13 +13,21 @@ ROOT = Path.cwd()
 OUT = ROOT / "graphify-out"
 SERVICE = "native/src/service.rs"
 CLI = "native/src/bin/core.rs"
+CLIENT = "apps/macos/OmniKit/Sources/OmniCore/IPC/RustCoreClient.swift"
 # Include the index's own files even when bootstrapping from an unstaged patch.
 SUPPORT = {"scripts/graphify", "scripts/graphify_index.py", "GRAPHIFY.md", "test/graphify.test.js"}
 
 
+# The UI checkout keeps these two verification reports under ignored docs/.
+REPORTS = {"docs/P15C-OFFLINE-REPORT.md", "docs/P15C-LIVE-REPORT.md"}
+
+
 def sources():
     tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
-    for name in sorted(set(tracked) | SUPPORT):
+    # Lead phase plans are shared with the desktop agent before their first commit.
+    plans = subprocess.check_output(["git", "ls-files", "-z", "--others", "--exclude-standard",
+                                     "--", ":(glob)native/plans/lead/*.md"]).decode().split("\0")
+    for name in sorted(set(tracked) | set(plans) | SUPPORT | REPORTS):
         path = Path(name)
         if not name or _is_sensitive(path) or name.startswith("graphify-out/"):
             continue
@@ -45,7 +53,7 @@ def check(files):
 
 def link_rpc(graph, files, anchors):
     """Join literal wire names across the Rust registry, clients, docs and tests."""
-    registry = files[SERVICE].decode()
+    registry = files.get(SERVICE, b"").decode()
     methods = {}
     for match in re.finditer(r'=>\s*"(v1\.\w+)"', registry):
         wire = match[1]
@@ -56,8 +64,23 @@ def link_rpc(graph, files, anchors):
                        file_type="code", node_kind="rpc")
         graph.add_edge(anchors[SERVICE], node, relation="defines", confidence="EXTRACTED",
                        source_file=SERVICE, source_location=line, weight=1.0)
+    if SERVICE not in files:
+        # A UI-only checkout can prove a client reference, never a Core capability.
+        for name, data in files.items():
+            if not name.startswith("apps/") or not name.endswith(".swift"):
+                continue
+            text = data.decode()
+            for match in re.finditer(r'"(v1\.[a-z_]\w*)"', text):
+                wire = match[1]
+                if wire in methods:
+                    continue
+                node = "rpc_" + wire.replace(".", "_")
+                methods[wire] = node
+                graph.add_node(node, label=wire, source_file=name, node_kind="rpc_reference",
+                               source_location="L" + str(text.count("\n", 0, match.start()) + 1),
+                               file_type="code")
     if not methods:
-        sys.exit("Missing RPC registry. Check native/src/service.rs before rebuilding.")
+        sys.exit("No RPCs found. Check the Core registry or Swift client before rebuilding.")
     for name, data in files.items():
         if name == SERVICE or Path(name).suffix not in {".md", ".swift", ".rs", ".py", ".sh"}:
             continue
@@ -84,12 +107,15 @@ def build(files):
     from graphify.extract import _get_extractor, extract
     from graphify.report import generate
 
+    if SERVICE not in files and (CLIENT not in files or any(n.startswith("native/src/") for n in files)):
+        sys.exit("Missing Core registry. Refusing to index an incomplete checkout.")
+    entry = SERVICE if SERVICE in files else CLIENT
     OUT.mkdir(exist_ok=True)
     paths = [ROOT / name for name in files if _get_extractor(ROOT / name)]
     graph = build_from_json(extract(paths, root=ROOT, cache_root=ROOT, max_workers=2),
                             root=ROOT, directed=True)
-    if not graph or not any(n.get("source_file") == SERVICE for _, n in graph.nodes(data=True)):
-        sys.exit("Graphify did not extract the Core registry. Keeping the previous index.")
+    if not graph or not any(n.get("source_file") == entry for _, n in graph.nodes(data=True)):
+        sys.exit(f"Graphify did not extract {entry}. Keeping the previous index.")
     anchors = {}
     for node, attrs in graph.nodes(data=True):
         name = attrs.get("source_file")
@@ -108,7 +134,8 @@ def build(files):
     report = generate(graph, communities, score_all(graph, communities), labels,
                       god_nodes(graph), surprising_connections(graph, communities),
                       detection, {"input": 0, "output": 0}, str(ROOT))
-    summary = (f"{len(files)} files, {len(fallback)} fallback file nodes, {methods} RPCs, "
+    kind = "RPCs" if SERVICE in files else "client RPC references"
+    summary = (f"{len(files)} files, {len(fallback)} fallback file nodes, {methods} {kind}, "
                f"{len(graph)} nodes, {graph.number_of_edges()} edges, {len(communities)} communities")
     with tempfile.TemporaryDirectory(dir=OUT) as scratch:
         tmp = Path(scratch)

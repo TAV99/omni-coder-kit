@@ -39,7 +39,18 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 
 [Product design](plans/lead-design-and-delegation.md) and [CLI, contract and SwiftUI handoff](LEAD-DISCOVERY.md) cover the development branch based on `289f5ca`. Keep this work separate from the P15C retest and P16 release decision.
 
-| Increment | Rust Core and CLI | Remaining desktop work |
+[Lead P0–P5 implementation handoff](plans/lead/README.md) · 2026-12-16. These labels apply only to the Lead workflow. D/E/F were verified on a combined development build. Three signed-in CLI runs reached the human decision. The [handoff](HANDOFF.md) records the evidence and limits.
+
+| Lead phase | Status and next owner |
+| --- | --- |
+| [P0 · Preserve retry settings](plans/lead/P0-retry.md) | Reproduced, open. Desktop owner verifies cancellation and byte refusal. |
+| [P1 · Cross-workflow contracts](plans/lead/P1-contract.md) | Ready alongside P0. Core owner extends offline coverage. |
+| [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | Planned after P0 and the P1 fixture. Desktop owner connects discovery. |
+| [P3 · Design and team](plans/lead/P3-design-team.md) | Planned after P1 and P2. Desktop owner wires separate review decisions. |
+| [P4 · Thread continuity](plans/lead/P4-continuity.md) | Planned after P3. Desktop owner connects A/B/C. |
+| [P5 · End-to-end verification](plans/lead/P5-e2e.md) | Planned after P0–P4. Core and desktop owners verify offline first. Live pending separate approval. |
+
+| Increment | Rust Core and CLI | Desktop status or remaining work |
 | --- | --- | --- |
 | Lead Discovery | Project threads, bounded chat, typed clarification, cancellation, paging and restart handling | Pre-run composer, thread list, receipt recovery and pending question views |
 | Design Review | Generated and local revisions with explicit digest-bound decisions | Review and edit the shared design, show pending and historical states |
@@ -47,9 +58,10 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | A · Persistent conversations | [Linked runs, unified cursor, fork, search and archive](LEAD-CONTINUITY.md#a--a-conversation-spanning-runs) | Project library, reconnect, thread navigation and linked run history |
 | B · Provider registry and routing | [Passive CLI evidence, profile preference rules and grant checks](LEAD-CONTINUITY.md#b--passive-provider-inventory-and-reviewable-routing) | Profile picker, unknown states and review of the resolved team |
 | C · Worker questions | [Opt-in typed questions, Lead evidence, peer confirmation and durable answers](LEAD-CONTINUITY.md#c--worker-questions) | Task-linked questions in the Lead composer, answer receipts and stale input handling |
-| D · Task scheduling | [Critical path, per-run and per-provider limits, replay and replanning](LEAD-EXECUTION.md#d--scheduling) | Optional policy controls, approved wave preview and task depth |
-| E · Context and usage | [Task-specific editor inputs, byte limits and source-free estimates](LEAD-EXECUTION.md#e--context-and-usage) | Context controls, usage report, blocked-input guidance |
-| F · Task worktrees | [Isolated Git staging, checkpoint verification and task diffs](LEAD-WORKTREES.md) | Workspace selector, task change statistics and on-demand proposal diff |
+| D · Task scheduling | [Critical path, per-run and per-provider limits, replay and replanning](LEAD-EXECUTION.md#d--scheduling) | Implemented for direct runs. P3 reuses the controls for roster review. |
+| E · Context and usage | [Task-specific editor inputs, byte limits and source-free estimates](LEAD-EXECUTION.md#e--context-and-usage) | Implemented with usage and prefilled New Run. P0 fixes generic retry. |
+| F · Task worktrees | [Isolated Git staging, checkpoint verification and task diffs](LEAD-WORKTREES.md) | Implemented with per-task statistics and on-demand diff. P0 covers retention on retry. |
+| Reviewer evidence | [Merged diffs and file scopes](IPC.md#coordinated-development) | Implemented for direct runs. P3 displays the configured reviewer scope in roster review. |
 
 ### How to advance a phase
 
