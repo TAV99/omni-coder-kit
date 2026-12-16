@@ -72,7 +72,10 @@ fn discovery_review_and_assembly_end_to_end() {
     let id = f.rpc("design_start_plan", start.clone())["id"]
         .as_i64()
         .unwrap();
-    f.gate(id, "plan");
+    assert!(preview.get("execution_policy").is_none());
+    assert!(f.gate(id, "plan").get("execution_policy").is_none());
+    assert_eq!(f.get("execution_report", id)["enabled"], false);
+    assert_eq!(f.get("task_workspaces", id)["enabled"], false);
     assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
     assert_eq!(f.rpc("design_start_plan", start.clone())["replayed"], true);
     let mut other = start.clone();
@@ -761,4 +764,192 @@ fn registry_routes_around_known_resets_and_rejected_sign_in() {
     );
     assert_eq!(empty["profiles"][1]["primary"]["auth_evidence"], "unknown");
     assert!(empty["profiles"][2]["primary"]["quota"].is_null());
+}
+
+#[test]
+fn discovery_policy_survives_start_and_replay() {
+    check_reviewed_execution(false);
+}
+
+#[test]
+fn discovery_routed_policy_survives_start_and_replay() {
+    check_reviewed_execution(true);
+}
+
+fn check_reviewed_execution(routed: bool) {
+    let mut f = Fixture::new();
+    f.team[3].permission = "read".into();
+    f.team[3].scope = "test.js".into();
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut p = approve(&f, t);
+    let calls = f.launches(".codex");
+    p["worker_questions"] = json!(true);
+    p["execution_policy"] = json!({
+        "max_parallel":1,"worker_context":"task",
+        "max_worker_bytes":65536,"workspace":"git_worktree"
+    });
+    if routed {
+        p["routing"] = json!([
+            {"specialty":"API","prefer":["Backend"],"paths":["a.js"]},
+            {"specialty":"Web","prefer":["Frontend"],"paths":["b.js"]}
+        ]);
+        f.rpc("team_route", p);
+    } else {
+        p["workers"] = json!(["Backend", "Frontend"]);
+        f.rpc("team_propose", p);
+    }
+    let preview = read(&f, t);
+    let a = &preview["assembly"];
+    assert_eq!(a["worker_questions"], true);
+    let policy = &a["execution_policy"];
+    assert_eq!(policy["max_parallel"], 1);
+    assert_eq!(policy["worker_context"], "task");
+    assert_eq!(policy["max_worker_bytes"], 65536);
+    assert_eq!(policy["workspace"], "git_worktree");
+    assert_eq!(policy["order"], "critical_path");
+    assert_eq!(f.launches(".codex"), calls);
+    let start =
+        json!({"thread":t,"version":preview["version"],"key":"launch","digest":a["digest"]});
+    let id = f.replay("design_start_plan", start.clone())["id"]
+        .as_i64()
+        .unwrap();
+    let gate = f.gate(id, "plan");
+    let run = f.get("run", id);
+    assert_eq!(run["team"], a["team"]);
+    assert_eq!(run["goal"], a["goal"]);
+    assert_eq!(run["worker_questions"], true);
+    assert_eq!(&run["execution_policy"], policy);
+    assert_eq!(&gate["execution_policy"], policy);
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+    assert_eq!(f.get("task_workspaces", id)["items"], json!([]));
+
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    let report = f.get("execution_report", id);
+    assert_eq!(report["enabled"], true);
+    assert_eq!(&report["execution_policy"], policy);
+    assert_eq!(report["by_provider"]["agy"]["errors"], 1);
+    assert_eq!(report["by_task"]["a"]["calls"], 1);
+    assert_eq!(report["by_task"]["b"]["calls"], 2);
+    let usage = report.to_string();
+    for private in [
+        "BASE_A",
+        "BASE_B",
+        "module.exports",
+        "node:test",
+        "private discovery phrase",
+    ] {
+        assert!(!usage.contains(private));
+    }
+    let workspaces = f.get("task_workspaces", id);
+    let items = workspaces["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    let task = items.iter().find(|v| v["task_id"] == "b").unwrap();
+    assert_eq!(task["executor"], "Backend");
+    let diff = f.rpc(
+        "task_diff",
+        json!({"id":id,"seq":task["seq"],"path":"b.js"}),
+    );
+    let patch = diff["diff"].as_str().unwrap();
+    assert!(patch.contains("-// BASE_B") && patch.contains("+module.exports=2;"));
+    let events = f.events(id);
+    ordered(
+        &events,
+        &["workspace_merged", "tests_passed", "review_approved"],
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| e["kind"] == "review_approved" && e["message"] == "Checked both merged files")
+    );
+
+    f.interrupt();
+    f.launch().unwrap();
+    let replay = f.rpc("design_start_plan", start);
+    assert_eq!(replay["id"], id);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(f.get("execution_report", id), report);
+    assert_eq!(f.get("task_workspaces", id), workspaces);
+    assert_eq!(f.changed_projects(), 0);
+}
+
+#[test]
+fn discovery_rejects_invalid_limits_and_superseded_assembly_digests() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut p = approve(&f, t);
+    let before = f.launches(".codex");
+    // No explicit workers here. A valid recommendation would spend a Lead turn.
+    p["execution_policy"] = json!({"max_worker_bytes":1023});
+    assert!(f.try_rpc("team_propose", p.clone()).is_err());
+    assert_eq!(read(&f, t)["version"], p["version"]);
+    assert_eq!(f.launches(".codex"), before);
+
+    p["workers"] = json!(["Backend", "Frontend"]);
+    p["execution_policy"] = json!({"max_worker_bytes":65536});
+    f.rpc("team_propose", p.clone());
+    let mut previous = read(&f, t);
+    for (key, field, value) in [
+        (
+            "limit",
+            "execution_policy",
+            json!({"max_worker_bytes":32768}),
+        ),
+        ("questions", "worker_questions", json!(true)),
+    ] {
+        p["version"] = previous["version"].clone();
+        p["key"] = json!(key);
+        p[field] = value;
+        f.rpc("team_propose", p.clone());
+        let current = read(&f, t);
+        let stale = &previous["assembly"]["digest"];
+        assert_ne!(current["assembly"]["digest"], *stale);
+        // Use the latest version so rejection depends on the old digest.
+        let start = json!({"thread":t,"version":current["version"],"key":format!("old-{key}"),"digest":stale});
+        assert!(f.try_rpc("design_start_plan", start).is_err());
+        previous = current;
+    }
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+    assert_eq!(f.launches(".codex"), before);
+}
+
+#[test]
+fn discovery_lost_start_receipt_replays_one_link_after_restart() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut p = approve(&f, t);
+    p["execution_policy"] = json!({"max_parallel":1});
+    f.rpc("team_propose", p);
+    let preview = read(&f, t);
+    let start = json!({"thread":t,"version":preview["version"],"key":"lost","digest":preview["assembly"]["digest"]});
+    let mut socket = UnixStream::connect(f.home.join("state/core.sock")).unwrap();
+    writeln!(
+        socket,
+        "{}",
+        json!({"jsonrpc":"2.0","id":7,"method":"v1.design_start_plan","params":start})
+    )
+    .unwrap();
+    // Observe the committed link on a second connection without consuming the receipt.
+    let linked = f.wait("discovery_read", json!({"thread":t}), |v| {
+        v["run_id"].is_number()
+    });
+    drop(socket);
+    let id = linked["run_id"].as_i64().unwrap();
+    f.gate(id, "plan");
+    let lead_calls = f.launches(".codex");
+    f.interrupt();
+    f.launch().unwrap();
+    let receipt = f.rpc("design_start_plan", start);
+    assert_eq!(receipt["replayed"], true);
+    assert_eq!(receipt["id"], id);
+    let thread = read(&f, t);
+    assert_eq!(thread["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(thread["runs"][0]["id"], id);
+    assert_eq!(f.rpc("history", json!({})).as_array().unwrap().len(), 1);
+    assert_eq!(f.get("run", id)["status"], "interrupted");
+    assert_eq!(f.launches(".codex"), lead_calls);
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
 }

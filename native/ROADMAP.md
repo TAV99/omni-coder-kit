@@ -44,8 +44,8 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | Lead phase | Status and next owner |
 | --- | --- |
 | [P0 · Preserve retry settings](plans/lead/P0-retry.md) | Reproduced, open. Desktop owner verifies cancellation and byte refusal. |
-| [P1 · Cross-workflow contracts](plans/lead/P1-contract.md) | Ready alongside P0. Core owner extends offline coverage. |
-| [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | Planned after P0 and the P1 fixture. Desktop owner connects discovery. |
+| [P1 · Cross-workflow contracts](plans/lead/P1-contract.md) | Core verified offline with 30 targeted cases. Desktop adoption of six D/E/F checks remains open. |
+| [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | P1 fixture verified. Desktop owner connects discovery after P0. |
 | [P3 · Design and team](plans/lead/P3-design-team.md) | Planned after P1 and P2. Desktop owner wires separate review decisions. |
 | [P4 · Thread continuity](plans/lead/P4-continuity.md) | Planned after P3. Desktop owner connects A/B/C. |
 | [P5 · End-to-end verification](plans/lead/P5-e2e.md) | Planned after P0–P4. Core and desktop owners verify offline first. Live pending separate approval. |

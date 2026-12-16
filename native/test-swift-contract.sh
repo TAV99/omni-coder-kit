@@ -60,4 +60,4 @@ cd "$kit"
 swift test --filter 'IPCContractTests|Rust[A-Za-z]+Tests' \
     --xunit-output "$scratch/results.xml"
 /usr/bin/python3 -B "$check" restored "$core"
-/usr/bin/python3 -B "$check" results "$scratch"
+/usr/bin/python3 -B "$check" results "$scratch" "$kit"

@@ -18,6 +18,7 @@ GROUPS = (
     "OmniCoreTests.RustToolTests", "OmniUITests.RustConversationTests",
     "OmniUITests.RustQuestionTests", "OmniUITests.RustRecoveryTests",
 )
+LEAD_SUITES = ("RustRetryPolicyTests", "RustExecutionTests")
 WINDOW_CASE = "p15WindowsShareOneRunThroughDetachAndRecovery"
 
 
@@ -41,7 +42,7 @@ def check_tools(directory):
             raise ValueError(f"Expected {name} {version}. Run bash setup.sh in native/ first.")
 
 
-def check_cases(directory):
+def check_cases(directory, kit=None):
     passed = set()
     errors = []
     # SwiftPM can emit a separate, empty XCTest suite alongside Swift Testing.
@@ -65,7 +66,16 @@ def check_cases(directory):
     missing = [name for name in SCENARIOS if (CONTRACT + ".Scenarios", name) not in passed]
     if missing:
         errors.append("Missing passing scenarios " + ", ".join(missing))
-    return errors, len(SCENARIOS) - len(missing), len(passed)
+    # Older desktop worktrees have no Lead suites. Once the kit contains one,
+    # a successful baseline must not hide a filter that skipped the new tests.
+    counts = {}
+    for name in LEAD_SUITES:
+        group = "OmniCoreTests." + name
+        counts[name] = sum(suite == group for suite, _ in passed)
+        if (kit and (kit / "Tests/OmniCoreTests" / (name + ".swift")).is_file()
+                and not counts[name]):
+            errors.append(f"Missing passing suite {group}")
+    return errors, len(SCENARIOS) - len(missing), len(passed), counts
 
 
 def check_ready(core, announce):
@@ -99,14 +109,19 @@ def check_ready(core, announce):
 
 if __name__ == "__main__":
     try:
-        mode, directory = sys.argv[1:]
+        mode, directory, *extra = sys.argv[1:]
+        if extra and (mode != "results" or len(extra) != 1):
+            raise ValueError("Only results accepts an optional OmniKit directory")
         if mode == "inputs":
             check_inputs(Path(directory) / "tests" / "scenarios")
             check_tools(Path(directory) / "tools")
         elif mode in ("ready", "restored"):
             check_ready(directory, mode == "ready")
         elif mode == "results":
-            issues, matched, passed = check_cases(Path(directory))
+            kit = Path(extra[0]) if extra else None
+            issues, matched, passed, counts = check_cases(Path(directory), kit)
+            for name, count in counts.items():
+                print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
             print(f"P15B matched {matched}/{len(SCENARIOS)} scenarios across {passed} passing tests",
                   flush=True)
             if issues:

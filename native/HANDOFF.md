@@ -2,16 +2,27 @@
 
 ## Lead workflow · next assignments
 
-The [Lead P0–P5 plan index](plans/lead/README.md) tracks the next delivery sequence. It has separate numbering from the original native phases. The [roadmap](ROADMAP.md#lead-workflow-on-codexlead-design) distinguishes completed D/E/F features from remaining desktop work. The six plans are ready for implementation. None of these new phases has been signed off.
+The [Lead P0–P5 plan index](plans/lead/README.md) tracks the next delivery sequence. It has separate numbering from the original native phases. The [roadmap](ROADMAP.md#lead-workflow-on-codexlead-design) distinguishes completed D/E/F features from remaining desktop work. Lead P1 Core checks are complete. Desktop P0 and the permanent D/E/F client suite are pending.
 
-**Baseline.** Use `codex/lead-design` at `8e44904` for combined work. The desktop mirror `claude/lead-execution-ui` at `3cd53b8` contains its own `apps/macos/HANDOFF.md`. All seven app changes through reviewer read scope already exist in the combined checkout. Preserve the combined tree's stricter draft validation and local design preview. No cherry-pick is needed for those changes. Keep P15C evidence, the release branch and the installed app separate.
+**Baseline.** Use `codex/lead-design` at `be92681` for combined work. The desktop mirror `claude/lead-execution-ui` at `c393179` contains its own `apps/macos/HANDOFF.md`. All seven app changes through reviewer read scope already exist in the combined checkout. Preserve the combined tree's stricter draft validation and local design preview. No cherry-pick is needed for those changes. Keep P15C evidence, the release branch and the installed app separate.
 
 1. **Desktop owner** — start [Lead P0](plans/lead/P0-retry.md). On this baseline the real Swift session with offline CLI doubles lost `execution_policy` after cancellation and after `worker_context_limit`. The child and plan gate each contained nil in both cases. Explicit policy submission to Core passed both controls. The gate still prevented worker dispatch. Fix the retry submission in [RustSession](../apps/macos/OmniKit/Sources/OmniCore/IPC/RustSession.swift), keeping fresh settings and `v1.recover` separate.
-2. **Core owner** — start [Lead P1](plans/lead/P1-contract.md) in parallel. The prior targeted run passed 23 discovery and execution cases plus four library checks. Extend coverage through the assembly, policy, worker questions, replay and checkpoint boundaries. Use the shared runner with the exact desktop path and record suite counts.
+2. **Core owner** — [Lead P1](plans/lead/P1-contract.md#core-results--2026-12-16) has passed offline. Keep the ten historical scenarios unchanged. Retest the desktop suites when the UI owner supplies them.
 3. **Desktop owner** — after the prerequisites, implement [Lead P2](plans/lead/P2-discovery.md), [Lead P3](plans/lead/P3-design-team.md) and [Lead P4](plans/lead/P4-continuity.md). Rust already provides discovery, design, team selection and A/B/C. Ordinary New Run and the D/E/F controls remain available.
 4. **Both owners** — [Lead P5](plans/lead/P5-e2e.md) starts with CLI verification on one integrated pair. The desktop owner verifies the app offline. Any new live run needs separate approval. No acceptance, merge, publication or release follows automatically.
 
 Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.team_propose` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.
+
+## Lead P1 · Core evidence · 2026-12-16
+
+Combined Core and OmniKit at `be92681` plus the P1 test changes. No production RPC or storage change. The desktop worktree at `c393179` was left separate. The release Core SHA-256 was `bceccc49bbf5ffd0c5cd7d976353bf08285ded799cb09ba62940341345430f64`.
+
+- The [P1 commands](plans/lead/P1-contract.md) passed 30 targeted cases, up from 25. The full `cargo test --locked --offline --release -- --test-threads=2` passed 244, including 52 E2E. Four opt-in checks were ignored, covering installed CLI versions and pinned release or restore prerequisites. Formatting and release Clippy with warnings denied passed.
+- With unchanged explicit settings a cancelled parent supplied one eligible checkpoint. Changing only the byte limit required a fresh call for that task. The P0 desktop defect remains independently reproducible on the original build. Policy retention is the client's responsibility on `v1.start`.
+- `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh` passed 40 tests matching 10/10 scenarios. The kit contained neither `RustRetryPolicyTests` nor `RustExecutionTests`. The [runner](DESKTOP.md#lead-contract-coverage) checks those suites when their files exist and prints their counts separately. The Python checker passed seven tests.
+- In a disposable archive of the same kit, the existing D/E/F probe ran as `RustExecutionTests`. The runner passed 46 tests including all six new cases. Replacing only the fixture task ID `tail` with `api_route` in a private copy also passed 6/6. The desktop owner has a tested copy and instructions at `$HOME/Documents/OmniKit-handoff-8e44904/P1-desktop.md` on the development machine. The suite is pending adoption in the actual app checkout.
+- Swift's strict test build and ordinary package tests passed. The contract counts above come from the isolated runner with CLI doubles. No live provider sessions, app launches or candidate acceptance were needed.
+- P2 can start from the verified discovery fixture once P0 is ready. For P3, use the latest reviewed assembly digest, keep approval separate, and recover an uncertain start using the original request. Two windows and a service restart must resolve to one linked run.
 
 ## Prior verification · 2026-12-15
 

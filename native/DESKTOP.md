@@ -32,6 +32,10 @@ Install the pinned TypeScript tools using `bash setup.sh` from `native/` before 
 
 The runner validates SwiftPM xUnit results across modules. An empty XCTest report alongside valid Swift Testing reports is acceptable. Zero matching tests, missing required groups, skipped tests or missing scenario names fail the run. Test the checker separately with `/usr/bin/python3 -B native/tests/support/test_swift_contract.py` from the repository root.
 
+### Lead contract coverage
+
+The runner also prints separate passing counts for `RustRetryPolicyTests` (Lead P0) and `RustExecutionTests` (D/E/F). Keep the suite and filename identical under `Tests/OmniCoreTests/`. When a kit supplies either file, its top-level suite must have a passing test in the xUnit report. An absent file keeps the older ten-case baseline runnable. A zero count never proves that feature. See [Lead P1](plans/lead/P1-contract.md) for the tested build and remaining desktop work.
+
 ### Delivery fixture
 
 The runner creates a private directory, restores the original source after P15A and reopens the service. It verifies the daemon identity and the selected receipt before Swift starts and checks them again after Swift returns. All paths below expire when the script exits.

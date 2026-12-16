@@ -400,3 +400,50 @@ fn worktrees_restage_checkpoints_after_recovery_without_spending_a_turn() {
             .any(|e| e.file_name().to_string_lossy().starts_with("omni-"))
     );
 }
+
+#[test]
+fn execution_retry_reuses_completed_work_only_with_the_reviewed_policy() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("before-retry", "sum");
+    job["manual_recovery"] = json!(true);
+    job["execution_policy"] = json!({
+        "max_parallel":1,"worker_context":"task","max_worker_bytes":65536,"workspace":"git_worktree"
+    });
+    let parent = f.start(job.clone());
+    let policy = f.gate(parent, "plan")["execution_policy"].clone();
+    f.approve(parent);
+    assert_eq!(f.gate(parent, "recovery")["task_id"], "b");
+    let original = f.get("task_workspaces", parent);
+    assert_eq!(original["items"][0]["task_id"], "a");
+    assert_eq!(f.launches(".claude"), 1);
+    f.cancel(parent);
+
+    job["parent"] = json!(parent);
+    job["share_handoff"] = json!(false);
+    for (key, limit, reuse) in [("same-policy", 65536, true), ("new-limit", 32768, false)] {
+        job["key"] = json!(key);
+        job["execution_policy"]["max_worker_bytes"] = json!(limit);
+        let before = f.launches(".claude");
+        let id = f.replay("start", job.clone())["id"].as_i64().unwrap();
+        let gate = f.gate(id, "plan");
+        assert_eq!(f.get("run", id)["parent"], parent);
+        assert_eq!(gate["execution_policy"]["max_worker_bytes"], limit);
+        assert_eq!(gate["execution_policy"] == policy, reuse);
+        assert_eq!(f.launches(".claude"), before);
+        f.approve(id);
+        assert_eq!(f.gate(id, "recovery")["task_id"], "b");
+        let report = f.get("execution_report", id);
+        assert_eq!(report["reused_tasks"], usize::from(reuse));
+        assert_eq!(report["by_task"]["a"].is_null(), reuse);
+        assert_eq!(report["by_task"]["b"]["errors"], 1);
+        assert_eq!(f.launches(".claude") - before, usize::from(!reuse));
+        let staged = f.get("task_workspaces", id);
+        let a = &staged["items"][0];
+        assert_eq!(a["task_id"], "a");
+        assert_eq!(a["reused"], reuse);
+        assert_eq!(a["result_tree"], original["items"][0]["result_tree"]);
+        f.cancel(id);
+    }
+    assert_eq!(f.changed_projects(), 0);
+}

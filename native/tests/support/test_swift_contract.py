@@ -51,6 +51,23 @@ class ContractTests(unittest.TestCase):
         for name in ["memory", "delivery", "quota"]:
             self.assertIn(name, errors)
 
+    def test_lead_suites_only_required_in_kits_that_supply_them(self):
+        tests = self.root / "Tests/OmniCoreTests"
+        tests.mkdir(parents=True)
+        self.assertEqual(self.check(), [])
+        errors, _, _, counts = check_cases(self.root, self.root)
+        self.assertEqual(errors, [])
+        self.assertEqual(counts, {"RustRetryPolicyTests": 0, "RustExecutionTests": 0})
+        for name in counts:
+            (tests / (name + ".swift")).touch()
+            group = "OmniCoreTests." + name
+            self.assertIn("Missing passing suite " + group, check_cases(self.root, self.root)[0])
+            self.add(group, "throughRust")
+            self.check()
+            errors, _, _, updated = check_cases(self.root, self.root)
+            self.assertEqual(errors, [])
+            self.assertEqual(updated[name], 1)
+
     def test_pinned_compiler_is_mandatory(self):
         (self.root / "package.json").write_text('{"dependencies":{"typescript":"5.9.3"}}')
         package = self.root / "node_modules/typescript/package.json"
