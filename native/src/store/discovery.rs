@@ -7,6 +7,14 @@ use crate::{context::check_text, questions, workspace::hash};
 use std::collections::HashSet;
 
 pub(super) fn migrate(db: &Connection) -> Result<()> {
+    use rusqlite::functions::FunctionFlags as Flags;
+
+    db.create_scalar_function(
+        "omni_lower",
+        1,
+        Flags::SQLITE_UTF8 | Flags::SQLITE_DETERMINISTIC | Flags::SQLITE_DIRECTONLY,
+        |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
+    )?;
     db.execute_batch(
         "
     CREATE TABLE IF NOT EXISTS discovery_threads(
@@ -250,16 +258,22 @@ impl Store {
         let identity = memory::project_identity(&self.0, &p.project)?;
         let query = p.query.unwrap_or_default();
         ensure!(query.len() <= 200, "Search too long");
-        let mut stmt=self.0.prepare("SELECT id,revision,provider,model,json_extract(snapshot,'$.title')
+        // Keep the native SQLite fast path for ASCII searches over long transcripts.
+        let lower = if query.is_ascii() {
+            "lower"
+        } else {
+            "omni_lower"
+        };
+        let mut stmt=self.0.prepare(&format!("SELECT id,revision,provider,model,json_extract(snapshot,'$.title')
           FROM discovery_threads t WHERE project=?1 AND identity=?2 AND id<?3
           AND coalesce(json_extract(snapshot,'$.archived'),0)=?4
-          AND (?5='' OR instr(lower(json_extract(snapshot,'$.title')),lower(?5))>0 OR EXISTS(
+          AND (?5='' OR instr({lower}(json_extract(snapshot,'$.title')),?5)>0 OR EXISTS(
               SELECT 1 FROM discovery_steps d WHERE d.thread=t.id AND d.op IN ('discovery_send','design_edit','design_propose')
-              AND (instr(lower(d.input),lower(?5))>0 OR instr(lower(d.output),lower(?5))>0)))
-          ORDER BY id DESC LIMIT 50")?;
+              AND (instr({lower}(d.input),?5)>0 OR instr({lower}(d.output),?5)>0)))
+          ORDER BY id DESC LIMIT 50"))?;
         let list = stmt
             .query_map(
-                params![p.project, identity, p.before.unwrap_or(i64::MAX),p.archived,query],
+                params![p.project, identity, p.before.unwrap_or(i64::MAX),p.archived,query.to_lowercase()],
                 |r| {
                     Ok(json!({
                         "thread":r.get::<_,i64>(0)?,"version":r.get::<_,i64>(1)?,

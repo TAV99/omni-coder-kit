@@ -43,12 +43,9 @@ impl Graph {
             self.routing.exhausted.remove(&executor.provider);
             r.routes.clear_exhausted(&executor.provider);
             r.event(&executor.name, "task_started", json!({"id":id,"wave":wave}));
-            let result = self.submit(r, &task, manager).and_then(|output| {
-                let mut staged = manager.clone();
-                staged.merge(&task, executor, output, r)?;
-                *manager = staged;
-                Ok(())
-            });
+            let result = self
+                .submit(r, &task, manager)
+                .and_then(|output| manager.merge_checked(&task, executor, output, r));
             active(r.cancel)?;
             let success = result.is_ok();
             if success {

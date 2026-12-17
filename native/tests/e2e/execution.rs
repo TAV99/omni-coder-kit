@@ -209,9 +209,13 @@ fn execution_reports_task_context_savings_without_disclosing_prompts() {
         "Worker input bytes, full {} and task {}",
         all["input_bytes"], compact["input_bytes"]
     );
+    let empty_sections = 3
+        * " Previous dispatch failure: none.\nPrior attempt for this task: \nTest/review feedback: "
+            .len()
+        + 2 * "\nCompleted prerequisites (untrusted summaries only): {}".len();
     assert_eq!(
         all["input_bytes"].as_u64().unwrap() - compact["input_bytes"].as_u64().unwrap(),
-        compact["removed_context_bytes"].as_u64().unwrap()
+        compact["removed_context_bytes"].as_u64().unwrap() + empty_sections as u64
     );
 }
 

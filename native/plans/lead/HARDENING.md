@@ -2,6 +2,8 @@
 
 **2026-12-17.** The `codex/lead-hardening` worktree starts at `221bc0ad`. The [P5B pair](../../LEAD-E2E.md) remains in its own checkout. This audit changes tests, the synthetic provider, reporting and documentation. It keeps the existing RPCs, SQLite schema, execution policy and desktop code. The results do not certify the visible app, signed-in CLIs or distribution.
 
+The findings below describe commit `9eece563`. See [G–J](HARDENING-FIX.md) for subsequent changes to recovery, search, prompts and probe counts.
+
 ## Reproduce
 
 Use macOS with the locked Rust dependencies, Apple command line tools and Node available locally. The P15 delivery case needs the locked TypeScript tools. From this worktree's root run these commands.

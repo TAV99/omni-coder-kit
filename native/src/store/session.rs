@@ -54,6 +54,57 @@ impl Recovery {
 }
 
 impl Store {
+    // A direct retry after worker dialogue must never restore a plan or
+    // answers. Candidates stay private until a matching plan is available.
+    pub(super) fn retry_material(
+        &self,
+        parent: i64,
+        status: &str,
+        prev: &Job,
+        job: &Job,
+    ) -> Result<Option<Box<Resume>>> {
+        let questioned = self
+            .0
+            .prepare(
+                "SELECT DISTINCT json_extract(message,'$.task_id') FROM events
+             WHERE run_id=?1 AND kind='worker_question'",
+            )?
+            .query_map([parent], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !questioned.is_empty() {
+            let eligible = status == "interrupted"
+                && prev.worker_questions
+                && job.worker_questions
+                && prev.interactive_questions == job.interactive_questions
+                && prev.manual_recovery == job.manual_recovery
+                && prev.structural_replans == job.structural_replans
+                && !prev.local_tools
+                && !job.local_tools
+                && !prev.allow_paid
+                && !job.allow_paid;
+            if !eligible
+                || self
+                    .0
+                    .prepare(
+                        "SELECT 1 FROM events WHERE run_id=?1 AND kind IN
+                 ('cancelling','question_opened','plan_change_requested','graph_revised')",
+                    )?
+                    .exists([parent])?
+            {
+                return Ok(None);
+            }
+        }
+        Ok(self.replay(parent, &job.team)?.resume().map(|graph| {
+            let mut saved = Resume::default();
+            if questioned.is_empty() {
+                saved.graph = Some(graph);
+            } else {
+                saved.dialogue_retry = Some((graph, questioned));
+            }
+            Box::new(saved)
+        }))
+    }
+
     fn recovered_child(&self, parent: i64) -> Result<Option<(i64, String)>> {
         Ok(self.0.query_row(
             "SELECT id,key FROM runs WHERE parent=?1 AND EXISTS (

@@ -595,15 +595,10 @@ impl Store {
                 && !prev.share_handoff
                 && !self
                     .0
-                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested','worker_question','replan_applied')")?
+                    .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind IN ('steer_requested','tool_requested','replan_applied')")?
                     .exists([parent])?
             {
-                resume = self.replay(parent, &job.team)?.resume().map(|graph| {
-                    Box::new(crate::engine::Resume {
-                        graph: Some(graph),
-                        ..Default::default()
-                    })
-                });
+                resume = self.retry_material(parent, &status, &prev, &job)?;
             }
         } else {
             ensure!(!job.share_handoff, "Handoff requires a parent run");

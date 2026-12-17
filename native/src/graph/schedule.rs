@@ -53,6 +53,10 @@ fn max_parallel() -> usize {
 }
 
 impl Policy {
+    pub(super) fn task_context(&self, task: &Task) -> bool {
+        !task.writes.is_empty() && self.worker_context == WorkerContext::Task
+    }
+
     pub(crate) fn worktrees(&self) -> bool {
         self.workspace == Workspace::GitWorktree
     }
@@ -86,16 +90,15 @@ pub(super) struct Schedule {
 impl Graph {
     // Keep skill material and handoffs intact. Read-only analyses retain their
     // original read grant. Only partition the inputs of multi-file editors.
-    pub(super) fn task_inputs(&self, task: &Task, snapshot: String) -> Result<(String, usize)> {
-        if task.writes.is_empty()
-            || self
-                .schedule
-                .as_ref()
-                .is_none_or(|s| s.policy.worker_context == WorkerContext::Full)
+    pub(super) fn task_inputs(&self, task: &Task, mut v: Value) -> (String, usize) {
+        if self
+            .schedule
+            .as_ref()
+            .is_none_or(|s| !s.policy.task_context(task))
         {
-            return Ok((snapshot, 0));
+            return (v.to_string(), 0);
         }
-        let mut v: Value = serde_json::from_str(&snapshot)?;
+        let full_len = v.to_string().len();
         if let Some(source) = v.get_mut("source").and_then(Value::as_object_mut) {
             source.retain(|path, _| task.writes.contains(path));
         }
@@ -103,8 +106,8 @@ impl Graph {
             pending.retain(|path| task.writes.iter().any(|w| path == w));
         }
         let compact = v.to_string();
-        let removed = snapshot.len().saturating_sub(compact.len());
-        Ok((compact, removed))
+        let removed = full_len.saturating_sub(compact.len());
+        (compact, removed)
     }
 
     pub(crate) fn bind_policy(&mut self, team: &[Agent], policy: Option<&Policy>) -> Result<()> {

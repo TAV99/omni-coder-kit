@@ -21,7 +21,39 @@ struct Correction {
     redo: Vec<String>,
 }
 
+impl Task {
+    pub(super) fn shares_output(&self, team: &[Agent]) -> bool {
+        team.iter().any(|a| {
+            a.name == self.worker && self.writes.iter().any(|path| a.shared_files.contains(path))
+        })
+    }
+}
+
 impl Graph {
+    // Explicit retry after dialogue must plan again. Import only independent
+    // candidates. submit() still checks the executor, snapshot and prerequisites.
+    pub(crate) fn import_independent(
+        &mut self,
+        previous: Graph,
+        mut blocked: Vec<String>,
+        team: &[Agent],
+    ) -> Result<()> {
+        if self.tasks != previous.tasks || !previous.matches_base(&self.base) {
+            return Ok(());
+        }
+        for task in &previous.tasks {
+            if (task.shares_output(team) || previous.executor(task) != task.worker)
+                && !blocked.contains(&task.id)
+            {
+                blocked.push(task.id.clone());
+            }
+        }
+        let invalid = previous.invalidated(&blocked)?;
+        self.checkpoints = previous.checkpoints;
+        self.checkpoints.retain(|id, _| !invalid.contains(id));
+        Ok(())
+    }
+
     pub(crate) fn checkpoint_tasks(&self) -> Vec<String> {
         self.checkpoints.keys().cloned().collect()
     }
@@ -93,7 +125,7 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
         active(r.cancel)?;
         let executor = r.agent(self.executor(task));
         let (snapshot, handoffs) = manager.snapshot(task, &r.inputs[task.worker.as_str()])?;
-        let (snapshot, removed) = self.task_inputs(task, snapshot)?;
+        let (snapshot, removed) = self.task_inputs(task, snapshot);
         let dependencies = manager.dependencies(task)?;
         let key = hash(serde_json::to_vec(&(
             &self.base,

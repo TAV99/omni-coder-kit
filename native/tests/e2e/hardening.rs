@@ -83,8 +83,9 @@ fn a_long_transcripts() {
         assert_eq!(expected.as_array().unwrap().len(), 1);
         assert_eq!(expected[0]["thread"], t);
         assert!(!expected.to_string().contains("Điều phối"));
-        // SQLite lower() only folds ASCII in the current contract.
-        assert_eq!(search("điều phối api"), json!([]));
+        assert_eq!(search("điều phối api"), expected);
+        assert_eq!(search("ĐIỀU PHỐI API"), expected);
+        assert_eq!(search("dieu phoi api"), json!([]));
         let mut serial = vec![];
         let mut misses = vec![];
         let mut reads = vec![];
@@ -262,7 +263,7 @@ fn c_inflight_restart() {
     f.launch().unwrap();
     let mut restarts = 0;
     for (goal, completed) in [
-        ("dialogue-human", 0),
+        ("dialogue-human", 1),
         ("hold-replan", 1),
         ("hold-review", 2),
         ("sum", 2),
@@ -279,7 +280,7 @@ fn c_inflight_restart() {
                 let s = f.wait("snapshot", json!({"id":id}), |s| {
                     s["worker_questions"][0]["task_id"] == "a"
                         && s["turns"].as_array().is_some_and(|v| v.len() == 1)
-                        && count(&f.events(id), "turn_finished") == 1
+                        && count(&f.events(id), "task_completed") == 1
                 });
                 question = s["worker_questions"][0].clone();
             }
@@ -307,7 +308,6 @@ fn c_inflight_restart() {
         let previous = f.events(id);
         assert_eq!(count(&previous, "task_completed"), completed, "{goal}");
         if !question.is_null() {
-            // A finished CLI turn in an open wave has no merged checkpoint yet.
             assert_eq!(count(&previous, "turn_finished"), 1);
         }
         for _ in 0..2 {
@@ -333,7 +333,7 @@ fn c_inflight_restart() {
                     "interrupted"
                 }
             );
-            if goal != "sum" {
+            if goal != "sum" && question.is_null() {
                 assert_eq!(
                     f.get("recovery_status", id)["checkpoint_tasks"]
                         .as_array()
@@ -345,6 +345,7 @@ fn c_inflight_restart() {
             }
             if !question.is_null() {
                 assert_eq!(f.get("recovery_status", id)["state"], "retry_required");
+                assert_eq!(f.get("recovery_status", id)["checkpoint_tasks"], json!([]));
                 let late = json!({
                     "id":id, "task_id":"a", "turn_id":question["turn_id"],
                     "request_id":question["request_id"], "key":"expired",
@@ -447,8 +448,11 @@ fn d_context_cost() {
     }
     let bytes = |mode: &str| metrics[mode]["input_bytes"].as_u64().unwrap();
     assert_eq!(metrics["full"]["removed"], 0);
-    assert_eq!(metrics["task"]["removed"], bytes("full") - bytes("task"));
-    assert!(bytes("full") - bytes("task") >= 12288);
+    // Two editors drop an unrelated file. All three skip empty prompt
+    // fields, but the downstream task still receives its dependency.
+    let removed = metrics["task"]["removed"].as_u64().unwrap();
+    assert!(removed >= 12288);
+    assert!(bytes("full") - bytes("task") >= removed + 300);
     let mut job = f.job("blocked", "execution-split");
     job["execution_policy"] = json!({"max_worker_bytes":1024,"max_parallel":1});
     let id = f.start(job);
@@ -636,4 +640,228 @@ fn read_cursors(f: &Fixture, t: i64, mut through: Option<i64>, cursors: &mut Vec
         }
         assert!(*cursors.last().unwrap() > after);
     }
+}
+
+fn pending_with_sibling(f: &Fixture, id: i64) -> Value {
+    let snapshot = f.wait("snapshot", json!({"id":id}), |s| {
+        s["worker_questions"][0]["task_id"] == "a" && count(&f.events(id), "task_completed") == 1
+    });
+    snapshot["worker_questions"][0].clone()
+}
+
+fn single_answer(id: i64, q: &Value) -> Value {
+    json!({"id":id,"task_id":"a","turn_id":q["turn_id"],"request_id":q["request_id"],
+           "key":"answer-private","answers":[{"id":"method","selected":["one"]}]})
+}
+
+#[test]
+fn g_interrupted_question_requires_fresh_plan_and_keeps_independent_work() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("parent", "dialogue-human");
+    job["worker_questions"] = json!(true);
+    job["execution_policy"] =
+        json!({"max_parallel":2,"worker_context":"task","workspace":"git_worktree"});
+    let parent = f.start(job.clone());
+    f.approve(parent);
+    let q = pending_with_sibling(&f, parent);
+    let original = f.get("task_workspaces", parent)["items"][0].clone();
+    assert_eq!(original["task_id"], "b");
+    restart(&mut f);
+    assert_eq!(f.get("recovery_status", parent)["state"], "retry_required");
+    assert!(
+        f.try_rpc("recover", json!({"id":parent,"key":"auto"}))
+            .is_err()
+    );
+    let before = f.launches(".codex");
+    job["key"] = json!("child");
+    job["parent"] = json!(parent);
+    let child = f.start(job);
+    f.gate(child, "plan");
+    assert_eq!(f.launches(".codex"), before + 1);
+    assert_eq!(count(&f.events(child), "plan_restored"), 0);
+    assert_eq!(count(&f.events(child), "task_started"), 0);
+    f.approve(child);
+    let live = pending_with_sibling(&f, child);
+    assert!(
+        f.try_rpc("worker_answer", single_answer(parent, &q))
+            .is_err()
+    );
+    assert_eq!(f.launches(".gemini"), 1);
+    let proof = f.get("task_workspaces", child)["items"][0].clone();
+    assert_eq!(proof["reused"], true);
+    assert_eq!(proof["result_tree"], original["result_tree"]);
+    assert_eq!(proof["files"], original["files"]);
+    f.replay("worker_answer", single_answer(child, &live));
+    f.status(child, "awaiting_human");
+    let report = f.get("execution_report", child);
+    check_usage(&report);
+    assert_eq!(report["reused_tasks"], 1);
+    assert!(report["by_task"]["b"].is_null());
+    assert_eq!(count(&f.events(child), "tests_passed"), 1);
+    assert_eq!(count(&f.events(child), "review_approved"), 1);
+    restart(&mut f);
+    assert_eq!(f.get("execution_report", child), report);
+}
+
+#[test]
+fn h_literal_vietnamese_search_keeps_archive_and_cursor_boundaries() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let project = f.home.join("project");
+    let first = open(&f, "first");
+    let second = open(&f, "second");
+    for id in [first, second] {
+        f.rpc(
+            "thread_rename",
+            json!({"thread":id,"version":0,"key":"rename","title":"ĐIỀU phối 100%_API"}),
+        );
+    }
+    let query = json!({"project":project,"query":"điều PHỐI 100%_api"});
+    let hits = f.rpc("discovery_list", query.clone());
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    assert_eq!(hits[0]["thread"], second);
+    let mut page = query.clone();
+    page["before"] = json!(second);
+    assert_eq!(f.rpc("discovery_list", page), json!([hits[1]]));
+    assert_eq!(
+        f.rpc(
+            "discovery_list",
+            json!({"project":project,"query":"100__api"})
+        ),
+        json!([])
+    );
+    assert!(
+        f.try_rpc(
+            "discovery_list",
+            json!({"project":project,"query":"ệ".repeat(67)})
+        )
+        .is_err()
+    );
+    f.rpc(
+        "thread_archive",
+        json!({"thread":second,"version":1,"key":"archive","archived":true}),
+    );
+    restart(&mut f);
+    assert_eq!(f.rpc("discovery_list", query.clone()), json!([hits[1]]));
+    let mut archived = query;
+    archived["archived"] = json!(true);
+    assert_eq!(f.rpc("discovery_list", archived)[0]["thread"], second);
+    assert_eq!(calls(&f), 0);
+}
+
+#[test]
+fn j_racing_retries_reuse_once_and_stop_on_policy_or_source_drift() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("initial", "dialogue-human");
+    job["worker_questions"] = json!(true);
+    job["execution_policy"] = json!({"max_parallel":2,"worker_context":"task"});
+    let mut id = f.start(job.clone());
+    f.approve(id);
+    let mut q = pending_with_sibling(&f, id);
+    let mut reused = 0;
+    let mut repeats = 0;
+    let path = f.home.join("project/b.js");
+    let original = fs::read(&path).unwrap();
+    let changed = "// BASE_B edited";
+    for round in 1..=5 {
+        restart(&mut f);
+        assert_eq!(count(&f.events(id), "interrupted"), 1);
+        assert_eq!(f.get("recovery_status", id)["state"], "retry_required");
+        assert!(f.try_rpc("worker_answer", single_answer(id, &q)).is_err());
+        let expected = match round {
+            3 => {
+                job["execution_policy"]["max_worker_bytes"] = json!(32768);
+                0
+            }
+            5 => {
+                fs::write(&path, changed).unwrap();
+                0
+            }
+            _ => 1,
+        };
+        job["parent"] = json!(id);
+        job["key"] = json!(format!("retry-{round}"));
+        let responses = race(&f, "start", vec![job.clone(); 4])
+            .into_iter()
+            .collect::<anyhow::Result<Vec<_>>>()
+            .unwrap();
+        let child = responses[0]["id"].as_i64().unwrap();
+        assert!(responses.iter().all(|r| r["id"] == child));
+        assert_eq!(
+            responses.iter().filter(|r| r["replayed"] == false).count(),
+            1
+        );
+        repeats += responses.iter().filter(|r| r["replayed"] == true).count();
+        f.gate(child, "plan");
+        assert_eq!(count(&f.events(child), "plan_restored"), 0);
+        assert_eq!(count(&f.events(child), "task_started"), 0);
+        let before = f.launches(".gemini");
+        f.approve(child);
+        q = pending_with_sibling(&f, child);
+        assert_eq!(f.launches(".gemini") - before, 1 - expected);
+        let report = f.get("execution_report", child);
+        check_usage(&report);
+        assert_eq!(report["reused_tasks"], expected);
+        reused += count(&f.events(child), "task_reused");
+        id = child;
+    }
+    assert_eq!((reused, repeats), (3, 15));
+    f.cancel(id);
+    restart(&mut f);
+    assert_eq!(f.get("run", id)["status"], "cancelled");
+    assert!(f.try_rpc("worker_answer", single_answer(id, &q)).is_err());
+    assert_eq!(count(&f.events(id), "review_approved"), 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    fs::write(path, original).unwrap();
+    let sibling_calls = f.launches(".gemini");
+    assert_eq!(sibling_calls, 3);
+    finish(
+        f,
+        "stress",
+        json!({"restarts":6,"replayed_starts":repeats,"reused_tasks":reused,"sibling_calls":sibling_calls}),
+    );
+}
+
+#[test]
+fn j_answered_worker_is_never_reused_on_dialogue_retry() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("both", "dialogue-both");
+    job["worker_questions"] = json!(true);
+    job["execution_policy"] = json!({"max_parallel":2});
+    let parent = f.start(job.clone());
+    f.approve(parent);
+    let gates = f.wait("snapshot", json!({"id":parent}), |s| {
+        s["worker_questions"]
+            .as_array()
+            .is_some_and(|q| q.len() == 2)
+    });
+    let a = gates["worker_questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["task_id"] == "a")
+        .unwrap();
+    let mut answer = single_answer(parent, a);
+    answer["answers"] = json!([{"id":"method","text":"Use one unit"}]);
+    f.replay("worker_answer", answer);
+    f.wait("snapshot", json!({"id":parent}), |s| {
+        s["worker_questions"][0]["task_id"] == "b"
+            && count(&f.events(parent), "task_completed") == 1
+    });
+    restart(&mut f);
+    job["parent"] = json!(parent);
+    job["key"] = json!("ask-both-again");
+    let child = f.start(job);
+    f.approve(child);
+    f.wait("snapshot", json!({"id":child}), |s| {
+        s["worker_questions"]
+            .as_array()
+            .is_some_and(|q| q.len() == 2)
+    });
+    assert_eq!(count(&f.events(child), "task_reused"), 0);
+    assert_eq!(count(&f.events(child), "worker_answer"), 0);
+    f.cancel(child);
 }

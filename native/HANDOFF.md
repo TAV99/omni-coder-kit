@@ -4,7 +4,7 @@
 
 The [A–F audit](plans/lead/HARDENING.md) on `codex/lead-hardening` starts at `221bc0ad`. It adds six offline Rust checks and a [CLI runner](test-lead-reliability.sh). The runner returns JSON with the Core binary hash, test counts, timings, memory, launch counts and checkpoint evidence. Run it only in the hardening checkout while P5B uses the frozen pair in `codex/lead-readiness`. Do not replace the handed-off fixture with the new test double.
 
-**Recovery limit.** One worker can finish a CLI turn while its sibling waits for a question. The wave has no durable task checkpoint until merge. After an interruption with a worker question the operator must retry explicitly. Treat only a validated `task_completed` checkpoint as reusable. Consider a separate design review before changing how partial waves persist. Search still uses SQLite's ASCII-only case folding. The production service, schema and IPC are unchanged.
+The [G–J follow-up](plans/lead/HARDENING-FIX.md) updates the Rust service in this worktree. A validated independent worker result can survive a sibling waiting for input. After interruption with a worker question, keep `retry_required` and require a fresh plan and approval. Check `task_reused` in the child. Thread search handles Vietnamese case differences and task context skips empty editor prompt sections. IPC shapes and schema version remain unchanged. Use the expanded offline runner for the retry stress case. The P5B app still uses the original pair.
 
 ## Lead workflow · next assignments
 

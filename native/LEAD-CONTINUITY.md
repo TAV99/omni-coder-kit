@@ -14,7 +14,7 @@ A project thread keeps the same Lead while successive reviewed designs start dif
 
 | Method | Additional input | Behavior |
 | --- | --- | --- |
-| `v1.discovery_list` | `project` and optional `before, query, archived` | Default active only. Up to 50 rows with nullable `title` and boolean `archived`. Literal substring search across titles and stored discovery chat and design JSON. SQLite lowercasing is ASCII by default. Query limit 200 bytes. |
+| `v1.discovery_list` | `project` and optional `before, query, archived` | Default active only. Up to 50 rows with nullable `title` and boolean `archived`. Literal substring search across titles and stored discovery chat and design JSON. ASCII queries use SQLite lowercase. Non-ASCII queries compare Unicode lowercase text, including Vietnamese Đ and đ. Accents and Unicode normalization forms remain significant. Query limit 200 UTF-8 bytes. |
 | `v1.thread_rename` | `title` | Local mutation. Nonblank title up to 200 UTF-8 bytes without control characters. |
 | `v1.thread_archive` | `archived` | Rejects active linked work. Restore before further thread mutations. Archival retains private history and does not revoke run controls. |
 | `v1.thread_fork` | `at_version, title` | Returns the parent receipt plus `child`. Copies up to 12 successful discussion pairs within 32 KiB through that version. An unresolved question follows the discussion. The child starts at version 0 with `origin: {thread, version}` and no inherited design authority, team, grants, run or cursor. |
@@ -55,7 +55,7 @@ Enable `worker_questions: true` on `v1.team_route` or `v1.team_propose` before r
 
 1. A worker may return one required [P8](P8.md) question instead of files. Core limits the exchange to one per dispatch, two per task and twelve per run. It journals the question under the current task and turn.
 2. A text question may be resolved by the Lead using an exact passage of at least four characters from the shared goal. The Lead may name another selected worker to confirm that quote. Only a strict positive confirmation passes. Core checks literal inclusion. The model judges relevance. Consultation receives the goal and question, with the proposed quote for verification. Core supplies no worker snapshot, private thread history or human answers to the peer. Model-generated text may repeat sensitive material.
-3. A choice, missing evidence, busy Lead, invalid reply, failed consultation or peer veto requires human input. The requesting turn waits independently of the run gate. Other workers in the same wave can complete their turns. The scheduler joins the wave before merging results and dispatching successors.
+3. A choice, missing evidence, busy Lead, invalid reply, failed consultation or peer veto requires human input. The requesting turn waits independently of the run gate. Core can record a validated independent task completion while its sibling waits. Shared writes, failure handling and the next wave wait for the entire wave to return.
 4. A validated answer goes back to the requesting executor with its own original inputs. Scope checks, tests, separate review and delivery remain in force. A second question in the final response cannot trigger another exchange in this dispatch.
 
 `v1.snapshot` exposes live `worker_questions[]` when enabled. Each entry has `task_id, turn_id, request_id, executor, questions`. Treat an absent array as empty. Only a pending, unpaused turn on a running job can accept an answer. Use `v1.worker_answer` with exactly the following shape.
@@ -69,6 +69,8 @@ Use the actual IDs and a stable key. Apply the P8 answer schema, including the f
 When a turn stops, retire its input. If the user chooses a different executor at the recovery gate, keep the same task card and show a new attempt. A new question requires the replacement turn and request IDs from the snapshot. Never carry a draft or answer key across attempts. Only reconcile an uncertain answer with the original payload on explicit request.
 
 `v1.worker_dialogue` takes `id` with optional `task_id, through` (run event sequence). It returns `id, through_seq, items`. Events in order are `worker_question`, optional `worker_peer_checked`, then `worker_lead_answer` or `worker_escalated` followed by an accepted `worker_answer`, if any. The run and thread timelines expose references. The private dialogue and raw event journal contain sensitive text. Exclude these from logs, analytics and exports. History alone never reopens input. Cancellation or restart closes live requests. Interruption after a worker question requires explicit retry and fresh planning. No automatic continuation from a stale answer.
+
+An interrupted run with a recorded worker question still reports `retry_required` with an empty `checkpoint_tasks` list. Use `v1.start` with a new key, the interrupted parent ID and matching settings. After fresh planning and approval, Core can reuse a validated independent submission when the entire graph and workspace base match. A task that asked a question, a shared writer and their descendants run again. The child must pass its own tests, review and human gates. See the [eligibility rules and offline checks](plans/lead/HARDENING-FIX.md).
 
 ## CLI examples
 

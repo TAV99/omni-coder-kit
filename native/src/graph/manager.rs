@@ -132,7 +132,7 @@ impl WorkspaceManager {
     pub fn dependencies_reused(&self, task: &Task) -> bool {
         task.depends_on.iter().all(|id| self.reused.contains(id))
     }
-    pub fn snapshot(&self, t: &Task, input: &str) -> Result<(String, Value)> {
+    pub fn snapshot(&self, t: &Task, input: &str) -> Result<(Value, Value)> {
         let mut v: Value = serde_json::from_str(input)?;
         let mut handoffs = BTreeMap::new();
         for dep in &t.depends_on {
@@ -166,7 +166,7 @@ impl WorkspaceManager {
             }
             v["create_files"] = json!(pending);
         }
-        Ok((v.to_string(), json!(handoffs)))
+        Ok((v, json!(handoffs)))
     }
     fn reconcile(
         &mut self,
@@ -216,7 +216,20 @@ impl WorkspaceManager {
         r.event("Core","file_merged",json!({"path":path,"method":method,"digest":hash(&merged),"first":self.owners[path],"second":t.id}));
         Ok(merged)
     }
-    pub fn merge(
+    // A failed conflict turn must not leak earlier files in this batch.
+    pub fn merge_checked(
+        &mut self,
+        task: &Task,
+        executor: &Agent,
+        out: Submission,
+        r: &Round<'_>,
+    ) -> Result<()> {
+        let mut staged = self.clone();
+        staged.merge(task, executor, out, r)?;
+        *self = staged;
+        Ok(())
+    }
+    fn merge(
         &mut self,
         t: &Task,
         executor: &Agent,
@@ -337,7 +350,6 @@ mod tests {
         };
         let input = json!({"source":{},"create_files":["a.rs","lib.rs"]});
         let (view, summary) = manager.snapshot(&t, &input.to_string()).unwrap();
-        let view: Value = serde_json::from_str(&view).unwrap();
         assert_eq!(view["source"], json!({"a.rs":"module A"}));
         assert_eq!(view["create_files"], json!(["lib.rs"]));
         assert_eq!(summary, json!({"other":"contract B"}));

@@ -444,6 +444,7 @@ fn execute(
     };
     let Resume {
         graph: mut resume,
+        mut dialogue_retry,
         plan: mut plan_saved,
         proposals: mut proposals_saved,
     } = *resume.unwrap_or_default();
@@ -684,6 +685,11 @@ fn execute(
                 base
             };
             graph.bind_base(base);
+            if let Some((prior, blocked)) = dialogue_retry.take()
+                && question_count.get() == 0
+            {
+                graph.import_independent(*prior, blocked, team)?;
+            }
             graph.bind_policy(
                 team,
                 interactive.and_then(|ui| ui.execution_policy.as_ref()),

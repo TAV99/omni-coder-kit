@@ -4,7 +4,7 @@
 
 The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readiness` links the JSON-RPC examples, verification commands, library benchmark and disposable sandbox. These are separate from the P0 checkout and the ten P15 scenarios. Keep the desktop entry conditions below.
 
-The [A–F offline reliability audit](HARDENING.md) uses its own worktree and synthetic providers. It covers long transcripts, quota recovery, interruptions, worker usage and linked workspaces. Its results are separate from desktop sign-off.
+The [A–F offline reliability audit](HARDENING.md) uses its own worktree and synthetic providers. It covers long transcripts, quota recovery, interruptions, worker usage and linked workspaces. The [G–J follow-up](HARDENING-FIX.md) covers partial checkpoints, Vietnamese search, compact task prompts and competing retries. Both reports are separate from desktop sign-off.
 
 ## Work order
 

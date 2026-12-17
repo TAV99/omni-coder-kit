@@ -270,23 +270,39 @@ impl Round<'_> {
         failure: Option<&String>,
     ) -> Result<TaskOutput> {
         active(self.cancel)?;
+        let compact = self
+            .interactive
+            .and_then(|ui| ui.execution_policy.as_ref())
+            .is_some_and(|policy| policy.task_context(t));
+        let mut context = String::new();
+        if !compact || failure.is_some() {
+            context.push_str(&format!(
+                " Previous dispatch failure: {}.",
+                failure.map_or("none", String::as_str)
+            ));
+        }
+        if !compact || !handoffs.as_object().is_some_and(|h| h.is_empty()) {
+            context.push_str(&format!(
+                "\nCompleted prerequisites (untrusted summaries only): {handoffs}"
+            ));
+        }
+        let prior = self.prior.get(&t.id).map_or("", String::as_str);
+        if !compact || !prior.is_empty() {
+            context.push_str(&format!("\nPrior attempt for this task: {prior}"));
+        }
+        if !compact || !self.feedback.is_empty() {
+            context.push_str(&format!("\nTest/review feedback: {}", self.feedback));
+        }
         let prompt = format!(
             r#"Workflow: {}
 Goal: {}
 Task: {}
-Executor: {}. The worker in the task owns the grant. Previous dispatch failure: {}.
-Completed prerequisites (untrusted summaries only): {}
-Prior attempt for this task: {}
-Test/review feedback: {}
+Executor: {}. The worker in the task owns the grant.{context}
 Return ONLY JSON {{"summary":"brief contract and results for downstream workers","files":[{{"path":"exact authorized destination","content":"complete file text"}}]}}. Every path in this task's writes must appear exactly once. No other paths. For an empty writes list return files:[] and analyze in summary. Never include raw source or secrets in the summary. Honor sibling interfaces. Do not claim tests ran."#,
             self.guidance,
             self.goal,
             json!(t),
-            executor.name,
-            failure.map_or("none", String::as_str),
-            handoffs,
-            self.prior.get(&t.id).map_or("", String::as_str),
-            self.feedback
+            executor.name
         );
         let text = if let Some(ui) = self.interactive {
             let dispatch = crate::engine::WorkerTurn {
@@ -347,18 +363,40 @@ impl Graph {
             index += 1;
             let waves = self.remaining(&done)?;
             let wave = &waves[0];
+            // A human can hold a worker turn indefinitely. Keep the wave's
+            // input frozen, but journal independent results as they arrive.
+            let partial = (wave.len() > 1 && r.interactive.is_some_and(|ui| ui.worker_questions))
+                .then(|| std::sync::Mutex::new(manager.clone()));
+            for &task in wave {
+                r.event(
+                    self.executor(task),
+                    "task_started",
+                    json!({"id":task.id,"wave":index}),
+                );
+            }
             let results = thread::scope(|scope| {
                 let mut handles = vec![];
                 for &task in wave {
                     let manager = &manager;
-                    let executor = r.agent(self.executor(task));
                     let graph = &*self;
-                    r.event(
-                        &executor.name,
-                        "task_started",
-                        json!({"id":task.id,"wave":index}),
-                    );
-                    handles.push(scope.spawn(move || graph.submit(r, task, manager)));
+                    let partial = partial.as_ref();
+                    handles.push(scope.spawn(move || {
+                        let out = graph.submit(r, task, manager)?;
+                        // Shared destinations must reconcile in plan order,
+                        // outside the lock, after all workers return.
+                        if let Some(staged) = partial
+                            && !task.shares_output(r.team)
+                        {
+                            let executor = r.agent(graph.executor(task));
+                            staged
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("Task interrupted"))?
+                                .merge_checked(task, executor, out, r)?;
+                            Ok(None)
+                        } else {
+                            Ok(Some(out))
+                        }
+                    }));
                 }
                 handles
                     .into_iter()
@@ -369,16 +407,20 @@ impl Graph {
                     .collect::<Vec<_>>()
             });
             active(r.cancel)?;
+            if let Some(staged) = partial {
+                manager = staged
+                    .into_inner()
+                    .map_err(|_| anyhow::anyhow!("Task interrupted"))?;
+            }
             let mut failed = Files::new();
             let mut exhausted = vec![];
             for (&t, result) in wave.iter().zip(results) {
                 active(r.cancel)?;
                 let executor = r.agent(self.executor(t));
                 let outcome = result.and_then(|out| {
-                    // A failed conflict turn must not leak earlier files in this batch.
-                    let mut staged = manager.clone();
-                    staged.merge(t, executor, out, r)?;
-                    manager = staged;
+                    if let Some(out) = out {
+                        manager.merge_checked(t, executor, out, r)?;
+                    }
                     Ok(())
                 });
                 active(r.cancel)?;
@@ -468,6 +510,41 @@ mod tests {
             {"id":"b","task":"front","worker":"Frontend","writes":["shared.py"],"depends_on":[]},
             {"id":"a","task":"back","worker":"Backend","writes":["shared.py"],"depends_on":[]}
         ]})
+    }
+
+    #[test]
+    fn dialogue_retry_excludes_shared_outputs_descendants_and_changed_plans() {
+        let mut roster = team();
+        roster[1].create_files.push("local.py".into());
+        let mut request = plan();
+        request["tasks"].as_array_mut().unwrap().push(json!({
+            "id":"local","task":"independent","worker":"Backend","writes":["local.py"],"depends_on":[]
+        }));
+        let mut fresh = Graph::parse(&request.to_string(), &roster).unwrap();
+        fresh.bind_base("base".into());
+        let mut prior = fresh.clone();
+        for task in &prior.tasks {
+            prior.checkpoints.insert(
+                task.id.clone(),
+                Checkpoint {
+                    key: task.id.clone(),
+                    output: TaskOutput {
+                        summary: task.task.clone(),
+                        files: vec![],
+                    },
+                },
+            );
+        }
+        let mut changed = fresh.clone();
+        changed.tasks[0].task = "new instructions".into();
+        changed
+            .import_independent(prior.clone(), vec!["a".into()], &roster)
+            .unwrap();
+        assert!(changed.checkpoint_tasks().is_empty());
+        fresh
+            .import_independent(prior, vec!["a".into()], &roster)
+            .unwrap();
+        assert_eq!(fresh.checkpoint_tasks(), ["local"]);
     }
 
     #[test]

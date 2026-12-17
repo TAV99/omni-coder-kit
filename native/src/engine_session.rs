@@ -12,6 +12,7 @@ pub(crate) struct SessionPlan {
 #[derive(Default)]
 pub(crate) struct Resume {
     pub graph: Option<Box<graph::Graph>>,
+    pub dialogue_retry: Option<(Box<graph::Graph>, Vec<String>)>,
     pub plan: Option<SessionPlan>,
     pub proposals: HashMap<String, String>,
 }
