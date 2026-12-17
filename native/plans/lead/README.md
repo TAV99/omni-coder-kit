@@ -1,6 +1,6 @@
 # Lead P0–P5 · Implementation handoff
 
-**2026-12-17 · P0 through P4 contracts verified by CLI on separate checkouts. P5 Core rehearsal passed. Combined candidate pending.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
+**2026-12-17 · [P5A passed](../../LEAD-E2E.md) on combined tree `438d2352`. P5B has 9/11 CLI passes and awaits visible desktop checks. P5C live pending.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
 
 The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readiness` links the JSON-RPC examples, verification commands, library benchmark and disposable sandbox. These are separate from the P0 checkout and the ten P15 scenarios. Keep the desktop entry conditions below.
 
@@ -17,7 +17,7 @@ The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readines
 
 ## Source of truth
 
-- Core checkout `codex/lead-readiness` at `9173030c` plus the P5 rehearsal includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
+- Core checkout `codex/lead-readiness` at `b47807d6` includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
 - The desktop checkout `agy/lead-execution-ui` at `0e92d057` with P2 at `c549c375` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. Both trees have the seven original D/E/F app changes. The P3 and P4 desktop changes tested on top of that revision are uncommitted. See the [handoff](../../HANDOFF.md) for the package manifest and contract counts.
 - Keep `codex/native-integration`, `3.2.0`, the installed app and the user's service state untouched. Follow [Graphify](../../../GRAPHIFY.md) in each worktree. A UI reference is insufficient evidence of service support. Match `health.methods` per operation.
 - One chat belongs to a project thread. Thread version, feed cursor, plan version, run sequence and worker request identity are independent. Rust owns transitions, grants, persisted receipts and shared content. Do not synthesize approval from a message, a replay or a local preview.

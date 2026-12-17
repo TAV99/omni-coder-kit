@@ -8,6 +8,10 @@
 
 **Tech stack** — Cargo E2E, Swift Testing, xUnit, Xcode Release, P15 fixtures and macOS accessibility tools.
 
+## Status · 2026-12-17
+
+[P5A passed](../../LEAD-E2E.md#p5a-results) on combined tree `438d2352`, assembled in a disposable clone without a merge. [P5B remains open](../../LEAD-E2E.md#p5b-offline-matrix). L02–L10 passed at the CLI level. L01 needs focus verification. L11 showed a 240 pt width change offscreen. The desktop owner still needs to walk the visible controls, keyboard, VoiceOver and resize on the [frozen pair](../../LEAD-E2E.md#local-handoff-and-cleanup). P5C is live pending.
+
 ## Global constraints
 
 Core owner runs P5A via CLI. Desktop owner runs P5B and any separately authorized P5C. Enter after [P0](P0-retry.md) through [P4](P4-continuity.md) on one combined candidate. Preserve [prior P15C evidence](../../P15C.md). Follow the [Lead handoff and shared checks](README.md). All paths start at the repository root unless scoped below.
@@ -18,7 +22,7 @@ Run [`bash native/test-lead-journey.sh`](../../test-lead-journey.sh) from the Co
 
 - [x] Exercise the continuous Core path for parts of L01–L05 and L09. Use the [test project and CLI team](../../tests/support/common.rs) with Review granted read access to `test.js`. Start with `p2-brief`, answer the three question types and edit the generated design goal to `dialogue-human lead-journey`. Approve the edited digest. Request a recommendation and then explicitly route Backend to `a.js` and Frontend to `b.js`. Review worker questions, a two-task wave, task context, a 65,536-byte limit and Git worktrees.
 - [x] Discard the plan-start response and reconcile with the identical key and payload. Verify a single linked run, no worker before approval, one Backend answer and one Frontend dispatch. Inspect the requested task diff, the usage report and reviewer evidence. The reviewer needs both merged files, their diffs and the unchanged test. Stop at `awaiting_human`. Check the project digest, child processes and fixture directory before emitting evidence.
-- [ ] Repeat on the combined candidate. Record the new receipt alongside the contract results. Keep the separate failure paths below in the full Rust suite. This rehearsal cannot establish desktop or signed-in results.
+- [x] Repeat on the combined candidate. Record the new receipt alongside the contract results. Keep the separate failure paths below in the full Rust suite. This rehearsal cannot establish desktop or signed-in results.
 
 | Cases | Complementary offline checks |
 | --- | --- |
@@ -29,8 +33,8 @@ Run [`bash native/test-lead-journey.sh`](../../test-lead-journey.sh) from the Co
 
 ## P5A. Freeze the candidate and run offline contracts
 
-- [ ] Create `native/LEAD-E2E.md` when executing this phase. Record both Git revisions, working changes, OS, compiler versions and SHA-256 of each binary. Record the allowed fixture executables and private service PID. Prepare dependencies before taking the environment offline.
-- [ ] Run the [shared checks](README.md#shared-checks) and the commands below from the combined checkout. Replace the split worktree lookup with `kit="$PWD/apps/macos/OmniKit"` for every Swift command. Use `--require-p4` for the contract run. Require all ten baseline cases and positive execution counts for the new retry, discovery, design, thread, worker and window suites. Fail on missing scenarios, skipped required cases, leaked processes or unexpected writes.
+- [x] Create `native/LEAD-E2E.md` when executing this phase. Record both Git revisions, working changes, OS, compiler versions and SHA-256 of each binary. Record the allowed fixture executables and private service PID. Prepare dependencies before taking the environment offline.
+- [x] Run the [shared checks](README.md#shared-checks) and the commands below from the combined checkout. Replace the split worktree lookup with `kit="$PWD/apps/macos/OmniKit"` for every Swift command. Use `--require-p4` for the contract run. Require all ten baseline cases and positive execution counts for the new retry, discovery, design, thread, worker and window suites. Fail on missing scenarios, skipped required cases, leaked processes or unexpected writes.
 
 ```sh
 bash native/test-lead-journey.sh
@@ -44,9 +48,11 @@ shasum -a 256 native/target/release/omni-core \
   "$derived/Build/Products/Release/OmniNative.app/Contents/MacOS/OmniNative"
 ```
 
-- [ ] Compare the Core hash from the rehearsal, the Swift runner and the final hash command. Resolve any mismatch and rerun the affected checks before giving the desktop owner the exact binary pair. Use [P15 fixture guidance](../P15C-full-application.md) and [desktop settings](../../DESKTOP.md). Use a renamed test app, disposable project, isolated preferences, HOME and `OMNI_NATIVE_HOME`. Verify service PID and CLI paths before dispatch. Stop if a real provider could resolve.
+- [x] Compare the Core hash from the rehearsal, the Swift runner and the final hash command. Resolve any mismatch and rerun the affected checks before giving the desktop owner the exact binary pair.
 
 ## P5B. Desktop offline matrix
+
+- [ ] Before launching the visible app, use [P15 fixture guidance](../P15C-full-application.md) and [desktop settings](../../DESKTOP.md). Use a renamed test app, disposable project, isolated preferences, HOME and `OMNI_NATIVE_HOME`. Verify service PID and CLI paths before dispatch. Stop if a real provider could resolve.
 
 Run independent cases when their outcomes are incompatible. Keep one uninterrupted happy path. Mark every row pass, fail, blocked or untested, with the build, observed result and sanitized evidence.
 

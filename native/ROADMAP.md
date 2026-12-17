@@ -50,7 +50,7 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | Core `6651d70c` and OmniKit `c549c375` passed 62 CLI contracts including ten discovery cases. Keyboard and accessibility walkthrough pending. |
 | [P3 · Design and team](plans/lead/P3-design-team.md) | Core `9c64999e` rechecks pending recommendations against the current preset. Five offline regressions passed. The UI working copy passed four design tests and two team window tests. |
 | [P4 · Thread continuity](plans/lead/P4-continuity.md) | Core `9173030c` links controls to tasks, samples CLI availability per preview and verifies worker handoff. The UI working copy passed `--require-p4` with 78 tests across the full contract run, including all nine Lead suites. |
-| [P5 · End-to-end verification](plans/lead/P5-e2e.md) | The [Core rehearsal](plans/lead/P5-e2e.md#core-rehearsal-before-integration) reached the human decision offline. P5A awaits P0–P4 on a combined candidate. P5B belongs to the desktop owner. Live pending separate approval. |
+| [P5 · End-to-end verification](plans/lead/P5-e2e.md) | [P5A passed](LEAD-E2E.md) on combined tree `438d2352` with 79 contracts and 10/10 scenarios. P5B remains open with 9/11 CLI passes. Desktop owner to verify focus (L01), accessibility and a 240 pt offscreen resize discrepancy (L11). P5C live pending separate approval. |
 
 | Increment | Rust Core and CLI | Desktop status or remaining work |
 | --- | --- | --- |
