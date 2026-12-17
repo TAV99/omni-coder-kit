@@ -14,7 +14,7 @@ Desktop owner with Core contract review. Requires [P1](P1-contract.md) and [P2](
 
 ## Core contract review · 2026-12-17
 
-The desktop baseline is `agy/lead-execution-ui` at `c549c375`. Its OmniKit sources and tests are unchanged at `0e92d057`. Use the working Core on `codex/lead-readiness` based on `6651d70c`. Run the [shared checks](README.md#shared-checks) from that checkout with the intended package path. A passing P2 client alone cannot establish P3 support.
+The desktop baseline is `agy/lead-execution-ui` at `c549c375`. Its OmniKit sources and tests are unchanged at `0e92d057`. Core P3 is committed at `9c64999e` on `codex/lead-readiness`. Record any later changes when testing. Run the [shared checks](README.md#shared-checks) from that checkout with the intended package path. A passing P2 client alone cannot establish P3 support.
 
 - [x] Recheck the [14 design and team pairs](../../tests/lead/design-team.json) and the existing [review and execution cases](../../tests/e2e/discovery.rs). Keep the five P3 RPC methods and existing receipt formats.
 - [x] Add [five offline regressions](../../tests/e2e/design_review.rs) for design size and rejection, a cancelled proposal, an obsolete recommendation, shared file grants and concurrent plan requests.

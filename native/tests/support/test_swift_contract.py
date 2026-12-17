@@ -78,7 +78,13 @@ class ContractTests(unittest.TestCase):
         "RustDesignReviewTests": "OmniCoreTests",
         "RustTeamWindowTests": "OmniUITests",
     }
-    lead_cases = {**p2_cases, **p3_cases}
+    p4_cases = {
+        "RustThreadTests": "OmniCoreTests",
+        "RustWorkerDialogueTests": "OmniCoreTests",
+        "RustContinuityWindowTests": "OmniUITests",
+    }
+    through_p3 = {**p2_cases, **p3_cases}
+    lead_cases = {**through_p3, **p4_cases}
 
     def test_lead_suites_only_required_in_kits_that_supply_them(self):
         self.assertEqual(self.check(), [])
@@ -123,7 +129,7 @@ class ContractTests(unittest.TestCase):
 
     def test_p2_signoff_requires_all_four_suites_across_reports(self):
         self.check()
-        errors, _, _, _ = check_cases(self.root, require_p2=True)
+        errors, _, _, _ = check_cases(self.root, required_phase=2)
         self.assertEqual(len(errors), 4)
         for name, module in self.p2_cases.items():
             self.assertIn(f"Missing passing suite {module}.{name}", errors)
@@ -137,10 +143,10 @@ class ContractTests(unittest.TestCase):
         # SwiftPM may split modules across files or repeat the same report.
         ET.ElementTree(ui).write(self.root / "results-ui.xml")
         ET.ElementTree(ui).write(self.root / "results-ui-copy.xml")
-        errors, matched, _, counts = check_cases(self.root, require_p2=True)
+        errors, matched, _, counts = check_cases(self.root, required_phase=2)
         self.assertEqual(errors, [])
         self.assertEqual(matched, len(SCENARIOS))
-        self.assertEqual(counts, {**dict.fromkeys(self.p2_cases, 1), **dict.fromkeys(self.p3_cases, 0)})
+        self.assertEqual(counts, {name: int(name in self.p2_cases) for name in self.lead_cases})
 
     def results(self, *flags):
         return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("swift_contract.py")),
@@ -170,7 +176,7 @@ class ContractTests(unittest.TestCase):
         self.check()
         missing = self.results("--require-p3")
         self.assertEqual(missing.returncode, 1)
-        for name, module in self.lead_cases.items():
+        for name, module in self.through_p3.items():
             self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
         for name, module in self.p2_cases.items():
             self.add(module + "." + name, "throughRust")
@@ -184,9 +190,33 @@ class ContractTests(unittest.TestCase):
             self.check()
         ok = self.results("--require-p3")
         self.assertEqual(ok.returncode, 0, ok.stderr)
-        for name in self.lead_cases:
+        for name in self.through_p3:
             self.assertIn(f"{name} — 1 passing", ok.stdout)
         self.assertNotEqual(self.results("--require-p2", "--require-p3").returncode, 0)
+
+    def test_p4_requires_all_three_new_suites_and_preserves_earlier_gates(self):
+        self.add("OmniCoreTests.RustContinuityWindowTests", "wrongModule")
+        self.add("OmniCoreTests.RustThreadTests.Nested", "wrongSuite")
+        self.check()
+        missing = self.results("--require-p4")
+        self.assertEqual(missing.returncode, 1)
+        for name, module in self.lead_cases.items():
+            self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
+        for name, module in self.through_p3.items():
+            self.add(module + "." + name, "throughRust")
+        for name, module in self.p4_cases.items():
+            self.check()
+            self.assertEqual(self.results("--require-p3").returncode, 0)
+            missing = self.results("--require-p4")
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
+            self.add(module + "." + name, "throughRust")
+        self.check()
+        ok = self.results("--require-p4")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for name in self.lead_cases:
+            self.assertIn(f"{name} — 1 passing", ok.stdout)
+        self.assertNotEqual(self.results("--require-p3", "--require-p4").returncode, 0)
 
     def test_pinned_compiler_is_mandatory(self):
         (self.root / "package.json").write_text('{"dependencies":{"typescript":"5.9.3"}}')

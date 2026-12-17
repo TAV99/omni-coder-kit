@@ -8,18 +8,26 @@ The [Lead P0–P5 index](plans/lead/README.md) uses separate numbering from the 
 
 **P2 verified pair.** Core `6651d70c` and an isolated export of OmniKit `c549c375` passed all 62 contract tests including the six discovery cases, four window cases and ten original scenarios. OmniKit is unchanged at `agy/lead-execution-ui` revision `0e92d057`. Keyboard, accessibility and privacy checks in the app remain with the desktop owner.
 
-**P3 Core · 2026-12-17.** The working changes on `codex/lead-readiness` after `6651d70c` prevent a recommendation from presenting obsolete grants if another window changes the preset during the Lead call. The existing [failure shape](LEAD-DISCOVERY.md#changes-during-team-review) preserves design approval and clears the preview. The CLI sandbox reproduced the stale model before the fix and verified the new behavior. There is no RPC or schema change.
+**P3 Core · 2026-12-17.** Commit `9c64999e` on `codex/lead-readiness` prevents a recommendation from presenting obsolete grants if another window changes the preset during the Lead call. The existing [failure shape](LEAD-DISCOVERY.md#changes-during-team-review) preserves design approval and clears the preview. The CLI sandbox reproduced the stale model before the fix and verified the new behavior. There is no RPC or schema change.
 
 The [five new tests](tests/e2e/design_review.rs) passed. The full `cargo test --locked --offline --release -j 3 -- --test-threads=2` run in `native/` passed 260 tests including 68 E2E tests. Six opt-in checks were ignored. Formatting, release Clippy with warnings denied and all 13 Python checker tests passed.
 
 With the P3 release binary (SHA-256 prefix `9d10d0713636`) and OmniKit `c549c375`, `--require-p2` passed 62 tests and matched all ten scenarios. The same package with `--require-p3` passed the same cases and correctly failed validation for exactly the two missing P3 suites. The P3 desktop contract remains open.
 
+**P4 Core · 2026-12-17.** The [P4 checks](plans/lead/P4-continuity.md#core-verification--2026-12-17) use the same branch after `9c64999e`. Thread references now identify the task and turn for pause, resume, stop and cancellation. Recovery selections identify the task. Each routing preview samples installation per CLI and uses a single timestamp for quota checks. No RPC, schema or permission change.
+
+The offline `dialogue-transfer` case finishes `a`, stops Frontend on `api_route` and explicitly reassigns that task to Backend. Old or mismatched IDs fail. The completed task retains its single attempt. The accepted answer has one receipt after restart. Use the [continuity contract](LEAD-CONTINUITY.md) for projection boundaries and keep private dialogue out of the feed and logs.
+
+The release suite in `native/` passed 265 tests including 71 E2E tests with `cargo test --locked --offline --release -j 3 -- --test-threads=2`. The same six opt-in checks stayed out of the default run. Formatting, Clippy across all targets and features with warnings denied, and all 14 Python contract checker tests passed.
+
+With release Core SHA-256 prefix `d36075f1fdd4` and an isolated export of OmniKit `0e92d057`, `--require-p2` passed 62 tests, matching all ten scenarios. The [`--require-p4` check](DESKTOP.md#lead-contract-coverage) ran the same 62 passing cases and exited 1 for exactly the two missing P3 and three missing P4 suites listed below. Desktop sign-off remains open for both phases. No live providers or app windows were used.
+
 1. **Desktop owner** — implement the [P3 plan](plans/lead/P3-design-team.md) from the P2 client. Add `OmniCoreTests.RustDesignReviewTests` and `OmniUITests.RustTeamWindowTests`. Review the proposed design and team separately. Attach the one run returned by `v1.design_start_plan`. Preserve ordinary New Run.
 2. **Core owner** — repeat the [shared checks](plans/lead/README.md#shared-checks) with `--require-p3` on the desktop revision containing both suites. Verify all six Lead suites and the ten historical scenarios.
-3. **Desktop owner** — [P4](plans/lead/P4-continuity.md) follows a verified P3 link. It adds thread history, routing and worker questions to the linked conversation.
+3. **Desktop owner** — [P4](plans/lead/P4-continuity.md) follows a verified P3 link. Connect thread history, routing and worker questions. Add `OmniCoreTests.RustThreadTests`, `OmniCoreTests.RustWorkerDialogueTests` and `OmniUITests.RustContinuityWindowTests`. Repeat the contract run with `--require-p4` on the same pair and record all nine Lead suites and the ten historical scenarios.
 4. **Both owners** — [P5](plans/lead/P5-e2e.md) starts with CLI verification on one integrated pair. The desktop owner verifies the app offline. Any new live run needs separate approval. No acceptance, merge, publication or release follows automatically.
 
-Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.team_propose` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.
+Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.thread_timeline` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.
 
 ## Lead P2–P4 · Offline Core readiness · 2026-12-16
 

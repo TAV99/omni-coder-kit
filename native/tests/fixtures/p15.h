@@ -74,3 +74,22 @@ static int discovery_brief(const char *prompt) {
     }
     return 0;
 }
+
+// The completed sibling must survive a handoff of api_route to its authorized fallback.
+static int transfer_question(const char *prompt, int mode) {
+    if (strstr(prompt,"Design the dependency graph")) {
+        reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
+              "{\"id\":\"api_route\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[\"a\"],\"writes\":[\"b.js\"]}]}",mode);
+    } else if (!strstr(prompt,"api_route")) {
+        if (mode!=0 || !strstr(prompt,"BASE_A")) return 61;
+        reply("{\"summary\":\"first\",\"files\":[{\"path\":\"a.js\",\"content\":\"module.exports=1;\"}]}",mode);
+    } else if (strstr(prompt,"Clarification data")) {
+        if (mode!=0 || !strstr(prompt,"BASE_B") || strstr(prompt,"BASE_A") ||
+            !strstr(prompt,"\"selected\":[\"one\"]") || strstr(prompt,"answer-route")) return 62;
+        reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);
+    } else {
+        reply("{\"questions\":[{\"id\":\"method\",\"type\":\"single\",\"label\":\"private-method\",\"required\":true,"
+              "\"choices\":[{\"id\":\"one\",\"label\":\"One\"},{\"id\":\"two\",\"label\":\"Two\"}]}]}",mode);
+    }
+    return 0;
+}

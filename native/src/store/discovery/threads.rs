@@ -79,11 +79,13 @@ impl Store {
         let mut stmt = self.0.prepare(
             "SELECT f.cursor,f.at,f.version,f.state,f.event,coalesce(e.run_id,d.run_id),
           coalesce(e.kind,d.op),e.phase,e.agent,
-          CASE WHEN e.kind IN ('worker_question','worker_escalated','worker_lead_answer','worker_peer_checked','worker_answer')
+          CASE WHEN e.kind IN ('worker_question','worker_escalated','worker_lead_answer','worker_peer_checked','worker_answer',
+                           'pause_task','resume_task','stop_turn','cancel_task','recovery_selected')
                THEN json_extract(e.message,'$.task_id')
                WHEN e.kind IN ('turn_started','turn_finished','task_started','task_completed','task_failed','task_reused','task_blocked')
                THEN json_extract(e.message,'$.id') END,
-          CASE WHEN e.kind IN ('worker_question','worker_escalated','worker_lead_answer','worker_peer_checked','worker_answer','turn_started','turn_finished')
+          CASE WHEN e.kind IN ('worker_question','worker_escalated','worker_lead_answer','worker_peer_checked','worker_answer',
+                           'pause_task','resume_task','stop_turn','cancel_task','turn_started','turn_finished')
                THEN json_extract(e.message,'$.turn_id') END
           FROM thread_feed f LEFT JOIN events e ON f.event=e.seq
           LEFT JOIN discovery_steps d ON d.thread=f.thread AND d.version=f.version

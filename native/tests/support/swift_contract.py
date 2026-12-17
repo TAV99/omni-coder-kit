@@ -19,16 +19,17 @@ GROUPS = (
     "OmniCoreTests.RustToolTests", "OmniUITests.RustConversationTests",
     "OmniUITests.RustQuestionTests", "OmniUITests.RustRecoveryTests",
 )
-P2_SUITES = {
-    "RustRetryPolicyTests": "OmniCoreTests",
-    "RustExecutionTests": "OmniCoreTests",
-    "RustDiscoveryTests": "OmniCoreTests",
-    "RustDiscoveryWindowTests": "OmniUITests",
-}
+# The phase number is the first sign-off that requires the suite even in older kits.
 LEAD_SUITES = {
-    **P2_SUITES,
-    "RustDesignReviewTests": "OmniCoreTests",
-    "RustTeamWindowTests": "OmniUITests",
+    "RustRetryPolicyTests": ("OmniCoreTests", 2),
+    "RustExecutionTests": ("OmniCoreTests", 2),
+    "RustDiscoveryTests": ("OmniCoreTests", 2),
+    "RustDiscoveryWindowTests": ("OmniUITests", 2),
+    "RustDesignReviewTests": ("OmniCoreTests", 3),
+    "RustTeamWindowTests": ("OmniUITests", 3),
+    "RustThreadTests": ("OmniCoreTests", 4),
+    "RustWorkerDialogueTests": ("OmniCoreTests", 4),
+    "RustContinuityWindowTests": ("OmniUITests", 4),
 }
 WINDOW_CASE = "p15WindowsShareOneRunThroughDetachAndRecovery"
 
@@ -53,7 +54,7 @@ def check_tools(directory):
             raise ValueError(f"Expected {name} {version}. Run bash setup.sh in native/ first.")
 
 
-def check_cases(directory, kit=None, *, require_p2=False, require_p3=False):
+def check_cases(directory, kit=None, *, required_phase=0):
     passed = set()
     errors = []
     # SwiftPM can emit a separate, empty XCTest suite alongside Swift Testing.
@@ -80,12 +81,11 @@ def check_cases(directory, kit=None, *, require_p2=False, require_p3=False):
     # Older desktop worktrees have no Lead suites. Once the kit contains one,
     # a successful baseline must not hide a filter that skipped the new tests.
     counts = {}
-    for name, module in LEAD_SUITES.items():
+    for name, (module, phase) in LEAD_SUITES.items():
         group = f"{module}.{name}"
         counts[name] = sum(suite == group for suite, _ in passed)
         supplied = kit is not None and (kit / "Tests" / module / (name + ".swift")).is_file()
-        required = require_p3 or (require_p2 and name in P2_SUITES)
-        if not counts[name] and (required or supplied):
+        if not counts[name] and (phase <= required_phase or supplied):
             errors.append(f"Missing passing suite {group}")
     return errors, len(SCENARIOS) - len(missing), len(passed), counts
 
@@ -125,10 +125,11 @@ if __name__ == "__main__":
     parser.add_argument("directory")
     parser.add_argument("kit", type=Path, nargs="?")
     phase = parser.add_mutually_exclusive_group()
-    phase.add_argument("--require-p2", action="store_true", help="require Lead suites through P2")
-    phase.add_argument("--require-p3", action="store_true", help="require Lead suites through P3")
+    for number in (2, 3, 4):
+        phase.add_argument(f"--require-p{number}", dest="required_phase", action="store_const",
+                           const=number, default=0, help=f"require Lead suites through P{number}")
     args = parser.parse_args()
-    if args.mode != "results" and (args.kit or args.require_p2 or args.require_p3):
+    if args.mode != "results" and (args.kit or args.required_phase):
         parser.error("Only results accepts a kit or a Lead phase")
     mode, directory = args.mode, args.directory
     try:
@@ -139,7 +140,7 @@ if __name__ == "__main__":
             check_ready(directory, mode == "ready")
         elif mode == "results":
             issues, matched, passed, counts = check_cases(
-                Path(directory), args.kit, require_p2=args.require_p2, require_p3=args.require_p3)
+                Path(directory), args.kit, required_phase=args.required_phase)
             for name, count in counts.items():
                 print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
             print(f"P15B matched {matched}/{len(SCENARIOS)} scenarios across {passed} passing tests",

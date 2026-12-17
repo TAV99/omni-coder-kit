@@ -4,11 +4,11 @@ set -euo pipefail
 native=$(cd "$(dirname "$0")" && pwd -P)
 phase=
 case "${1:-}" in
-    --require-p2|--require-p3) phase=$1; shift ;;
+    --require-p2|--require-p3|--require-p4) phase=$1; shift ;;
 esac
 kit=${1:-"$native/../apps/macos/OmniKit"}
 if [[ $# -gt 1 || $kit == -* || ! -f "$kit/Tests/OmniCoreTests/RustContractTests.swift" ]]; then
-    echo 'Usage: bash native/test-swift-contract.sh [--require-p2|--require-p3] [/path/to/apps/macos/OmniKit]' >&2
+    echo 'Usage: bash native/test-swift-contract.sh [--require-p2|--require-p3|--require-p4] [/path/to/apps/macos/OmniKit]' >&2
     exit 2
 fi
 kit=$(cd "$kit" && pwd -P)

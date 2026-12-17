@@ -1,6 +1,6 @@
 # Lead threads, CLI routing and worker questions
 
-**Development branch · codex/lead-design · 2026-12-15.** This extends the [discovery workflow](LEAD-DISCOVERY.md). The desktop work and P15C evidence belong to separate builds. No change to the release decision.
+**Lead P4 · codex/lead-readiness · 2026-12-17.** This extends the [discovery workflow](LEAD-DISCOVERY.md). The desktop work and P15C evidence belong to separate builds. No change to the release decision.
 
 [Scheduling and worker context budgets](LEAD-EXECUTION.md) describe additional opt-in controls on this branch. Omit the policy for the behavior below.
 
@@ -22,11 +22,15 @@ A project thread keeps the same Lead while successive reviewed designs start dif
 
 A thread cursor is independent of run event sequences and discovery versions. Keep `through` fixed across pages. After the last page resume polling from that bound without `through`. A pending discovery step and its settlement produce distinct cursor entries pointing to the same version. Update the existing bubble. Each reference contains `cursor, at, version, state, seq, run_id, kind, phase, agent, task_id, turn_id`. Inapplicable fields are null. Resolve content with the private discovery, run or dialogue methods. A thread reference is insufficient to approve anything.
 
+Use `run_id` and `task_id` to locate the card. The thread feed carries the recorded `task_id` and `turn_id` for `pause_task`, `resume_task`, `stop_turn` and `cancel_task`. A `recovery_selected` reference identifies the task. Its `turn_id` is null because the choice precedes the next dispatch. Read a fresh snapshot for the active turn.
+
 The private SQLite v3 store gains `thread_runs` and `thread_feed` with indexes and triggers in the startup transaction. Existing history is indexed once using recorded seconds and stable tie breaking. Events from different journals in the same historical second have no guaranteed real-time ordering. New references use insertion order. Back up private state before upgrades and use separate homes for different builds.
 
 ## B · Passive provider inventory and reviewable routing
 
 `v1.provider_registry` takes `thread, preset`. It reads a saved CLI-only preset, executable metadata and the latest 512 CLI and quota events in linked runs. It starts no process, session or sign-in. It excludes discovery turns. `lead_matches` compares configured provider and model to the thread Lead. `profiles` lists role, name, permission, scope, edit/create/shared paths, `primary` target, `fallback_workers` and `fallback_clis`. These are configured options. Check the actual approved assembly for retained routes.
+
+Each registry read or route preview checks each distinct CLI executable once across primary and fallback profiles and uses one timestamp for quota decisions. A later request reads the current preset and samples availability again. The registry grants no authority to launch a worker.
 
 - A target has `provider, model, installed, auth_evidence, auth_at, quota, responses, failures, elapsed_ms, last_outcome, last_at, lead_preview, blocked`. Empty model means CLI default. Counts and elapsed time cover actual recorded calls for the requested provider/model pair. Skipped calls are excluded. A response does not imply tests passed.
 - Provider-level `auth_evidence` is `unknown`, `response` or `auth_required` with the observation time when available. `quota` is null or the last unsuperseded observation with `provider, observed_at, reset_at`. A newer provider response supersedes older exhaustion. Unknown reset, remaining allowance, current account state, actual model and pricing must stay unknown. No active quota probe.
@@ -62,6 +66,8 @@ Enable `worker_questions: true` on `v1.team_route` or `v1.team_propose` before r
 
 Use the actual IDs and a stable key. Apply the P8 answer schema, including the field `text` for text questions. The receipt contains `id, task_id, turn_id, request_id, accepted, replayed`. Persistence precedes wakeup. Identical requests recover the receipt after restart. A changed request under the same key fails.
 
+When a turn stops, retire its input. If the user chooses a different executor at the recovery gate, keep the same task card and show a new attempt. A new question requires the replacement turn and request IDs from the snapshot. Never carry a draft or answer key across attempts. Only reconcile an uncertain answer with the original payload on explicit request.
+
 `v1.worker_dialogue` takes `id` with optional `task_id, through` (run event sequence). It returns `id, through_seq, items`. Events in order are `worker_question`, optional `worker_peer_checked`, then `worker_lead_answer` or `worker_escalated` followed by an accepted `worker_answer`, if any. The run and thread timelines expose references. The private dialogue and raw event journal contain sensitive text. Exclude these from logs, analytics and exports. History alone never reopens input. Cancellation or restart closes live requests. Interruption after a worker question requires explicit retry and fresh planning. No automatic continuation from a stale answer.
 
 ## CLI examples
@@ -92,7 +98,7 @@ Render configured routes, observed outcomes and unknown availability separately.
 
 ## Offline verification
 
-From `native/` run `cargo test --locked --offline --release --test e2e -- --test-threads=3` on macOS. The [discovery cases](tests/e2e/discovery.rs) exercise two reviewed runs, restart, backfill, fork, archive and passive role selection. The [dialogue cases](tests/e2e.rs) exercise a completed sibling, evidence, peer confirmation and veto, failed journal writes, replay, cancellation and restart. Use [the existing contract runner](test-swift-contract.sh) for old client compatibility. New UI behavior needs separate tests.
+From `native/` run `cargo test --locked --offline --release --test e2e -- --test-threads=3` on macOS. The [discovery cases](tests/e2e/discovery.rs) exercise two reviewed runs, restart, backfill, fork, archive and passive role selection. The [dialogue cases](tests/e2e.rs) exercise a completed sibling, evidence, peer confirmation and veto, failed journal writes, replay, cancellation and restart. Use [the existing contract runner](test-swift-contract.sh) for old client compatibility. See the [P4 handoff](plans/lead/P4-continuity.md) for the transfer fixture and the three required desktop suites.
 
 ### Development evidence · 2026-12-15
 

@@ -117,6 +117,9 @@ int main(int argc, char **argv) {
             reply("{\"verdict\":\"APPROVE\",\"notes\":\"Sum checked\"}",mode);
             return 0;
         }
+        if (strstr(prompt,"dialogue-transfer") && (strstr(prompt,"Design the dependency graph") ||
+            strstr(prompt,"If a requirement is genuinely missing") || strstr(prompt,"Clarification data")))
+            return transfer_question(prompt,mode);
         if (strstr(prompt,"If a requirement is genuinely missing")) {
             if (mode==2 && !strstr(prompt,"dialogue-both")) {
                 reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);
