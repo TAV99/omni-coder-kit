@@ -1,5 +1,11 @@
 # Omni Native Core handoff · 2026-12-17
 
+## Lead reliability · separate offline worktree
+
+The [A–F audit](plans/lead/HARDENING.md) on `codex/lead-hardening` starts at `221bc0ad`. It adds six offline Rust checks and a [CLI runner](test-lead-reliability.sh). The runner returns JSON with the Core binary hash, test counts, timings, memory, launch counts and checkpoint evidence. Run it only in the hardening checkout while P5B uses the frozen pair in `codex/lead-readiness`. Do not replace the handed-off fixture with the new test double.
+
+**Recovery limit.** One worker can finish a CLI turn while its sibling waits for a question. The wave has no durable task checkpoint until merge. After an interruption with a worker question the operator must retry explicitly. Treat only a validated `task_completed` checkpoint as reusable. Consider a separate design review before changing how partial waves persist. Search still uses SQLite's ASCII-only case folding. The production service, schema and IPC are unchanged.
+
 ## Lead workflow · next assignments
 
 The [Lead P0–P5 index](plans/lead/README.md) uses separate numbering from the original native phases. Lead P0 and the P1 desktop follow-up passed offline on the [verified pair](plans/lead/P0-retry.md#offline-verification--2026-12-16). [P2 Discovery](plans/lead/P2-discovery.md) passed the offline contract checks. The [P3](plans/lead/P3-design-team.md) and [P4](plans/lead/P4-continuity.md) contracts passed on a desktop working copy. The [P5 report](LEAD-E2E.md) identifies the combined test build. P5A passed. P5B needs desktop verification.

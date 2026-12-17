@@ -1,0 +1,639 @@
+//! Bounded offline probes for the Lead reliability runner.
+use super::*;
+use std::{process::Command, sync::Barrier, thread, time::Instant};
+
+fn calls(f: &Fixture) -> usize {
+    [".codex", ".claude", ".gemini"]
+        .map(|p| f.launches(p))
+        .iter()
+        .sum()
+}
+
+// Only emit scalar measurements after the daemon, doubles and test directory are gone.
+fn finish(mut f: Fixture, case: &str, metrics: Value) {
+    let pid = f.health()["pid"].as_u64().unwrap();
+    let ps = Command::new("/bin/ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    assert!(ps.status.success());
+    let rss = std::str::from_utf8(&ps.stdout)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    let bytes = |name| fs::metadata(f.home.join("state").join(name)).unwrap().len();
+    let db_bytes = bytes("core.sqlite3");
+    let wal_bytes = bytes("core.sqlite3-wal");
+    f.interrupt();
+    let db = f.db();
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    assert!(
+        !db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    drop(db);
+    let launches = calls(&f);
+    let home = f.home.clone();
+    drop(f);
+    assert!(!home.exists());
+    println!(
+        "OMNI_HARDENING {}",
+        json!({
+            "case":case,"rss_kib":rss,"db_bytes":db_bytes,"wal_bytes":wal_bytes,
+            "cli_calls":launches,"cleanup":true,"metrics":metrics
+        })
+    );
+}
+
+fn percentiles(mut values: Vec<u64>) -> Value {
+    assert_eq!(values.len(), 21);
+    values.sort_unstable();
+    json!({"p50_us":values[10],"p95_us":values[19]})
+}
+
+#[test]
+#[ignore = "long transcript and concurrent IPC profile"]
+fn a_long_transcripts() {
+    for size in [200, 2000] {
+        let mut f = Fixture::new();
+        f.launch().unwrap();
+        let t = open(&f, "long");
+        let other = open(&f, "other");
+        let project = f.home.join("project");
+        let mut db = f.db();
+        let tx = db.transaction().unwrap();
+        let body = "Dữ liệu thử nghiệm. ".repeat(64);
+        for i in 1..=size {
+            let suffix = if i == 1 { "Điều phối API" } else { "" };
+            tx.prepare_cached("INSERT INTO discovery_steps(thread,version,op,key_hash,request_hash,input,output,state)
+                 VALUES (?1,?2,'discovery_send',?2,'synthetic',json_object('text',?3),json_object('reply','ready'),'done')")
+                 .unwrap().execute((t,i,format!("{body}{suffix}"))).unwrap();
+        }
+        tx.execute("UPDATE discovery_threads SET revision=?2, snapshot=json_object('has_chat',json('true')) WHERE id=?1",(t,size)).unwrap();
+        tx.commit().unwrap();
+        let search = |q: &str| f.rpc("discovery_list", json!({"project":project,"query":q}));
+        let expected = search("Điều phối api");
+        assert_eq!(expected.as_array().unwrap().len(), 1);
+        assert_eq!(expected[0]["thread"], t);
+        assert!(!expected.to_string().contains("Điều phối"));
+        // SQLite lower() only folds ASCII in the current contract.
+        assert_eq!(search("điều phối api"), json!([]));
+        let mut serial = vec![];
+        let mut misses = vec![];
+        let mut reads = vec![];
+        let mut writes = vec![];
+        let bound = f.rpc("thread_timeline", json!({"thread":t}))["through"].clone();
+        let mut after = 0;
+        let mut seen = 0;
+        // Each iteration races one search and two independent writers. The
+        // original cursor must stay fixed even when its thread is renamed.
+        for i in 0..21 {
+            let start = Instant::now();
+            assert_eq!(search("Điều phối api")[0]["thread"], t);
+            serial.push(start.elapsed().as_micros() as u64);
+            let start = Instant::now();
+            assert_eq!(search("no-match-in-this-library"), json!([]));
+            misses.push(start.elapsed().as_micros() as u64);
+            let ready = Barrier::new(3);
+            let rename = |id, version| {
+                ready.wait();
+                let start = Instant::now();
+                f.rpc("thread_rename",json!({"thread":id,"version":version,"key":format!("rename-{i}"),"title":format!("Title {i}")}));
+                start.elapsed().as_micros() as u64
+            };
+            thread::scope(|s| {
+                let one = s.spawn(|| rename(t, size + i));
+                let two = s.spawn(|| rename(other, i));
+                ready.wait();
+                let start = Instant::now();
+                let absent = search("no-match-in-this-library");
+                let us = start.elapsed().as_micros() as u64;
+                writes.push(one.join().unwrap().max(two.join().unwrap()));
+                reads.push(us);
+                assert_eq!(absent, json!([]));
+            });
+            let page = f.rpc(
+                "thread_timeline",
+                json!({"thread":t,"after":after,"through":bound,"limit":100}),
+            );
+            for entry in page["items"].as_array().unwrap() {
+                seen += 1;
+                assert_eq!(entry["version"], seen);
+                assert!(entry["cursor"].as_i64().unwrap() > after);
+                after = entry["cursor"].as_i64().unwrap();
+            }
+            assert_eq!(page["next_after"], after);
+            assert_eq!(page["has_more"], seen < size);
+        }
+        assert_eq!(seen, size);
+        assert_eq!(json!(after), bound);
+        let tail = f.rpc("thread_timeline", json!({"thread":t,"after":after}));
+        assert_eq!(tail["items"].as_array().unwrap().len(), 21);
+        assert_eq!(settled(&f, other)["version"], 21);
+        assert_eq!(calls(&f), 0);
+        drop(db);
+        finish(
+            f,
+            "search",
+            json!({"steps":size,"serial_hit":percentiles(serial),
+            "serial_miss":percentiles(misses),"concurrent_miss":percentiles(reads),"slower_writer":percentiles(writes)}),
+        );
+    }
+}
+
+#[test]
+fn b_replacement_budget_and_cancel() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut revisions = 0;
+    let mut replacement_bytes = 0;
+    let mut replacement_calls = 0;
+    for round in 0..3 {
+        for goal in ["fail-replacement", "hold-replan"] {
+            let mut job = f.job(&format!("cycle-{round}-{goal}"), goal);
+            job["execution_policy"] =
+                json!({"max_parallel":if round==1 {1} else {2},"worker_context":"task"});
+            let lead_before = f.launches(".codex");
+            let id = f.start(job);
+            f.approve(id);
+            let cancel = goal == "hold-replan";
+            if cancel {
+                f.wait("snapshot", json!({"id":id}), |_| {
+                    f.launches(".codex") == lead_before + 2
+                });
+                f.cancel(id);
+            } else {
+                let run = f.wait("run", json!({"id":id}), |v| {
+                    v["status"] == "failed" || v["status"] == "awaiting_human"
+                });
+                assert_eq!(run["error_code"], "recovery_exhausted");
+            }
+            let events = f.events(id);
+            assert_eq!(
+                count(&events, "replan_requested"),
+                if cancel { 1 } else { 2 }
+            );
+            assert_eq!(count(&events, "graph_revised"), if cancel { 0 } else { 2 });
+            assert_eq!(count(&events, "task_completed"), 1);
+            assert_eq!(count(&events, "task_started"), if cancel { 2 } else { 4 });
+            assert_eq!(count(&events, "review_approved"), 0);
+            let report = f.get("execution_report", id);
+            check_usage(&report);
+            assert_eq!(report["by_task"]["a"]["calls"], 1);
+            assert_eq!(report["by_task"]["b"]["calls"], if cancel { 1 } else { 3 });
+            revisions += count(&events, "graph_revised");
+            for attempt in report["attempts"].as_array().unwrap() {
+                if attempt["task_id"] == "b" && attempt["agent"] == "Backend" {
+                    replacement_bytes += attempt["input_bytes"].as_u64().unwrap();
+                    replacement_calls += 1;
+                }
+            }
+            let before = calls(&f);
+            restart(&mut f);
+            assert_eq!(f.events(id), events);
+            assert_eq!(f.get("execution_report", id), report);
+            assert_eq!(calls(&f), before);
+        }
+    }
+    assert_eq!(replacement_calls, 6);
+    finish(
+        f,
+        "replan",
+        json!({"exhausted_runs":3,"cancelled_runs":3,"revisions":revisions,
+               "replacement_calls":replacement_calls,"replacement_bytes":replacement_bytes}),
+    );
+}
+
+fn restart(f: &mut Fixture) {
+    let before = calls(f);
+    f.interrupt();
+    f.launch().unwrap();
+    assert_eq!(calls(f), before, "restart dispatched a provider");
+}
+
+#[test]
+fn c_discovery_to_plan_restart() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let t = open(&f, "stages");
+    let proposal = draft(&f, t);
+    restart(&mut f);
+    assert_eq!(settled(&f, t), proposal);
+    let start = assemble(&f, t, &proposal);
+    let preview = settled(&f, t);
+    restart(&mut f);
+    assert_eq!(settled(&f, t), preview);
+    let mut stale = start.clone();
+    stale["digest"] = proposal["design"]["digest"].clone();
+    assert!(f.try_rpc("design_start_plan", stale).is_err());
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+    let id = f.rpc("design_start_plan", start.clone())["id"]
+        .as_i64()
+        .unwrap();
+    f.gate(id, "plan");
+    for _ in 0..2 {
+        restart(&mut f);
+        assert_eq!(
+            f.rpc("design_start_plan", start.clone()),
+            json!({"id":id,"replayed":true})
+        );
+        assert_eq!(f.get("run", id)["status"], "interrupted");
+        assert!(
+            f.try_rpc("approve_plan", json!({"id":id,"version":1}))
+                .is_err()
+        );
+        assert_eq!(count(&f.events(id), "interrupted"), 1);
+        assert_eq!(settled(&f, t)["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+    }
+    finish(f, "gates", json!({"restarts":4}));
+}
+
+#[test]
+fn c_inflight_restart() {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut restarts = 0;
+    for (goal, completed) in [
+        ("dialogue-human", 0),
+        ("hold-replan", 1),
+        ("hold-review", 2),
+        ("sum", 2),
+    ] {
+        let mut job = f.job(goal, goal);
+        job["execution_policy"] = json!({"max_parallel":2,"worker_context":"task"});
+        job["worker_questions"] = json!(goal == "dialogue-human");
+        let initial = f.launches(".codex");
+        let id = f.start(job.clone());
+        f.approve(id);
+        let mut question = Value::Null;
+        match goal {
+            "dialogue-human" => {
+                let s = f.wait("snapshot", json!({"id":id}), |s| {
+                    s["worker_questions"][0]["task_id"] == "a"
+                        && s["turns"].as_array().is_some_and(|v| v.len() == 1)
+                        && count(&f.events(id), "turn_finished") == 1
+                });
+                question = s["worker_questions"][0].clone();
+            }
+            "sum" => {
+                f.status(id, "awaiting_human");
+            }
+            _ => {
+                let review = goal == "hold-review";
+                f.wait("snapshot", json!({"id":id}), |_| {
+                    f.launches(".codex") == initial + if review { 3 } else { 2 }
+                });
+                assert_eq!(
+                    count(
+                        &f.events(id),
+                        if review {
+                            "tests_passed"
+                        } else {
+                            "replan_requested"
+                        }
+                    ),
+                    1
+                );
+            }
+        }
+        let previous = f.events(id);
+        assert_eq!(count(&previous, "task_completed"), completed, "{goal}");
+        if !question.is_null() {
+            // A finished CLI turn in an open wave has no merged checkpoint yet.
+            assert_eq!(count(&previous, "turn_finished"), 1);
+        }
+        for _ in 0..2 {
+            restart(&mut f);
+            restarts += 1;
+            assert_eq!(
+                f.rpc("start", job.clone()),
+                json!({"id":id,"replayed":true})
+            );
+            let current = f.events(id);
+            assert!(current.starts_with(&previous));
+            assert_eq!(current.len(), previous.len() + usize::from(goal != "sum"));
+            assert_eq!(count(&current, "interrupted"), usize::from(goal != "sum"));
+            assert_eq!(
+                count(&current, "review_approved"),
+                usize::from(goal == "sum")
+            );
+            assert_eq!(
+                f.get("run", id)["status"],
+                if goal == "sum" {
+                    "awaiting_human"
+                } else {
+                    "interrupted"
+                }
+            );
+            if goal != "sum" {
+                assert_eq!(
+                    f.get("recovery_status", id)["checkpoint_tasks"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    completed,
+                    "{goal}"
+                );
+            }
+            if !question.is_null() {
+                assert_eq!(f.get("recovery_status", id)["state"], "retry_required");
+                let late = json!({
+                    "id":id, "task_id":"a", "turn_id":question["turn_id"],
+                    "request_id":question["request_id"], "key":"expired",
+                    "answers":[{"id":"method","selected":["one"]}]
+                });
+                assert!(f.try_rpc("worker_answer", late).is_err());
+            }
+        }
+    }
+    finish(f, "inflight", json!({"restarts":restarts}));
+}
+
+// Check the projection against the individual adapter samples. A skipped call
+// has no attempt and a blocked prompt has no provider cost.
+fn check_usage(report: &Value) {
+    let attempts = report["attempts"].as_array().unwrap();
+    let mut last = 0;
+    for item in attempts {
+        let seq = item["seq"].as_u64().unwrap();
+        assert!(seq > last);
+        last = seq;
+    }
+    let check = |totals: &Value, rows: Vec<&Value>| {
+        let sent: Vec<_> = rows.iter().filter(|a| a["status"] != "blocked").collect();
+        assert_eq!(totals["calls"], sent.len());
+        assert_eq!(totals["blocked"], rows.len() - sent.len());
+        assert_eq!(
+            totals["errors"],
+            sent.iter().filter(|a| a["status"] == "error").count()
+        );
+        for field in [
+            "input_bytes",
+            "serialized_bytes",
+            "output_bytes",
+            "removed_context_bytes",
+        ] {
+            let bytes = sent
+                .iter()
+                .map(|a| a[field].as_u64().unwrap_or(0))
+                .sum::<u64>();
+            assert_eq!(totals[field], bytes);
+        }
+        for side in ["input", "output"] {
+            let tokens = sent
+                .iter()
+                .map(|a| a[format!("{side}_bytes")].as_u64().unwrap_or(0).div_ceil(4))
+                .sum::<u64>();
+            assert_eq!(totals[format!("estimated_{side}_tokens")], tokens);
+        }
+    };
+    check(&report["totals"], attempts.iter().collect());
+    for (group, field) in [
+        ("by_task", "task_id"),
+        ("by_provider", "provider"),
+        ("by_role", "role"),
+    ] {
+        let groups = report[group].as_object().unwrap();
+        for name in attempts.iter().filter_map(|a| a[field].as_str()) {
+            assert!(groups.contains_key(name));
+        }
+        for (key, totals) in groups {
+            let selected: Vec<_> = attempts.iter().filter(|a| a[field] == *key).collect();
+            assert!(!selected.is_empty());
+            check(totals, selected);
+        }
+    }
+}
+
+#[test]
+fn d_context_cost() {
+    let mut f = Fixture::new();
+    f.team[1].edit_files.push("c.js".into());
+    f.team[2].provider = "claude".into();
+    fs::write(
+        f.home.join("project/c.js"),
+        format!("// BASE_C {}", "ệ".repeat(4096)),
+    )
+    .unwrap();
+    f.launch().unwrap();
+    let mut metrics = json!({});
+    for mode in ["full", "task"] {
+        let mut job = f.job(mode, "execution-split");
+        job["execution_policy"] = json!({"worker_context":mode,"max_parallel":2});
+        let before = calls(&f);
+        let id = f.start(job.clone());
+        f.approve(id);
+        f.status(id, "awaiting_human");
+        let report = f.get("execution_report", id);
+        check_usage(&report);
+        assert_eq!(report["totals"]["calls"], calls(&f) - before);
+        for task in ["z", "a", "tail"] {
+            assert_eq!(report["by_task"][task]["calls"], 1);
+        }
+        let worker = &report["by_role"]["worker"];
+        metrics[mode] = json!({"input_bytes":worker["input_bytes"],"estimated_tokens":worker["estimated_input_tokens"],"removed":worker["removed_context_bytes"]});
+        restart(&mut f);
+        assert_eq!(f.rpc("start", job)["replayed"], true);
+        assert_eq!(calls(&f) - before, 5);
+        assert_eq!(f.get("execution_report", id), report);
+    }
+    let bytes = |mode: &str| metrics[mode]["input_bytes"].as_u64().unwrap();
+    assert_eq!(metrics["full"]["removed"], 0);
+    assert_eq!(metrics["task"]["removed"], bytes("full") - bytes("task"));
+    assert!(bytes("full") - bytes("task") >= 12288);
+    let mut job = f.job("blocked", "execution-split");
+    job["execution_policy"] = json!({"max_worker_bytes":1024,"max_parallel":1});
+    let id = f.start(job);
+    f.approve(id);
+    assert_eq!(f.status(id, "failed")["error_code"], "worker_context_limit");
+    let report = f.get("execution_report", id);
+    check_usage(&report);
+    assert_eq!(report["totals"]["blocked"], 1);
+    assert_eq!(report["by_role"]["worker"]["calls"], 0);
+    finish(f, "context", metrics);
+}
+
+fn scratch_count(f: &Fixture) -> usize {
+    fs::read_dir(f.home.join("tmp"))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("omni-"))
+        .count()
+}
+
+#[test]
+fn e_linked_recovery_integrity() {
+    let mut f = Fixture::new();
+    let other = f.second_project();
+    f.launch().unwrap();
+    let t = open(&f, "linked");
+    let isolated = f.rpc(
+        "discovery_open",
+        json!({"project":other,"provider":"codex","key":"linked"}),
+    )["thread"]
+        .clone();
+    assert_ne!(isolated, t);
+    prompt(&f, t, "private discovery phrase");
+    f.rpc("design_edit",json!({"thread":t,"version":1,"key":"edit","design":{"goal":"hold-replan","approach":"Two modules","acceptance":"Sum is three"}}));
+    let design = settled(&f, t);
+    f.rpc("design_decide",json!({"thread":t,"key":"approve","version":2,"decision":"approve","digest":design["design"]["digest"]}));
+    f.rpc("save_team", json!({"name":"Pool","team":f.team}));
+    f.rpc("team_propose",json!({"thread":t,"version":3,"key":"pool","preset":"Pool","test":"test.js",
+        "workers":["Backend","Frontend"],"execution_policy":{"max_parallel":1,"worker_context":"task","workspace":"git_worktree"}}));
+    let preview = settled(&f, t);
+    let initial = f.launches(".codex");
+    let id = f.rpc(
+        "design_start_plan",
+        json!({"thread":t,"version":4,"key":"start","digest":preview["assembly"]["digest"]}),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(id);
+    f.wait("snapshot", json!({"id":id}), |_| {
+        f.launches(".codex") == initial + 2
+    });
+    restart(&mut f);
+    let residue = scratch_count(&f);
+    assert_eq!(
+        f.get("recovery_status", id)["checkpoint_tasks"],
+        json!(["a"])
+    );
+    let parent = f.get("task_workspaces", id);
+    let original = &parent["items"][0];
+    assert_eq!(original["task_id"], "a");
+    let requests: Vec<_> = (0..4)
+        .map(|i| json!({"id":id,"key":format!("window-{i}")}))
+        .collect();
+    let claims = race(&f, "recover", requests);
+    let children: Vec<_> = claims.into_iter().flatten().collect();
+    assert_eq!(children.len(), 1);
+    let child = children[0]["id"].as_i64().unwrap();
+    f.gate(child, "plan");
+    assert_eq!(count(&f.events(child), "task_started"), 0);
+    assert_eq!(f.get("recovery_status", id)["recovered_id"], child);
+    assert_eq!(f.get("run", child)["parent"], id);
+    // Freeze a cursor before the fresh approval. Walk its pages as workers
+    // append events. Catch up after restart and compare both parts to SQLite.
+    let bound = f.rpc("thread_timeline", json!({"thread":t,"limit":1}))["through"]
+        .as_i64()
+        .unwrap();
+    f.approve(child);
+    let mut cursors = Vec::new();
+    read_cursors(&f, t, Some(bound), &mut cursors);
+    assert_eq!(cursors.last(), Some(&bound));
+    f.status(child, "awaiting_human");
+    let report = f.get("execution_report", child);
+    check_usage(&report);
+    assert_eq!(report["reused_tasks"], 1);
+    assert!(report["by_task"]["a"].is_null());
+    assert_eq!(report["by_task"]["b"]["calls"], 2);
+    assert_eq!(f.launches(".claude"), 2);
+    let ws = f.get("task_workspaces", child);
+    assert_eq!(ws["items"].as_array().unwrap().len(), 2);
+    assert_eq!(ws["items"][0]["reused"], true);
+    assert_eq!(ws["items"][0]["result_tree"], original["result_tree"]);
+    assert_eq!(ws["items"][0]["files"], original["files"]);
+    assert!(
+        f.try_rpc(
+            "task_diff",
+            json!({"id":child,"seq":original["seq"],"path":"a.js"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        scratch_count(&f),
+        residue,
+        "new scratch after normal recovery"
+    );
+    assert!(!f.home.join("project/.git").exists());
+    restart(&mut f);
+    assert_eq!(f.get("task_workspaces", id), parent);
+    assert_eq!(f.get("task_workspaces", child), ws);
+    assert_eq!(f.get("execution_report", child), report);
+    assert_eq!(settled(&f, t)["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        f.rpc(
+            "discovery_list",
+            json!({"project":other,"query":"private discovery phrase"})
+        ),
+        json!([])
+    );
+    assert_eq!(
+        f.rpc("thread_timeline", json!({"thread":isolated}))["items"],
+        json!([])
+    );
+    let db = f.db();
+    for sql in [
+        "SELECT 1 FROM events e JOIN thread_runs r ON e.run_id=r.run LEFT JOIN thread_feed f ON f.event=e.seq WHERE f.thread IS NULL OR f.thread<>r.thread",
+        "SELECT 1 FROM thread_runs t JOIN runs r ON t.run=r.id JOIN discovery_threads d ON t.thread=d.id WHERE d.project<>r.project",
+        "SELECT 1 FROM thread_feed f WHERE f.event IS NULL AND NOT EXISTS(SELECT 1 FROM discovery_steps s WHERE s.thread=f.thread AND s.version=f.version)",
+        "SELECT 1 FROM runs WHERE status IN ('running','paused','cancelling')",
+    ] {
+        assert!(!db.prepare(sql).unwrap().exists([]).unwrap());
+    }
+    drop(db);
+    for v in [&report, &ws] {
+        assert_private_fields_absent(&f, v);
+    }
+    read_cursors(&f, t, None, &mut cursors);
+    let expected = f
+        .db()
+        .prepare("SELECT cursor FROM thread_feed WHERE thread=?1 ORDER BY cursor")
+        .unwrap()
+        .query_map([t], |r| r.get::<_, i64>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(cursors, expected);
+    assert!(cursors.last().unwrap() > &bound);
+    finish(
+        f,
+        "integrity",
+        json!({"reused_tasks":report["reused_tasks"],"post_crash_scratch":residue,
+        "retry_worker_bytes":report["by_role"]["worker"]["input_bytes"],"retry_worker_calls":report["by_role"]["worker"]["calls"]}),
+    );
+}
+
+fn assert_private_fields_absent(f: &Fixture, v: &Value) {
+    let encoded = v.to_string();
+    for private in [
+        "private discovery phrase",
+        "module.exports",
+        "BASE_A",
+        f.home.to_str().unwrap(),
+    ] {
+        assert!(!encoded.contains(private), "private data in projection");
+    }
+}
+
+// Pin every page in a traversal to one bound, including the catch-up pass.
+fn read_cursors(f: &Fixture, t: i64, mut through: Option<i64>, cursors: &mut Vec<i64>) {
+    loop {
+        let after = cursors.last().copied().unwrap_or(0);
+        let page = f.rpc(
+            "thread_timeline",
+            json!({"thread":t,"after":after,"through":through,"limit":5}),
+        );
+        assert_private_fields_absent(f, &page);
+        let bound = *through.get_or_insert_with(|| page["through"].as_i64().unwrap());
+        assert_eq!(page["through"], bound);
+        for row in page["items"].as_array().unwrap() {
+            let cursor = row["cursor"].as_i64().unwrap();
+            assert!(cursor > cursors.last().copied().unwrap_or(0) && cursor <= bound);
+            cursors.push(cursor);
+        }
+        assert_eq!(page["next_after"], *cursors.last().unwrap());
+        if page["has_more"] == false {
+            break;
+        }
+        assert!(*cursors.last().unwrap() > after);
+    }
+}

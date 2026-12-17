@@ -466,3 +466,6 @@ fn discovery_reopening_discussion_revokes_review_even_after_cancel_and_restart()
 
 #[path = "journey.rs"]
 mod journey;
+
+#[path = "hardening.rs"]
+mod hardening;

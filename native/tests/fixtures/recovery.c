@@ -80,6 +80,14 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    // Leave the real scheduler and recovery budgets untouched. The stub fails
+    // both replacement attempts, or holds a named call until cancellation.
+    if (strstr(prompt,"fail-replacement") && strstr(argv[0],"claude") && strstr(prompt,"BASE_B")) {
+        reply("{}",0);
+        return 0;
+    }
+    if ((strstr(prompt,"hold-replan") && strstr(prompt,"Replan the unfinished")) ||
+        (strstr(prompt,"hold-review") && strstr(prompt,"Judge this candidate"))) sleep(3);
     if (strstr(prompt,"dual-quota") || strstr(prompt,"dual-mixed"))
         return dual_failure(prompt,argv[0]);
     if (strstr(prompt,"execution-split")) {
@@ -322,7 +330,7 @@ int main(int argc, char **argv) {
             reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}", 0);
         }
     } else if (strstr(prompt, "Replan the unfinished")) {
-        if (!strstr(prompt, "quota") || strstr(prompt, "PRIVATE")) return 5;
+        if ((!strstr(prompt, "quota") && !strstr(prompt, "fail-replacement")) || strstr(prompt, "PRIVATE")) return 5;
         reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]}]}", 1);
     } else if (strstr(prompt, "Select the tasks to correct")) {
         if (!strstr(prompt,"Please verify")) return 7;
