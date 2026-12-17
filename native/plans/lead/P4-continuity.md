@@ -56,4 +56,6 @@ From the Core root, run the focused checks with the following commands.
 
 ## Exit checks
 
-- [ ] From the Core root run `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p4 "$kit"` and the Rust checks in [shared checks](README.md#shared-checks). Verify the three P4 suites, six earlier Lead suites and ten original scenarios. Confirm D/E/F usage and on-demand diffs remain bound to the correct run. Give [P5](P5-e2e.md) a two-window fixture and capability matrix.
+The [P5 preparation run](../../HANDOFF.md) verified all nine Lead suites and ten original scenarios on the separate P3/P4 working copy, including four thread, four dialogue and two continuity window tests. The UI owner supplied the two-window fixture list and capability matrix in the desktop handoff. Keep the final combined rerun open.
+
+- [ ] On the combined candidate, from the Core root run `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p4 "$kit"` and the Rust checks in [shared checks](README.md#shared-checks). Verify the three P4 suites, six earlier Lead suites and ten original scenarios. Confirm D/E/F usage and on-demand diffs remain bound to the correct run. Give [P5](P5-e2e.md) a two-window fixture and capability matrix.

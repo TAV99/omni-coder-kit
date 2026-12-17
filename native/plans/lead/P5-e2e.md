@@ -12,14 +12,30 @@
 
 Core owner runs P5A via CLI. Desktop owner runs P5B and any separately authorized P5C. Enter after [P0](P0-retry.md) through [P4](P4-continuity.md) on one combined candidate. Preserve [prior P15C evidence](../../P15C.md). Follow the [Lead handoff and shared checks](README.md). All paths start at the repository root unless scoped below.
 
+## Core rehearsal before integration
+
+Run [`bash native/test-lead-journey.sh`](../../test-lead-journey.sh) from the Core checkout on macOS with the [offline prerequisites](READINESS.md). It takes no project path or credentials. It runs one [Rust E2E test](../../tests/e2e/journey.rs) against a release service with an isolated home and the [P15 doubles](../../tests/fixtures/p15.h). A missing test or receipt fails the command. The last line records the Core and fixture SHA-256 values, the private service PID and the stop state. The PID is historical. The service has already stopped. The checkout status records whether local changes existed. Inspect those changes separately before freezing a candidate.
+
+- [x] Exercise the continuous Core path for parts of L01–L05 and L09. Use the [test project and CLI team](../../tests/support/common.rs) with Review granted read access to `test.js`. Start with `p2-brief`, answer the three question types and edit the generated design goal to `dialogue-human lead-journey`. Approve the edited digest. Request a recommendation and then explicitly route Backend to `a.js` and Frontend to `b.js`. Review worker questions, a two-task wave, task context, a 65,536-byte limit and Git worktrees.
+- [x] Discard the plan-start response and reconcile with the identical key and payload. Verify a single linked run, no worker before approval, one Backend answer and one Frontend dispatch. Inspect the requested task diff, the usage report and reviewer evidence. The reviewer needs both merged files, their diffs and the unchanged test. Stop at `awaiting_human`. Check the project digest, child processes and fixture directory before emitting evidence.
+- [ ] Repeat on the combined candidate. Record the new receipt alongside the contract results. Keep the separate failure paths below in the full Rust suite. This rehearsal cannot establish desktop or signed-in results.
+
+| Cases | Complementary offline checks |
+| --- | --- |
+| L01–L03 | [Cancelled turns and races](../../tests/e2e/readiness.rs), [review and grant changes](../../tests/e2e/design_review.rs) |
+| L04–L06 | [Worker handoff](../../tests/e2e/continuity.rs), [parallel questions, quota and replanning](../../tests/e2e/coordination.rs) |
+| L07–L09 | [Byte refusal, retry, recovery and stale diffs](../../tests/e2e/execution.rs), [interruption and recovery](../../tests/e2e.rs) |
+| L10–L11 | [Thread library, linked runs and sign-in evidence](../../tests/e2e/discovery.rs). Legacy presentation, focus and accessibility remain desktop checks. |
+
 ## P5A. Freeze the candidate and run offline contracts
 
 - [ ] Create `native/LEAD-E2E.md` when executing this phase. Record both Git revisions, working changes, OS, compiler versions and SHA-256 of each binary. Record the allowed fixture executables and private service PID. Prepare dependencies before taking the environment offline.
-- [ ] Run the [shared checks](README.md#shared-checks) plus the commands below from the combined checkout. Require all ten baseline cases and positive execution counts for the new retry, discovery, design, thread, worker and window suites. Fail on missing scenarios, skipped required cases, leaked processes or unexpected writes.
+- [ ] Run the [shared checks](README.md#shared-checks) and the commands below from the combined checkout. Replace the split worktree lookup with `kit="$PWD/apps/macos/OmniKit"` for every Swift command. Use `--require-p4` for the contract run. Require all ten baseline cases and positive execution counts for the new retry, discovery, design, thread, worker and window suites. Fail on missing scenarios, skipped required cases, leaked processes or unexpected writes.
 
 ```sh
-(cd native && cargo test --locked --offline --release)
-(cd native && cargo clippy --locked --offline --release --all-targets -- -D warnings)
+bash native/test-lead-journey.sh
+(cd native && cargo test --locked --offline --release -- --test-threads=2)
+(cd native && cargo clippy --locked --offline --release --all-targets --all-features -- -D warnings)
 npm test
 derived=$(mktemp -d /private/tmp/omni-lead-build.XXXXXXXX)
 xcodebuild -project apps/macos/OmniNative.xcodeproj -scheme OmniNative \
@@ -28,7 +44,7 @@ shasum -a 256 native/target/release/omni-core \
   "$derived/Build/Products/Release/OmniNative.app/Contents/MacOS/OmniNative"
 ```
 
-- [ ] Give the desktop owner the exact binary pair. Use [P15 fixture guidance](../P15C-full-application.md) and [desktop settings](../../DESKTOP.md). Use a renamed test app, disposable project, isolated preferences, HOME and `OMNI_NATIVE_HOME`. Verify service PID and CLI paths before dispatch. Stop if a real provider could resolve.
+- [ ] Compare the Core hash from the rehearsal, the Swift runner and the final hash command. Resolve any mismatch and rerun the affected checks before giving the desktop owner the exact binary pair. Use [P15 fixture guidance](../P15C-full-application.md) and [desktop settings](../../DESKTOP.md). Use a renamed test app, disposable project, isolated preferences, HOME and `OMNI_NATIVE_HOME`. Verify service PID and CLI paths before dispatch. Stop if a real provider could resolve.
 
 ## P5B. Desktop offline matrix
 

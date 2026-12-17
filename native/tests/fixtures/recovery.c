@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
         }
         if (strstr(prompt,"Judge this candidate")) {
             if (!strstr(prompt,"passed count 1") || strstr(prompt,"private-method")) return 34;
+            if (strstr(prompt,"lead-journey")) return mode==1 ? scoped_review(prompt) : 63;
             reply("{\"verdict\":\"APPROVE\",\"notes\":\"Sum checked\"}",mode);
             return 0;
         }
@@ -335,12 +336,7 @@ int main(int argc, char **argv) {
 #ifdef P15
         // Only a scoped reviewer can read the unchanged test alongside both merged files.
         if (strstr(prompt, "require('node:test')")) {
-            if (!strstr(prompt, "\"merged_files\":{") ||
-                !strstr(prompt, "\"a.js\":\"module.exports=1;\"") ||
-                !strstr(prompt, "\"b.js\":\"module.exports=2;\"") ||
-                !strstr(prompt, "-// BASE_A") || !strstr(prompt, "-// BASE_B")) return 48;
-            reply("{\"verdict\":\"APPROVE\",\"notes\":\"Checked both merged files\"}", 1);
-            return 0;
+            return scoped_review(prompt);
         }
 #endif
         reply("{\"verdict\":\"APPROVE\",\"notes\":\"Sum checked\"}", 1);

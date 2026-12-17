@@ -20,7 +20,7 @@ The desktop baseline is `agy/lead-execution-ui` at `c549c375`. Its OmniKit sourc
 - [x] Add [five offline regressions](../../tests/e2e/design_review.rs) for design size and rejection, a cancelled proposal, an obsolete recommendation, shared file grants and concurrent plan requests.
 - [x] Compare the preset again when a recommendation returns. The CLI sandbox reproduced an outdated worker model in an apparently successful preview. The revised Core withheld that preview, retained the approved design and accepted a new explicit selection without creating a run.
 - [x] Extend the [contract runner](../../DESKTOP.md#lead-contract-coverage) with `--require-p3`. Require both new suites in their own modules and retain P0, D/E/F, both P2 suites and all ten P15 scenarios.
-- [ ] Verify both new suites on a desktop revision containing P3. Keep the desktop tasks below open until verified on that client.
+- [x] Verify both new suites on a client containing P3. The [P5 preparation run](../../HANDOFF.md) verified four design cases and two team window cases on the isolated P3/P4 working copy. Desktop walkthroughs remain separate.
 
 ### Test inputs for the desktop owner
 

@@ -10,6 +10,17 @@ static void track(const char *exe) {
     if (fclose(log)) exit(41);
 }
 
+// The reviewer needs the unchanged test as well as the two merged changes.
+static int scoped_review(const char *prompt) {
+    if (!strstr(prompt, "require('node:test')")) return 64;
+    if (!strstr(prompt, "\"merged_files\":{") ||
+        !strstr(prompt, "\"a.js\":\"module.exports=1;\"") ||
+        !strstr(prompt, "\"b.js\":\"module.exports=2;\"") ||
+        !strstr(prompt, "-// BASE_A") || !strstr(prompt, "-// BASE_B")) return 48;
+    reply("{\"verdict\":\"APPROVE\",\"notes\":\"Checked both merged files\"}", 1);
+    return 0;
+}
+
 static void typescript(const char *prompt) {
     if (strstr(prompt,"Assign one distinct")) {
         reply("{\"assignments\":[{\"worker\":\"Developer\",\"task\":\"pricing\"}]}",1);

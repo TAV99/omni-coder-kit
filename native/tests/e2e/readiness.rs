@@ -463,3 +463,6 @@ fn discovery_reopening_discussion_revokes_review_even_after_cancel_and_restart()
     assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
     assert_eq!(f.rpc("history", json!({})), json!([]));
 }
+
+#[path = "journey.rs"]
+mod journey;
