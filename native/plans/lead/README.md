@@ -1,6 +1,6 @@
 # Lead P0–P5 · Implementation handoff
 
-**2026-12-16 · P0 and P1 verified offline. P2 Core checks ready. Desktop verification in progress.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
+**2026-12-17 · P0 through P2 verified by CLI. P3 Core checks ready. Desktop P3 pending.** This track connects the existing Rust workflow to one desktop conversation. The earlier [native milestones](../../ROADMAP.md) retain their original numbers. Refer to this track as **Lead P0** through **Lead P5**. A checked box requires evidence on the relevant build.
 
 The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readiness` links the JSON-RPC examples, verification commands, library benchmark and disposable sandbox. These are separate from the P0 checkout and the ten P15 scenarios. Keep the desktop entry conditions below.
 
@@ -17,8 +17,8 @@ The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readines
 
 ## Source of truth
 
-- Core checkout `codex/lead-readiness` at `7c2129a3` includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
-- The desktop checkout `claude/lead-execution-ui` at `3b47c51c` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. Both trees have the seven original D/E/F app changes. The desktop tree also has the P0 fix and both contract suites. Use the [verified split setup](P0-retry.md#offline-verification--2026-12-16) for P2.
+- Core checkout `codex/lead-readiness` at `6651d70c` plus the P3 changes includes the Rust registry, Swift implementation and contracts. Begin with [Core handoff](../../HANDOFF.md), [product design](../lead-design-and-delegation.md), [discovery](../../LEAD-DISCOVERY.md), [continuity](../../LEAD-CONTINUITY.md), [execution](../../LEAD-EXECUTION.md) and [worktrees](../../LEAD-WORKTREES.md).
+- The desktop checkout `agy/lead-execution-ui` with P2 at `c549c375` has its own `apps/macos/HANDOFF.md`. Read the plans here, including working copies before commit. It lacks Rust and the combined branch's local `LeadDesign.swift` preview. Preserve the additional `RunDraft` validation when integrating. Both trees have the seven original D/E/F app changes. The desktop tree also has the P0 fix and the P2 client. Use the split setup below for [P3](P3-design-team.md).
 - Keep `codex/native-integration`, `3.2.0`, the installed app and the user's service state untouched. Follow [Graphify](../../../GRAPHIFY.md) in each worktree. A UI reference is insufficient evidence of service support. Match `health.methods` per operation.
 - One chat belongs to a project thread. Thread version, feed cursor, plan version, run sequence and worker request identity are independent. Rust owns transitions, grants, persisted receipts and shared content. Do not synthesize approval from a message, a replay or a local preview.
 - Use isolated CLI doubles for offline checks. Any live follow-up requires explicit authorization. Keep provider APIs, uploads, automatic retries, candidate acceptance, export, push, merge and release out of scope. Record changes for review before any requested commit. Keep text, raw prompts, answers, notes, credentials and diffs out of logs.
@@ -39,10 +39,10 @@ git -C "$kit" status --short
 (cd native && cargo test --locked --offline --release --test e2e -- discovery:: execution:: worker_dialogue readiness:: --test-threads=2)
 /usr/bin/python3 -B native/tests/support/test_swift_contract.py
 (cd "$kit" && swift build --build-tests -Xswiftc -warnings-as-errors && swift test)
-CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p3 "$kit"
 ```
 
-Use the contract runner for `P15Fixture` suites. It builds a temporary release service view, prepares the delivery case, checks xUnit output and cleans up. Expect all ten historical scenarios and each new suite to run. A filtered zero, skip or mock-only success cannot count. The [P2 check](../../DESKTOP.md#lead-contract-coverage) requires both discovery suites plus retry and execution. Omit `--require-p2` for older clients or work in progress and record any missing suites. Verify future P3–P5 suites separately. Run `npm test` in each changed checkout before commit. Run `scripts/graphify build` then `scripts/graphify check` after edits.
+Use the contract runner for `P15Fixture` suites. It builds a temporary release service view, prepares the delivery case, checks xUnit output and cleans up. Expect all ten historical scenarios and each new suite to run. A filtered zero, skip or mock-only success cannot count. The [P3 check](../../DESKTOP.md#lead-contract-coverage) requires design review and team window tests plus all four earlier Lead suites. Use `--require-p2` to check a P2 client. Omit the phase flag for older clients or work in progress and record any missing suites. Verify future P4–P5 suites separately. Run `npm test` in each changed checkout before commit. Run `scripts/graphify build` then `scripts/graphify check` after edits.
 
 ## Handoff after each phase
 

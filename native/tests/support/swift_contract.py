@@ -19,11 +19,16 @@ GROUPS = (
     "OmniCoreTests.RustToolTests", "OmniUITests.RustConversationTests",
     "OmniUITests.RustQuestionTests", "OmniUITests.RustRecoveryTests",
 )
-LEAD_SUITES = {
+P2_SUITES = {
     "RustRetryPolicyTests": "OmniCoreTests",
     "RustExecutionTests": "OmniCoreTests",
     "RustDiscoveryTests": "OmniCoreTests",
     "RustDiscoveryWindowTests": "OmniUITests",
+}
+LEAD_SUITES = {
+    **P2_SUITES,
+    "RustDesignReviewTests": "OmniCoreTests",
+    "RustTeamWindowTests": "OmniUITests",
 }
 WINDOW_CASE = "p15WindowsShareOneRunThroughDetachAndRecovery"
 
@@ -48,7 +53,7 @@ def check_tools(directory):
             raise ValueError(f"Expected {name} {version}. Run bash setup.sh in native/ first.")
 
 
-def check_cases(directory, kit=None, *, require_p2=False):
+def check_cases(directory, kit=None, *, require_p2=False, require_p3=False):
     passed = set()
     errors = []
     # SwiftPM can emit a separate, empty XCTest suite alongside Swift Testing.
@@ -79,8 +84,8 @@ def check_cases(directory, kit=None, *, require_p2=False):
         group = f"{module}.{name}"
         counts[name] = sum(suite == group for suite, _ in passed)
         supplied = kit is not None and (kit / "Tests" / module / (name + ".swift")).is_file()
-        # P2 sign-off also requires P0 and D/E/F, even for a stale or partial kit.
-        if not counts[name] and (require_p2 or supplied):
+        required = require_p3 or (require_p2 and name in P2_SUITES)
+        if not counts[name] and (required or supplied):
             errors.append(f"Missing passing suite {group}")
     return errors, len(SCENARIOS) - len(missing), len(passed), counts
 
@@ -119,10 +124,12 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("inputs", "ready", "restored", "results"))
     parser.add_argument("directory")
     parser.add_argument("kit", type=Path, nargs="?")
-    parser.add_argument("--require-p2", action="store_true", help="require all four Lead suites")
+    phase = parser.add_mutually_exclusive_group()
+    phase.add_argument("--require-p2", action="store_true", help="require Lead suites through P2")
+    phase.add_argument("--require-p3", action="store_true", help="require Lead suites through P3")
     args = parser.parse_args()
-    if args.mode != "results" and (args.kit or args.require_p2):
-        parser.error("Only results accepts a kit or --require-p2")
+    if args.mode != "results" and (args.kit or args.require_p2 or args.require_p3):
+        parser.error("Only results accepts a kit or a Lead phase")
     mode, directory = args.mode, args.directory
     try:
         if mode == "inputs":
@@ -132,7 +139,7 @@ if __name__ == "__main__":
             check_ready(directory, mode == "ready")
         elif mode == "results":
             issues, matched, passed, counts = check_cases(
-                Path(directory), args.kit, require_p2=args.require_p2)
+                Path(directory), args.kit, require_p2=args.require_p2, require_p3=args.require_p3)
             for name, count in counts.items():
                 print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
             print(f"P15B matched {matched}/{len(SCENARIOS)} scenarios across {passed} passing tests",

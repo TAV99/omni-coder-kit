@@ -1,6 +1,6 @@
 # Lead P2–P4 offline Core readiness
 
-**2026-12-16** · `codex/lead-readiness` from P1 at `cc4dcba`. This worktree adds test inputs and a disposable CLI laboratory. The production binary, service schema and desktop sources are unchanged. Keep P0 on its own checkout. These checks do not complete desktop P2–P4 or the joint P5 exercise.
+**2026-12-16** · `codex/lead-readiness` from P1 at `cc4dcba`. The original readiness work at `7c2129a3` added test inputs and a disposable CLI laboratory without changing production behavior. The later [P3 Core review](P3-design-team.md#core-contract-review--2026-12-17) added a preset check during team recommendations. Keep P0 on its own checkout. These checks do not complete desktop P2–P4 or the joint P5 exercise.
 
 ## A · Read the IPC samples
 

@@ -40,15 +40,15 @@ The runner schedules `RustQuotaTests` separately to protect its four-second rese
 
 By default the runner checks each Lead suite supplied by the desktop package. Keep the filename identical to the top-level suite name under `Tests/<module>/`. Older kits can run the historical cases with missing Lead files. A zero count never proves coverage.
 
-| Module | Required for Lead P2 |
-| --- | --- |
-| OmniCoreTests | `RustRetryPolicyTests`, `RustExecutionTests`, `RustDiscoveryTests` |
-| OmniUITests | `RustDiscoveryWindowTests` |
+| Module | Required through Lead P2 | Additional suites for Lead P3 |
+| --- | --- | --- |
+| OmniCoreTests | `RustRetryPolicyTests`, `RustExecutionTests`, `RustDiscoveryTests` | `RustDesignReviewTests` |
+| OmniUITests | `RustDiscoveryWindowTests` | `RustTeamWindowTests` |
 
-For [P2 sign-off](plans/lead/P2-discovery.md), require all four suites even when a source file is absent. Each fully qualified suite must report at least one passing case. A nested suite or the same name under another module cannot satisfy that check. Review individual cases against the plan as well.
+Use `--require-p2` for the four [P2 suites](plans/lead/P2-discovery.md) or `--require-p3` for all six [P3 suites](plans/lead/P3-design-team.md). Both modes enforce their requirements even when a source file is absent. Each fully qualified suite must report at least one passing case. A nested suite or the same name under another module cannot satisfy that check. Review individual cases against the plan as well.
 
 ```sh
-CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p3 "$kit"
 ```
 
 ### Delivery fixture

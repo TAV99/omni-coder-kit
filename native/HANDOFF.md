@@ -1,16 +1,22 @@
-# Omni Native Core handoff · 2026-12-16
+# Omni Native Core handoff · 2026-12-17
 
 ## Lead workflow · next assignments
 
-The [Lead P0–P5 index](plans/lead/README.md) uses separate numbering from the original native phases. Lead P0 and the P1 desktop follow-up passed offline on the [verified pair](plans/lead/P0-retry.md#offline-verification--2026-12-16). [P2 Discovery](plans/lead/P2-discovery.md) has offline Core coverage. Desktop verification is in progress.
+The [Lead P0–P5 index](plans/lead/README.md) uses separate numbering from the original native phases. Lead P0 and the P1 desktop follow-up passed offline on the [verified pair](plans/lead/P0-retry.md#offline-verification--2026-12-16). [P2 Discovery](plans/lead/P2-discovery.md) passed the offline contract checks. [P3 design and team](plans/lead/P3-design-team.md) is ready for the desktop owner.
 
 **P0 and P1 revisions.** Core `codex/lead-readiness` at `7c2129a3` and an exported OmniKit from `claude/lead-execution-ui` at `3b47c51c`. The UI branch contains the D/E/F probes at `01ac3e25` and the retry fix at `9200db81`. Pass the desktop package path to the contract runner. The bundled OmniKit on the readiness branch predates those changes. The eight changed OmniKit files passed a dry run with `git apply --check`. No integration has taken place. Preserve the combined branch's stricter `RunDraft` checks, `LeadDesign.swift` and its tests. Keep the previous P15C evidence and release branch separate.
 
-**P2 Core.** The [interim desktop check](plans/lead/P2-discovery.md#desktop-contract-evidence--2026-12-16) passed 62 contracts against a copy of the in-progress `agy/lead-execution-ui` tree, including six discovery cases and four window cases. The new [offline brief](plans/lead/P2-discovery.md#offline-discovery-fixture-for-the-desktop-owner) exercises quota and sign-in failures without a live account.
+**P2 verified pair.** Core `6651d70c` and an isolated export of OmniKit `c549c375` passed all 62 contract tests including the six discovery cases, four window cases and ten original scenarios. OmniKit is unchanged at `agy/lead-execution-ui` revision `0e92d057`. Keyboard, accessibility and privacy checks in the app remain with the desktop owner.
 
-1. **Desktop owner** — finish reviewing the [five P2 calls and session](plans/lead/P2-discovery.md) on the desktop branch. Keep one composer, a project and one CLI Lead. Test pending turns, typed questions and lost receipts before connecting the window. Check the retry pane and keyboard actions during the first desktop walkthrough.
-2. **Core owner** — repeat the [shared checks](plans/lead/README.md#shared-checks) with `--require-p2` on the final desktop revision. Report both new suites and retain the P0, D/E/F and ten historical scenarios.
-3. **Desktop owner** — [P3](plans/lead/P3-design-team.md) follows verified P2. Review the design and roster separately before linking a plan. [P4](plans/lead/P4-continuity.md) adds thread history, routing and worker questions to that linked conversation.
+**P3 Core · 2026-12-17.** The working changes on `codex/lead-readiness` after `6651d70c` prevent a recommendation from presenting obsolete grants if another window changes the preset during the Lead call. The existing [failure shape](LEAD-DISCOVERY.md#changes-during-team-review) preserves design approval and clears the preview. The CLI sandbox reproduced the stale model before the fix and verified the new behavior. There is no RPC or schema change.
+
+The [five new tests](tests/e2e/design_review.rs) passed. The full `cargo test --locked --offline --release -j 3 -- --test-threads=2` run in `native/` passed 260 tests including 68 E2E tests. Six opt-in checks were ignored. Formatting, release Clippy with warnings denied and all 13 Python checker tests passed.
+
+With the P3 release binary (SHA-256 prefix `9d10d0713636`) and OmniKit `c549c375`, `--require-p2` passed 62 tests and matched all ten scenarios. The same package with `--require-p3` passed the same cases and correctly failed validation for exactly the two missing P3 suites. The P3 desktop contract remains open.
+
+1. **Desktop owner** — implement the [P3 plan](plans/lead/P3-design-team.md) from the P2 client. Add `OmniCoreTests.RustDesignReviewTests` and `OmniUITests.RustTeamWindowTests`. Review the proposed design and team separately. Attach the one run returned by `v1.design_start_plan`. Preserve ordinary New Run.
+2. **Core owner** — repeat the [shared checks](plans/lead/README.md#shared-checks) with `--require-p3` on the desktop revision containing both suites. Verify all six Lead suites and the ten historical scenarios.
+3. **Desktop owner** — [P4](plans/lead/P4-continuity.md) follows a verified P3 link. It adds thread history, routing and worker questions to the linked conversation.
 4. **Both owners** — [P5](plans/lead/P5-e2e.md) starts with CLI verification on one integrated pair. The desktop owner verifies the app offline. Any new live run needs separate approval. No acceptance, merge, publication or release follows automatically.
 
 Use [Graphify](../GRAPHIFY.md) in the intended worktree. Start with `scripts/graphify check` and `scripts/graphify explain v1.team_propose` here. On the UI branch use `scripts/graphify def retryRun`. Its client references cannot prove runtime support. Record each phase's revisions, commands, results, unresolved cases and next owner here.

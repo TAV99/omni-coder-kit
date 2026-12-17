@@ -1,6 +1,6 @@
 # Lead Discovery, Design Review and Dynamic Team Assembly
 
-**Rust Core and CLI · codex/lead-design**. This path is opt-in. Existing jobs and desktop New Run remain available. The P15C candidate at `289f5ca` lacks these methods. The desktop controls described below still need a separate UI implementation.
+**Rust Core and CLI · codex/lead-design**. This path is opt-in. Existing jobs and desktop New Run remain available. The P15C candidate at `289f5ca` lacks these methods. The [desktop plan](plans/lead/P3-design-team.md) follows the P2 conversation client.
 
 See [thread continuity, routing and worker dialogue](LEAD-CONTINUITY.md) for the extended IPC, opt-in features, CLI examples and follow-up desktop work.
 
@@ -79,14 +79,20 @@ Each method below has the `v1.` prefix. Negotiate the exact names from `health.m
 | `design_propose` | Common fields | Asynchronous Lead design request after a completed exchange and no outstanding question. |
 | `design_edit` | Common fields and `design` with the three strings shown above | Synchronous local proposal under the same prerequisites. A new digest requires fresh review. |
 | `design_decide` | Common fields and `digest, decision` | Approve or reject the current design with `approve` or `reject`. A rejection clears the active proposal. History retains the prior content. |
-| `team_propose` | Common fields and `preset, test` with optional `workers` and `worker_questions` | Omitted workers request one Lead recommendation. An explicit nonempty worker array resolves locally. The server retains preset order and drops inactive fallback workers. |
+| `team_propose` | Common fields and `preset, test` with optional `workers`, `worker_questions` and `execution_policy` | Omitted workers request one Lead recommendation. An explicit nonempty worker array resolves locally. The server retains preset order and drops inactive fallback workers. |
 | `design_start_plan` | Common fields and the exact assembly `digest` | Returns the existing start shape `{id, replayed}`. The run and its thread link commit together. A conflicting key or stale preview cannot create a second run. |
 
 Mutations other than start and cancel return `{thread, version, replayed}`. A receipt confirms acceptance. Read the corresponding entry to determine success. Replaying an identical mutation returns its original receipt even when the thread has advanced. Changed input under the same key fails. A stale version or another pending turn prevents new actions.
 
 `discovery_read` returns `thread, project, provider, model, version, pending, has_chat, questions, design, approved, assembly, run_id, entries, next_before, title, archived, origin, runs`. Each entry has `version, op, input, output, state, at, run_id`. A pending version changes state in place. Re-read that version until terminal even when the version number stays unchanged. State is `pending`, `done`, `cancelled`, `failed` or `interrupted`. Failed output contains a safe `reason` such as `auth_required`, `quota` or `invalid_proposal`. A failed answer leaves the outstanding question available. An interrupted turn never resumes automatically.
 
-A completed chat output has `reply` and nullable `questions`. A design has `goal, approach, acceptance, digest`. Assembly has `preset, preset_digest, test, team, reason, goal, digest` and the optional `worker_questions` flag. Its team uses existing v1 Agent fields. Its goal is the exact shared goal with design and acceptance sections. A later discussion or design can start another cycle. Historical run links remain in the corresponding start entries. Follow a run by ID using `snapshot`, `conversation`, `agents` and the existing controls.
+A completed chat output has `reply` and nullable `questions`. A design has `goal, approach, acceptance, digest`. Assembly has `preset, preset_digest, test, team, reason, goal, digest` and optional `worker_questions` and [`execution_policy`](LEAD-EXECUTION.md) fields. Its team uses existing v1 Agent fields. Its goal is the exact shared goal with design and acceptance sections. A later discussion or design can start another cycle. Historical run links remain in the corresponding start entries. Follow a run by ID using `snapshot`, `conversation`, `agents` and the existing controls.
+
+### Changes during team review
+
+A recommendation takes one Lead turn. Core compares the full saved preset with the one used for that turn before publishing the preview. If they differ, the same version settles as `failed` with `reason: "invalid_proposal"`. The approved design remains available. Both `assembly` and `run_id` are null. Replaying the original request only recovers its receipt.
+
+This reason also covers invalid provider output. Refresh the thread and preset, then let the user select workers locally or explicitly request another recommendation with a fresh key. A later preset change after preview still blocks `design_start_plan` until the reviewed digest matches the current preset. Recheck the actual server state before enabling start.
 
 ## Trust boundaries and limits
 

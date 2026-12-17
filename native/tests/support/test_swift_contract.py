@@ -67,12 +67,18 @@ class ContractTests(unittest.TestCase):
         for name in ["memory", "delivery", "quota"]:
             self.assertIn(name, errors)
 
-    lead_cases = {
+    p2_cases = {
         "RustRetryPolicyTests": "OmniCoreTests",
         "RustExecutionTests": "OmniCoreTests",
         "RustDiscoveryTests": "OmniCoreTests",
         "RustDiscoveryWindowTests": "OmniUITests",
     }
+
+    p3_cases = {
+        "RustDesignReviewTests": "OmniCoreTests",
+        "RustTeamWindowTests": "OmniUITests",
+    }
+    lead_cases = {**p2_cases, **p3_cases}
 
     def test_lead_suites_only_required_in_kits_that_supply_them(self):
         self.assertEqual(self.check(), [])
@@ -104,8 +110,9 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(counts["RustDiscoveryWindowTests"], 0)
         self.assertEqual(counts["RustDiscoveryTests"], 1)
 
-    def test_discovery_issue_fails_even_with_a_passing_sibling(self):
-        for group in ("OmniCoreTests.RustDiscoveryTests", "OmniUITests.RustDiscoveryWindowTests"):
+    def test_lead_issue_fails_even_with_a_passing_sibling(self):
+        for name, module in self.lead_cases.items():
+            group = f"{module}.{name}"
             self.add(group, "passing")
             for issue in ("skipped", "failure", "error"):
                 with self.subTest(group=group, issue=issue):
@@ -118,10 +125,10 @@ class ContractTests(unittest.TestCase):
         self.check()
         errors, _, _, _ = check_cases(self.root, require_p2=True)
         self.assertEqual(len(errors), 4)
-        for name, module in self.lead_cases.items():
+        for name, module in self.p2_cases.items():
             self.assertIn(f"Missing passing suite {module}.{name}", errors)
         ui = ET.Element("testsuite")
-        for name, module in self.lead_cases.items():
+        for name, module in self.p2_cases.items():
             row = self.add(module + "." + name, "throughRust")
             if module == "OmniUITests":
                 self.suite.remove(row)
@@ -133,29 +140,53 @@ class ContractTests(unittest.TestCase):
         errors, matched, _, counts = check_cases(self.root, require_p2=True)
         self.assertEqual(errors, [])
         self.assertEqual(matched, len(SCENARIOS))
-        self.assertEqual(counts, dict.fromkeys(self.lead_cases, 1))
+        self.assertEqual(counts, {**dict.fromkeys(self.p2_cases, 1), **dict.fromkeys(self.p3_cases, 0)})
+
+    def results(self, *flags):
+        return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("swift_contract.py")),
+                               "results", str(self.root), str(self.root), *flags],
+                              capture_output=True, text=True, check=False)
 
     def test_p2_command_rejects_filtered_window_and_reports_both_counts(self):
-        def results(*flags):
-            return subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("swift_contract.py")),
-                                   "results", str(self.root), str(self.root), *flags],
-                                  capture_output=True, text=True, check=False)
-
-        for name, module in self.lead_cases.items():
+        for name, module in self.p2_cases.items():
             if module == "OmniCoreTests":
                 self.add(module + "." + name, "throughRust")
         self.check()
-        self.assertEqual(results().returncode, 0)
-        missing = results("--require-p2")
+        self.assertEqual(self.results().returncode, 0)
+        missing = self.results("--require-p2")
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("Missing passing suite OmniUITests.RustDiscoveryWindowTests", missing.stderr)
         self.add("OmniUITests.RustDiscoveryWindowTests", "throughRust")
         self.check()
-        ok = results("--require-p2")
+        ok = self.results("--require-p2")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for name in self.p2_cases:
+            self.assertIn(f"{name} — 1 passing", ok.stdout)
+        self.assertNotEqual(self.results("--require-p22").returncode, 0)
+
+    def test_p3_requires_both_modules_and_all_prior_lead_suites(self):
+        self.add("OmniCoreTests.RustTeamWindowTests", "wrongModule")
+        self.add("OmniCoreTests.RustDesignReviewTests.Nested", "wrongSuite")
+        self.check()
+        missing = self.results("--require-p3")
+        self.assertEqual(missing.returncode, 1)
+        for name, module in self.lead_cases.items():
+            self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
+        for name, module in self.p2_cases.items():
+            self.add(module + "." + name, "throughRust")
+        self.check()
+        self.assertEqual(self.results("--require-p2").returncode, 0)
+        for name, module in self.p3_cases.items():
+            missing = self.results("--require-p3")
+            self.assertEqual(missing.returncode, 1)
+            self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
+            self.add(module + "." + name, "throughRust")
+            self.check()
+        ok = self.results("--require-p3")
         self.assertEqual(ok.returncode, 0, ok.stderr)
         for name in self.lead_cases:
             self.assertIn(f"{name} — 1 passing", ok.stdout)
-        self.assertNotEqual(results("--require-p22").returncode, 0)
+        self.assertNotEqual(self.results("--require-p2", "--require-p3").returncode, 0)
 
     def test_pinned_compiler_is_mandatory(self):
         (self.root / "package.json").write_text('{"dependencies":{"typescript":"5.9.3"}}')

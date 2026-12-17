@@ -38,7 +38,7 @@ With desktop `3b47c51c`, a quota reset test timed out during a concurrent Rust r
 
 ### Desktop contract evidence · 2026-12-16
 
-An isolated copy of `agy/lead-execution-ui` at `3b47c51c` plus 14 working files passed `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"` twice with the release service. Both runs matched 10/10 scenarios across 62 passing tests. Separately, `swift test --skip-build` without the contract environment reported 216 passes and 54 skips. These totals overlap. SHA-256 prefixes identify the service (`02abe990cac3`), `RustDiscoveryTests.swift` (`811b2812f541`) and `RustDiscoveryWindowTests.swift` (`a4af117550f9`). This is interim CLI evidence. Repeat the check on the final desktop revision. The desktop owner still needs to inspect keyboard behavior, focus, privacy and the retry pane in the app.
+An isolated copy of `agy/lead-execution-ui` at `3b47c51c` plus 14 working files passed `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p2 "$kit"` twice with the release service. Both runs matched 10/10 scenarios across 62 passing tests. Separately, `swift test --skip-build` without the contract environment reported 216 passes and 54 skips. These totals overlap. SHA-256 prefixes identify the service (`02abe990cac3`), `RustDiscoveryTests.swift` (`811b2812f541`) and `RustDiscoveryWindowTests.swift` (`a4af117550f9`). The final P2 desktop commit `c549c375` matched those sources and tests. With Core `6651d70c`, the same command passed all 62 tests and matched ten scenarios. The desktop owner still needs to inspect keyboard behavior, focus, privacy and the retry pane in the app.
 
 | Coverage | Passing cases | Observed behavior |
 | --- | ---: | --- |

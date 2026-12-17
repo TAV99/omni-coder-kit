@@ -39,7 +39,7 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 
 [Product design](plans/lead-design-and-delegation.md) and [CLI, contract and SwiftUI handoff](LEAD-DISCOVERY.md) cover the development branch based on `289f5ca`. Keep this work separate from the P15C retest and P16 release decision.
 
-[Lead P0–P5 implementation handoff](plans/lead/README.md) · 2026-12-16. These labels apply only to the Lead workflow. D/E/F were verified on a combined development build. Three signed-in CLI runs reached the human decision. The [handoff](HANDOFF.md) records the evidence and limits.
+[Lead P0–P5 implementation handoff](plans/lead/README.md) · 2026-12-17. These labels apply only to the Lead workflow. D/E/F were verified on a combined development build. Three signed-in CLI runs reached the human decision. The [handoff](HANDOFF.md) records the evidence and limits.
 
 [Offline preparation for P2–P4](plans/lead/READINESS.md) is isolated on `codex/lead-readiness` from P1 at `cc4dcba`. Use the 18-method sample set for client decoding and the five CLI scenarios for interactive checks. The desktop phases retain their existing entry criteria.
 
@@ -47,8 +47,8 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | --- | --- |
 | [P0 · Preserve retry settings](plans/lead/P0-retry.md) | Verified offline on desktop `3b47c51c` with Core `7c2129a3`. Inspect the retry pane and shortcut at the next desktop walkthrough. |
 | [P1 · Cross-workflow contracts](plans/lead/P1-contract.md) | Verified on the same pair. All ten scenarios matched, including delivery. The 52 contract tests include seven P0 and six D/E/F tests. |
-| [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | Core regressions passed. The interim desktop build passed 62 CLI contracts, including ten discovery cases. Require both discovery suites on the final client and check keyboard interaction before closing P2. |
-| [P3 · Design and team](plans/lead/P3-design-team.md) | Planned after P1 and P2. Desktop owner wires separate review decisions. |
+| [P2 · Pre-run conversation](plans/lead/P2-discovery.md) | Core `6651d70c` and OmniKit `c549c375` passed 62 CLI contracts including ten discovery cases. Keyboard and accessibility walkthrough pending. |
+| [P3 · Design and team](plans/lead/P3-design-team.md) | Core rechecks pending recommendations against the current preset. Five offline regressions passed. Desktop owner wires separate decisions and runs both new suites with `--require-p3`. |
 | [P4 · Thread continuity](plans/lead/P4-continuity.md) | Planned after P3. Desktop owner connects A/B/C. |
 | [P5 · End-to-end verification](plans/lead/P5-e2e.md) | Planned after P0–P4. Core and desktop owners verify offline first. Live pending separate approval. |
 

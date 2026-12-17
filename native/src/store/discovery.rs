@@ -821,6 +821,11 @@ impl Store {
             ("cancelled", Value::Null, None)
         } else if let Ok(raw) = reply {
             let parsed = self.discovery_thread(turn.thread).and_then(|mut t| {
+                // A preset can change while the CLI is working outside the store lock.
+                // Never present a recommendation against superseded grants for review.
+                if let Kind::Team(pool) = &turn.kind {
+                    ensure!(self.team(&pool.preset)? == pool.team, "Preset changed");
+                }
                 let output = turn.parse(&mut t, raw)?;
                 Ok((output, t.snapshot))
             });

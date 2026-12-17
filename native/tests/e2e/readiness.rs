@@ -40,6 +40,9 @@ fn frame(f: &Fixture, request: &Value) -> Value {
 #[path = "contracts.rs"]
 mod contracts;
 
+#[path = "design_review.rs"]
+mod design_review;
+
 fn race(f: &Fixture, method: &str, requests: Vec<Value>) -> Vec<anyhow::Result<Value>> {
     let ready = std::sync::Barrier::new(requests.len());
     std::thread::scope(|scope| {

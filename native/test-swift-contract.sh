@@ -2,14 +2,13 @@
 # The Swift and Rust source trees may be in separate Git worktrees.
 set -euo pipefail
 native=$(cd "$(dirname "$0")" && pwd -P)
-require_p2=false
-if [[ ${1:-} == --require-p2 ]]; then
-    require_p2=true
-    shift
-fi
+phase=
+case "${1:-}" in
+    --require-p2|--require-p3) phase=$1; shift ;;
+esac
 kit=${1:-"$native/../apps/macos/OmniKit"}
 if [[ $# -gt 1 || $kit == -* || ! -f "$kit/Tests/OmniCoreTests/RustContractTests.swift" ]]; then
-    echo 'Usage: bash native/test-swift-contract.sh [--require-p2] [/path/to/apps/macos/OmniKit]' >&2
+    echo 'Usage: bash native/test-swift-contract.sh [--require-p2|--require-p3] [/path/to/apps/macos/OmniKit]' >&2
     exit 2
 fi
 kit=$(cd "$kit" && pwd -P)
@@ -70,7 +69,7 @@ swift test --skip-build --filter 'IPCContractTests|Rust[A-Za-z]+Tests' --skip "$
     --xunit-output "$scratch/results.xml"
 /usr/bin/python3 -B "$check" restored "$core"
 set -- results "$scratch" "$kit"
-if [[ $require_p2 == true ]]; then
-    set -- "$@" --require-p2
+if [[ -n $phase ]]; then
+    set -- "$@" "$phase"
 fi
 /usr/bin/python3 -B "$check" "$@"
