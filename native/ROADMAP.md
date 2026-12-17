@@ -43,6 +43,8 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 
 [Offline preparation for P2–P4](plans/lead/READINESS.md) is isolated on `codex/lead-readiness` from P1 at `cc4dcba`. Use the 18-method sample set for client decoding and the five CLI scenarios for interactive checks. The desktop phases retain their existing entry criteria.
 
+**Parallel Core work on `codex/lead-hardening`.** The [A–F audit](plans/lead/HARDENING.md), [G–J checkpoint and context fixes](plans/lead/HARDENING-FIX.md) and [K–P regression and integration checks](plans/lead/HARDENING-KP.md) use dedicated CLI fixtures. The next integration step is to compare the desktop revision with these Core changes, rerun P5A and verify the affected P5B rows on a new candidate. P5B results stay attached to their measured binaries.
+
 | Lead phase | Status and next owner |
 | --- | --- |
 | [P0 · Preserve retry settings](plans/lead/P0-retry.md) | Verified offline on desktop `3b47c51c` with Core `7c2129a3`. Inspect the retry pane and shortcut at the next desktop walkthrough. |

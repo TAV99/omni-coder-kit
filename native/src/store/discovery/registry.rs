@@ -264,6 +264,29 @@ mod tests {
     }
 
     #[test]
+    fn m_reset_expires_the_block_without_inventing_a_provider_response() {
+        let mut history = History {
+            events: vec![(
+                "quota_observed".into(),
+                json!({"provider":"codex","observed_at":80,"reset_at":120}),
+                80,
+            )],
+            installed: HashSet::from(["codex"]),
+            now: 119,
+        };
+        assert_eq!(
+            history.target("codex", "m").blocked,
+            Some("quota_until_reset")
+        );
+        history.now = 120;
+        let target = history.target("codex", "m");
+        assert_eq!(target.blocked, None);
+        assert_eq!(target.auth_evidence, "unknown");
+        assert_eq!(target.responses, 0);
+        assert!(target.quota.is_some());
+    }
+
+    #[test]
     fn auth_and_quota_are_provider_wide_but_model_rejections_are_local() {
         let event = |model: &str, outcome: &str, skipped: bool| {
             (

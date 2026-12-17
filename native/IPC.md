@@ -642,6 +642,8 @@ active means the run has a positive policy and is running or paused. It does not
 
 Core accepts future resets_at Unix seconds or retry_after_seconds only from the allowlisted structured quota error envelopes documented in [P11](P11.md). Unknown or malformed deadlines remain null. Text-only quota detection suppresses exhausted routes without creating a timer. A quoted model response, authentication error or version probe cannot authorize waiting.
 
+A rejected CLI sign-in takes precedence over quota wording in a Claude error result. A worker probe that encounters a sign-in rejection fails the wait and reports `auth_required` on the run. Route replay requires the persisted quota claim to match its original wait payload. A new wait ID cannot grant a second retry for the same provider in the run.
+
 Journal events are quota_policy_changed, quota_observed, quota_wait_started, quota_retry_claimed and quota_wait_ended. Persist a claim before clearing the applicable exhaustion marker or dispatching. Route and graph replay consume that claim. Complete siblings are retained. Only one pending required turn probes a provider. A failed probe restores exhaustion. Existing worker revision and correction budgets remain unchanged.
 
 Authorized alternatives take priority. Forced manual worker recovery stays manual. Worker waiting is supported in coordinated graphs. Required Lead and reviewer turns may wait on their final permitted route in either execution mode. Chat, tools, publishing and paid API calls are excluded. A second quota result returns to normal recovery. No earlier route is revisited automatically.

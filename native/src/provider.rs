@@ -363,7 +363,7 @@ pub(crate) fn quota_error(message: &str) -> bool {
 
 /// Claude reports an expired or revoked sign-in as an API error in its JSON result,
 /// even while `claude auth status` still says it is logged in.
-fn sign_in_rejected(v: &Value) -> bool {
+pub(crate) fn sign_in_rejected(v: &Value) -> bool {
     v["api_error_status"] == 401
         || v["result"]
             .as_str()
@@ -376,11 +376,11 @@ pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
     }
     if provider == "claude" {
         let v: Value = serde_json::from_str(text)?;
-        if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
-            bail!("Claude CLI usage limit reached. Check the account reset time")
-        }
         if v["is_error"] == true && sign_in_rejected(&v) {
             bail!("Check CLI sign-in")
+        }
+        if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
+            bail!("Claude CLI usage limit reached. Check the account reset time")
         }
         ensure!(v["is_error"] == false, "Claude failed the turn");
         return value_text(&v["result"]);
@@ -718,6 +718,21 @@ mod tests {
             .to_string();
         assert!(message.contains("sign-in"));
         assert!(!message.contains("PRIVATE"));
+    }
+
+    #[test]
+    fn m_claude_auth_rejection_takes_precedence_over_quota_words() {
+        let reply = r#"{"type":"result","is_error":true,"api_error_status":401,"result":"Sign in to check usage limits"}"#;
+        let conflicting = r#"{"type":"result","is_error":true,"api_error_status":401,"error":{"type":"rate_limit_error","retry_after_seconds":5},"result":"PRIVATE"}"#;
+        for body in [reply, conflicting] {
+            let error = cli_reply("claude", body).unwrap_err();
+            assert_eq!(crate::routes::failure(&error.to_string()), "auth_required");
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", &format!("printf '%s' '{body}'; exit 1")]);
+            let error =
+                execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(2)).unwrap_err();
+            assert_eq!(error.to_string(), "Check CLI sign-in");
+        }
     }
 
     #[test]

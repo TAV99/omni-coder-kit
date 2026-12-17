@@ -59,15 +59,7 @@ impl Graph {
                     .err()
                     .context("Missing retry error")?
                     .to_string();
-                let reason = if error == WORKSPACE_FAILURE {
-                    "workspace_failed"
-                } else if error.ends_with(crate::usage::LIMIT) {
-                    "worker_context_limit"
-                } else if crate::provider::quota_error(&error) {
-                    "quota"
-                } else {
-                    "worker_error"
-                };
+                let reason = task_failure(&error);
                 r.event(
                     &executor.name,
                     "task_failed",

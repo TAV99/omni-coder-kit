@@ -9,7 +9,17 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = "readiness::hardening::a_long_transcripts"
+# Digest of the three Lead and ten P15 wire fixtures at 221bc0ad.
+BASELINE = "bd9ef3083a7e39ec1ac396715cc465a6c5eab72241fa86716892a080cb358eaa"
+PROFILES = {"readiness::hardening::a_long_transcripts", "readiness::hardening::n_long_sessions"}
+PROFILE_ROWS = {("search", 200), ("search", 2000), ("sessions", 5000), ("sessions", 20000)}
+ROUTING = {
+    "provider::tests::m_claude_auth_rejection_takes_precedence_over_quota_words",
+    "routes::tests::m_exhausted_routes_stop_across_roles_without_repeating_calls",
+    "routes::tests::m_replay_binds_quota_waits_to_the_exhausted_provider_and_one_retry",
+    "store::discovery::registry::tests::m_reset_expires_the_block_without_inventing_a_provider_response",
+}
+QUOTA = {"p11_quota_pause_disable_restart", "p11_quota_resume_workers_and_roles"}
 EXCLUDED = {"readiness::continuity::profile_thread_library", "readiness::developer_sandbox"}
 REQUIRED = {
     "readiness::hardening::b_replacement_budget_and_cancel",
@@ -26,11 +36,28 @@ REQUIRED = {
     "readiness::journey::from_discovery_to_human_decision",
     "readiness::contracts::lead_wire_contracts",
     "execution::execution_retry_reuses_completed_work_only_with_the_reviewed_policy",
-    "p15_fixture_isolation", "p15_recover", "p15_delivery",
+    "readiness::coordination::k_four_workers_restart_mid_replan_and_retry_once",
+    "readiness::coordination::k_cancel_races_worker_answer_and_stops_replacements",
+    "execution::l_staged_checkpoint_survives_interruptions_before_and_during_republication",
+    "execution::l_recovery_rejects_missing_or_changed_republished_evidence",
+    "execution::l_missing_prerequisite_reruns_descendants_but_keeps_independent_output",
+    "execution::l_dialogue_retry_invalidates_sibling_on_permission_model_or_skill_change",
+    "readiness::coordination::m_quota_probe_preserves_sign_in_failure_and_completed_sibling",
+    "discovery::m_specialties_require_exact_write_grants_and_atomic_selection",
+    "discovery::registry_routes_around_known_resets_and_rejected_sign_in",
+    "readiness::coordination::o_unsafe_lead_revisions_require_complete_scoped_human_choices",
+    "readiness::coordination::o_lead_split_waits_for_review_and_keeps_original_graph_on_rejection",
+    "worker_dialogue_lead_quote_requires_valid_evidence_and_peer_confirmation",
+    "p15_fixture_isolation", "p15_compatibility", "p15_conversation", "p15_delivery", "p15_graph",
+    "p15_memory", "p15_parallel", "p15_quota", "p15_recover", "p15_streaming", "p15_tools",
 }
 TIMES = {"p50_us": int, "p95_us": int}
 WORKER = {"input_bytes": int, "estimated_tokens": int, "removed": int}
 SCHEMA = {
+    "sessions": {"steps": int, "projects": int, "threads": int, "samples": int,
+                 "unicode_hit": TIMES, "unicode_miss": TIMES, "timeline": TIMES,
+                 "history": TIMES, "replay": TIMES, "history_pairs": int,
+                 "history_bytes": int, "estimated_tokens": int},
     "search": {"steps": int, "serial_hit": TIMES, "serial_miss": TIMES,
                "concurrent_miss": TIMES, "slower_writer": TIMES},
     "replan": {"exhausted_runs": int, "cancelled_runs": int, "revisions": int,
@@ -70,7 +97,7 @@ def parse(text, required, expected, ignored=frozenset()):
             "metrics": SCHEMA[case],
         }):
             raise ValueError("invalid measurements")
-        key = (case, row["metrics"]["steps"]) if case == "search" else case
+        key = (case, row["metrics"]["steps"]) if case in {"search", "sessions"} else case
         if key in seen:
             raise ValueError("duplicate receipt")
         seen.add(key)
@@ -80,12 +107,22 @@ def parse(text, required, expected, ignored=frozenset()):
     return len(names), rows
 
 
-def cargo(args, required, expected, ignored=frozenset()):
+def contract_digest(root):
+    digest = hashlib.sha256()
+    for path in sorted(p for d in ("lead", "scenarios") for p in (root / "tests" / d).glob("*.json")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    if digest.hexdigest() != BASELINE:
+        raise ValueError("wire fixtures differ from the P5 baseline")
+    return digest.hexdigest()
+
+
+def cargo(target, args, required, expected=frozenset(), ignored=frozenset()):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OMNI_", "RUST_TEST_"))}
     proc = subprocess.run([
         "cargo", "test", "--release", "--locked", "--offline", "--target-dir", str(ROOT / "target"),
-        "-j", "2", "--test", "e2e", "--", "--test-threads=1", "--show-output", *args,
+        "-j", "2", *target, "--", "--test-threads=1", "--show-output", *args,
     ], cwd=ROOT, env=env, capture_output=True, text=True)
     if proc.returncode:
         failed = re.findall(r"^test ([a-zA-Z0-9_:]+) \.\.\. FAILED$", proc.stdout, re.M)
@@ -103,22 +140,31 @@ def main():
     if len(sys.argv) != 1 or sys.platform != "darwin":
         sys.exit("Usage on macOS: bash native/test-lead-reliability.sh")
     start = time.monotonic()
-    stage = "profile"
+    stage = "contracts"
     try:
-        count, rows = cargo(["--ignored", "--exact", PROFILE], {PROFILE},
-                            {("search", 200), ("search", 2000)})
+        fixtures = contract_digest(ROOT)
+        stage = "routing"
+        routing, _ = cargo(["--lib"], ["--exact", *sorted(ROUTING)], ROUTING)
+        stage = "quota"
+        quota, _ = cargo(["--test", "lifecycle"], ["--exact", *sorted(QUOTA)], QUOTA)
         binary = digest()
+        stage = "profile"
+        count, rows = cargo(["--test", "e2e"], ["--ignored", "--exact", *sorted(PROFILES)],
+                            PROFILES, PROFILE_ROWS)
         stage = "regression"
-        passed, cases = cargo([], REQUIRED, SCHEMA.keys() - {"search"}, EXCLUDED | {PROFILE})
-        if binary != digest():
-            raise ValueError("Core changed")
+        passed, cases = cargo(["--test", "e2e"], [], REQUIRED,
+                              SCHEMA.keys() - {"search", "sessions"}, EXCLUDED | PROFILES)
+        if binary != digest() or fixtures != contract_digest(ROOT):
+            raise ValueError("inputs changed")
     except (ValueError, OSError, TypeError, KeyError, AttributeError):
         print(json.dumps({"status": "failed", "stage": stage}))
         sys.exit(1)
     rows.extend(cases)
     print(json.dumps({
-        "status": "passed", "scope": "offline_core_e2e", "core_sha256": binary,
-        "tests_passed": count + passed, "tests_failed": 0, "excluded": sorted(EXCLUDED),
+        "status": "passed", "scope": "offline_core", "core_sha256": binary,
+        "contracts_sha256": fixtures,
+        "by_suite": {"routing": routing, "quota": quota, "profiles": count, "e2e": passed},
+        "tests_passed": routing + quota + count + passed, "tests_failed": 0, "excluded": sorted(EXCLUDED),
         "elapsed_ms": round(1000 * (time.monotonic() - start)),
         "probe_cli_calls": sum(row["cli_calls"] for row in rows),
         "probes": rows,

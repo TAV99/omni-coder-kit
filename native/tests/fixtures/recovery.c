@@ -44,7 +44,10 @@ static int structural(const char *prompt,const char *exe) {
     } else if (strstr(prompt,"Judge this candidate")) {
         const char *schema=strstr(prompt,"Use only these tasks");
         if (!schema || !strstr(prompt,"passed count 1")) return 21;
-        if (strstr(prompt,"p13-split") || strstr(prompt,"p13-auto")) {
+        if (strstr(prompt,"p13-auto-reject")) {
+            if (!strstr(schema,"\"id\":\"b\"") || strstr(schema,"\"id\":\"b2\"")) return 22;
+            reply("{\"verdict\":\"APPROVE\",\"notes\":\"original checked\"}",1);
+        } else if (strstr(prompt,"p13-split") || strstr(prompt,"p13-auto")) {
             if (!strstr(schema,"\"id\":\"b2\"") || strstr(schema,"\"id\":\"b\"")) return 22;
             reply("{\"verdict\":\"APPROVE\",\"notes\":\"split checked\",\"findings\":[{\"id\":\"tip\",\"task_id\":\"b2\",\"severity\":\"suggestion\",\"title\":\"Tip\",\"suggestion\":\"OK\",\"path\":\"d.js\"}]}",1);
         } else {
@@ -243,6 +246,9 @@ int main(int argc, char **argv) {
         if (strstr(argv[0],"agy")) {
             if(worker_reset && time(NULL)<reset) {
                 printf("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":{\"code\":\"RESOURCE_EXHAUSTED\",\"resets_at\":%lld}}}\n",reset);
+            } else if (worker_reset && strstr(prompt,"auth-after-reset")) {
+                fputs("Authentication required PRIVATE_FIXTURE_MARKER\n",stderr);
+                return 1;
             } else {
                 reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",2);
             }

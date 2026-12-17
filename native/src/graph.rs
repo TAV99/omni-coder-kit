@@ -327,6 +327,29 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
     }
 }
 
+// Initial attempts and post-reset probes must report the same failure to the Lead.
+fn task_failure(message: &str) -> &'static str {
+    if message == "Task cancelled" {
+        "cancelled"
+    } else if message == "Turn stopped" {
+        "stopped"
+    } else if crate::provider::quota_error(message) {
+        "quota"
+    } else if message == WORKSPACE_FAILURE {
+        "workspace_failed"
+    } else if message.ends_with(crate::usage::LIMIT) {
+        "worker_context_limit"
+    } else if message == "Invalid worker output" {
+        "invalid_output"
+    } else if message.ends_with("Provider timed out") {
+        "timeout"
+    } else if message.ends_with("Check CLI sign-in") {
+        "auth_required"
+    } else {
+        "worker_error"
+    }
+}
+
 pub struct Merged {
     pub originals: HashMap<String, String>,
     pub proposals: HashMap<String, String>,
@@ -426,26 +449,10 @@ impl Graph {
                 active(r.cancel)?;
                 if let Err(e) = outcome {
                     let message = e.to_string();
-                    let reason = if message == "Task cancelled" {
-                        "cancelled"
-                    } else if message == "Turn stopped" {
-                        "stopped"
-                    } else if crate::provider::quota_error(&message) {
+                    let reason = task_failure(&message);
+                    if reason == "quota" {
                         exhausted.push(executor.provider.clone());
-                        "quota"
-                    } else if message == WORKSPACE_FAILURE {
-                        "workspace_failed"
-                    } else if message.ends_with(crate::usage::LIMIT) {
-                        "worker_context_limit"
-                    } else if message == "Invalid worker output" {
-                        "invalid_output"
-                    } else if message.ends_with("Provider timed out") {
-                        "timeout"
-                    } else if message.ends_with("Check CLI sign-in") {
-                        "auth_required"
-                    } else {
-                        "worker_error"
-                    };
+                    }
                     r.event(
                         &executor.name,
                         "task_failed",

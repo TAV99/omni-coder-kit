@@ -220,7 +220,8 @@ struct ProviderActivity {
 #[derive(Default)]
 pub(crate) struct RouteReplay {
     quota_limit: u64,
-    quota_waits: HashSet<String>,
+    quota_waits: HashMap<String, Value>,
+    seen_waits: HashSet<String>,
     quota_claimed: HashSet<String>,
     positions: HashMap<String, usize>,
     last: HashMap<String, String>,
@@ -260,28 +261,43 @@ impl RouteReplay {
                         self.quota_limit > 0 && v["reset_at"].as_i64().is_some(),
                         "Unapproved quota wait"
                     );
+                    let id = v["wait_id"].as_str().context("Missing wait")?;
                     ensure!(
-                        self.quota_waits
-                            .insert(v["wait_id"].as_str().context("Missing wait")?.into()),
-                        "Duplicate wait"
+                        self.exhausted.contains(p)
+                            && !self.quota_claimed.contains(p)
+                            && !self.quota_waits.values().any(|wait| wait["provider"] == p)
+                            && !id.is_empty()
+                            && self.seen_waits.insert(id.into()),
+                        "Invalid or duplicate quota wait"
                     );
+                    self.quota_waits.insert(id.into(), v);
                 }
                 "quota_retry_claimed" => {
                     let id = v["wait_id"].as_str().context("Missing wait")?;
+                    // The live quota manager allows one retry per provider across all roles.
                     ensure!(
-                        self.quota_waits.contains(id)
-                            && self.quota_claimed.insert(id.into())
-                            && self.exhausted.contains(p),
+                        self.quota_waits.get(id) == Some(&v)
+                            && self.exhausted.contains(p)
+                            && self.quota_claimed.insert(p.into()),
                         "Invalid quota retry claim"
                     );
                     self.exhausted.remove(p);
                 }
                 "quota_wait_ended" => {
+                    let id = v["wait_id"].as_str().context("Missing wait")?;
                     ensure!(
                         self.quota_waits
-                            .remove(v["wait_id"].as_str().context("Missing wait")?),
-                        "Unknown quota wait"
+                            .get(id)
+                            .is_some_and(|wait| wait["provider"] == p)
+                            && match v["state"].as_str() {
+                                // A pause or policy change may abort before or after the claim.
+                                Some("aborted") => true,
+                                Some("resumed" | "failed") => self.quota_claimed.contains(p),
+                                _ => false,
+                            },
+                        "Invalid quota wait completion"
                     );
+                    self.quota_waits.remove(id);
                     if matches!(v["state"].as_str(), Some("failed" | "aborted")) {
                         self.exhausted.insert(p.into());
                     }
@@ -500,6 +516,97 @@ mod tests {
                 if scenario == "exhaust" { 3 } else { 1 }
             );
         }
+    }
+
+    #[test]
+    fn m_exhausted_routes_stop_across_roles_without_repeating_calls() -> Result<()> {
+        let team = team();
+        let routes = Routes::default();
+        let calls = Mutex::new(vec![]);
+        let events = Log::default();
+        for agent in [&team[0], &team[3], &team[0]] {
+            let result = routes.invoke_required(
+                agent,
+                "input",
+                "plan",
+                &|_, a, k, m| events.lock().unwrap().push((a.into(), k.into(), m.into())),
+                &AtomicBool::new(false),
+                &|a, _| {
+                    calls.lock().unwrap().push(a.provider.clone());
+                    bail!("CLI usage limit reached")
+                },
+            );
+            assert_eq!(failure(&result.unwrap_err().to_string()), "quota");
+        }
+        assert_eq!(calls.into_inner().unwrap(), ["codex", "agy", "claude"]);
+        let mut replay = RouteReplay::default();
+        for (a, k, m) in events.into_inner().unwrap() {
+            replay.record(&team, &a, &k, &m)?;
+        }
+        for provider in ["codex", "agy", "claude"] {
+            let activity = replay.provider(provider);
+            assert_eq!(activity["quota"], "exhausted");
+            assert_eq!(activity["observations"], 1);
+        }
+        for role in ["lead", "reviewer"] {
+            assert_eq!(replay.roles(&team)?[role]["remaining"], 0);
+        }
+        assert!(replay.verify_review(&team).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn m_replay_binds_quota_waits_to_the_exhausted_provider_and_one_retry() -> Result<()> {
+        let team = team();
+        let mut replay = RouteReplay::default();
+        replay.record(
+            &team,
+            "Human",
+            "quota_policy_changed",
+            r#"{"max_wait_seconds":30}"#,
+        )?;
+        for agent in [&team[0], &team[2]] {
+            let obs = json!({"role":agent.role,"provider":agent.provider,"model":agent.model,
+                "index":0,"skipped":false,"outcome":"quota"});
+            replay.record(&team, &agent.name, "cli_observation", &obs.to_string())?;
+        }
+        let mut record =
+            |kind: &str, event: &Value| replay.record(&team, "Core", kind, &event.to_string());
+        let lead = json!({"wait_id":"w1","provider":"codex","role":"lead","task_id":null,
+            "observed_at":100,"reset_at":120,"remaining_retries":1});
+        let end =
+            |id, p, state| json!({"wait_id":id,"provider":p,"state":state,"remaining_retries":0});
+        record("quota_wait_started", &lead)?;
+        for (key, value) in [
+            ("provider", json!("agy")),
+            ("role", json!("reviewer")),
+            ("task_id", json!("b")),
+            ("reset_at", json!(110)),
+        ] {
+            let mut forged = lead.clone();
+            forged[key] = value;
+            assert!(record("quota_retry_claimed", &forged).is_err(), "{key}");
+        }
+        assert!(record("quota_wait_ended", &end("w1", "agy", "failed")).is_err());
+        assert!(record("quota_wait_ended", &end("w1", "codex", "resumed")).is_err());
+        record("quota_retry_claimed", &lead)?;
+        record("quota_wait_ended", &end("w1", "codex", "failed"))?;
+        let mut second = lead.clone();
+        second["wait_id"] = json!("w2");
+        assert!(record("quota_wait_started", &second).is_err());
+        let mut worker = json!({"wait_id":"w1","provider":"agy","role":"worker","task_id":"b",
+            "observed_at":100,"reset_at":120,"remaining_retries":1});
+        assert!(record("quota_wait_started", &worker).is_err());
+        worker["wait_id"] = json!("w2");
+        record("quota_wait_started", &worker)?;
+        record("quota_wait_ended", &end("w2", "agy", "aborted"))?;
+        worker["wait_id"] = json!("w3");
+        record("quota_wait_started", &worker)?;
+        record("quota_retry_claimed", &worker)?;
+        record("quota_wait_ended", &end("w3", "agy", "resumed"))?;
+        assert_eq!(replay.provider("codex")["quota"], "exhausted");
+        assert_eq!(replay.provider("agy")["quota"], "unknown");
+        Ok(())
     }
 
     #[test]

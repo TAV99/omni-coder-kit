@@ -34,7 +34,14 @@ pub(crate) fn classify(provider: &str, text: &str, at: i64) -> Option<Observatio
         };
         let error = match provider {
             "codex" if v["type"] == "turn.failed" || v["type"] == "error" => &v["error"],
-            "claude" if v["type"] == "result" && v["is_error"] == true => &v["error"],
+            // A rejected sign-in cannot be repaired by waiting for a quota reset.
+            "claude"
+                if v["type"] == "result"
+                    && v["is_error"] == true
+                    && !crate::provider::sign_in_rejected(&v) =>
+            {
+                &v["error"]
+            }
             "agy" if v["event"] == "result" && v["result"]["status"] == "FAILED" => {
                 &v["result"]["error"]
             }

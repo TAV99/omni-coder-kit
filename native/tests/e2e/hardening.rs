@@ -52,10 +52,16 @@ fn finish(mut f: Fixture, case: &str, metrics: Value) {
     );
 }
 
-fn percentiles(mut values: Vec<u64>) -> Value {
+fn percentiles(values: Vec<u64>) -> Value {
     assert_eq!(values.len(), 21);
+    nearest_rank(values)
+}
+
+fn nearest_rank(mut values: Vec<u64>) -> Value {
+    assert!(!values.is_empty());
     values.sort_unstable();
-    json!({"p50_us":values[10],"p95_us":values[19]})
+    let at = |p: usize| values[(p * values.len()).div_ceil(100) - 1];
+    json!({"p50_us":at(50),"p95_us":at(95)})
 }
 
 #[test]
@@ -864,4 +870,185 @@ fn j_answered_worker_is_never_reused_on_dialogue_retry() {
     assert_eq!(count(&f.events(child), "task_reused"), 0);
     assert_eq!(count(&f.events(child), "worker_answer"), 0);
     f.cancel(child);
+}
+
+// Stay below the per-thread chat limit. The second project has its own
+// matching message, so a search leaking across projects fails both ways.
+fn seed_sessions(f: &Fixture, threads: &[i64], control: i64) {
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    let body = "Dữ liệu thử nghiệm. ".repeat(16);
+    let large = "ệ".repeat(1333);
+    for &t in threads.iter().chain([&control]) {
+        for version in 1..=200 {
+            let text = match version {
+                1 if t == threads[0] || t == control => "Điều phối API".into(),
+                192 if t == threads[0] => format!("{large} Two modules"),
+                193 if t == threads[0] => format!("{large} private discovery phrase"),
+                194..=200 if t == threads[0] => format!("{large} {version}"),
+                _ => format!("{body} {t}/{version}"),
+            };
+            tx.prepare_cached("INSERT INTO discovery_steps(thread,version,op,key_hash,request_hash,input,output,state)
+                 VALUES (?1,?2,'discovery_send',?2,'synthetic',json_object('text',?3),json_object('reply','ready'),'done')")
+                .unwrap().execute((t,version,text)).unwrap();
+        }
+        tx.execute("UPDATE discovery_threads SET revision=200, snapshot=json_object('has_chat',json('true')) WHERE id=?1",[t]).unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+fn timed_rpc(f: &Fixture, method: &str, params: Value, samples: &mut Vec<u64>) -> Value {
+    let start = Instant::now();
+    let result = f.rpc(method, params);
+    samples.push(start.elapsed().as_micros() as u64);
+    result
+}
+
+// Walk the public timeline forward and the corresponding private history
+// backward, checking every version without retaining the whole transcript.
+fn session_pages(f: &Fixture, t: i64, timeline: &mut Vec<u64>, history: &mut Vec<u64>) {
+    let mut after = 0;
+    let mut through = None;
+    for start in [1, 101] {
+        let page = timed_rpc(
+            f,
+            "thread_timeline",
+            json!({"thread":t,"after":after,"through":through,"limit":100}),
+            timeline,
+        );
+        assert_private_fields_absent(f, &page);
+        let bound = *through.get_or_insert_with(|| page["through"].as_i64().unwrap());
+        assert_eq!(page["through"], bound);
+        let rows = page["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 100);
+        for (version, row) in (start..).zip(rows) {
+            assert_eq!(row["version"], version);
+            let cursor = row["cursor"].as_i64().unwrap();
+            assert!(cursor > after && cursor <= bound);
+            after = cursor;
+        }
+        assert_eq!(page["next_after"], after);
+        assert_eq!(page["has_more"], start == 1);
+    }
+    assert_eq!(through, Some(after));
+    let mut before = None;
+    for last in (1..=20).rev().map(|page| page * 10) {
+        let page = timed_rpc(
+            f,
+            "discovery_read",
+            json!({"thread":t,"before":before,"limit":10}),
+            history,
+        );
+        assert_eq!(page["thread"], t);
+        assert_eq!(page["version"], 200);
+        let rows = page["entries"].as_array().unwrap();
+        assert_eq!(rows.len(), 10);
+        for (version, row) in (last - 9..=last).zip(rows) {
+            assert_eq!(row["version"], version);
+            assert_eq!(row["state"], "done");
+        }
+        before = (last > 10).then_some(last - 9);
+        assert_eq!(page["next_before"], json!(before));
+    }
+}
+
+#[test]
+#[ignore = "offline long-session search, history and replay profile"]
+fn n_long_sessions() {
+    const SAMPLES: usize = 7;
+    for steps in [5000, 20000] {
+        let mut f = Fixture::new();
+        let project = f.home.join("project");
+        let other = f.second_project();
+        f.launch().unwrap();
+        let threads: Vec<_> = (0..steps / 200)
+            .map(|i| open(&f, &format!("session-{i}")))
+            .collect();
+        let control = f.rpc(
+            "discovery_open",
+            json!({"project":other,"provider":"codex","key":"session-0"}),
+        )["thread"]
+            .as_i64()
+            .unwrap();
+        seed_sessions(&f, &threads, control);
+        let t = threads[0];
+        let hits = f.rpc(
+            "discovery_list",
+            json!({"project":other,"query":"điều phối api"}),
+        );
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert_eq!(hits[0]["thread"], control);
+        let mut hit = vec![];
+        let mut miss = vec![];
+        for _ in 0..SAMPLES {
+            let matches = timed_rpc(
+                &f,
+                "discovery_list",
+                json!({"project":project,"query":"ĐIỀU PHỐI api"}),
+                &mut hit,
+            );
+            assert_eq!(matches.as_array().unwrap().len(), 1);
+            assert_eq!(matches[0]["thread"], t);
+            assert_eq!(
+                timed_rpc(
+                    &f,
+                    "discovery_list",
+                    json!({"project":project,"query":"Không có kết quả 🙂"}),
+                    &mut miss
+                ),
+                json!([])
+            );
+        }
+        let mut timeline = vec![];
+        let mut history = vec![];
+        for &id in &threads {
+            session_pages(&f, id, &mut timeline, &mut history);
+        }
+
+        // Fork and chat use the same bounded history builder. Nine large
+        // turns exhaust the byte budget before the 12-pair cap. The double
+        // checks that turn 193 reaches the actual Lead prompt and 192 does not.
+        let fork = f.rpc(
+            "thread_fork",
+            json!({"thread":t,"version":200,"at_version":200,"key":"fork","title":"Continuation"}),
+        );
+        let child = fork["child"].as_i64().unwrap();
+        let seed: String = f
+            .db()
+            .query_row(
+                "SELECT json_extract(snapshot,'$.seed') FROM discovery_threads WHERE id=?1",
+                [child],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let pairs = serde_json::from_str::<Value>(&seed)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len();
+        assert_eq!(pairs, 8);
+        assert!(seed.len() <= 32768);
+        let send = json!({"thread":child,"version":0,"text":"verify-branch","key":"continue"});
+        assert_eq!(f.rpc("discovery_send", send.clone())["replayed"], false);
+        let saved = settled(&f, child);
+        assert_eq!(saved["entries"][0]["output"]["reply"], "Branch verified");
+        restart(&mut f);
+        let mut replay = vec![];
+        for _ in 0..SAMPLES {
+            let receipt = timed_rpc(&f, "discovery_send", send.clone(), &mut replay);
+            assert_eq!(receipt, json!({"thread":child,"version":1,"replayed":true}));
+        }
+        assert_eq!(settled(&f, child), saved);
+        assert_eq!(calls(&f), 1);
+        finish(
+            f,
+            "sessions",
+            json!({
+                "steps":steps,"projects":2,"threads":threads.len()+1,"samples":SAMPLES,
+                "unicode_hit":nearest_rank(hit),"unicode_miss":nearest_rank(miss),
+                "timeline":nearest_rank(timeline),"history":nearest_rank(history),"replay":nearest_rank(replay),
+                "history_pairs":pairs,"history_bytes":seed.len(),"estimated_tokens":seed.len().div_ceil(4)
+            }),
+        );
+    }
 }

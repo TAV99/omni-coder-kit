@@ -451,3 +451,250 @@ fn execution_retry_reuses_completed_work_only_with_the_reviewed_policy() {
     }
     assert_eq!(f.changed_projects(), 0);
 }
+
+fn staged_interruption() -> (Fixture, i64) {
+    let mut f = Fixture::new();
+    f.launch().unwrap();
+    let mut job = f.job("staged", "sum");
+    job["execution_policy"] = json!({"max_parallel":1,"workspace":"git_worktree"});
+    job["manual_recovery"] = json!(true);
+    let id = f.start(job);
+    f.approve(id);
+    assert_eq!(f.gate(id, "recovery")["task_id"], "b");
+    f.interrupt();
+    f.launch().unwrap();
+    (f, id)
+}
+
+fn recover_staged(f: &Fixture, id: i64) -> i64 {
+    let status = f.get("recovery_status", id);
+    assert_eq!(status["state"], "available");
+    assert_eq!(status["checkpoint_tasks"], json!(["a"]));
+    let child = f.rpc("recover", json!({"id":id,"key":format!("recover-{id}")}))["id"]
+        .as_i64()
+        .unwrap();
+    f.gate(child, "plan");
+    assert_eq!(f.get("run", child)["parent"], id);
+    assert_eq!(count(&f.events(child), "task_started"), 0);
+    child
+}
+
+fn with_changed_evidence(
+    f: &Fixture,
+    id: i64,
+    kind: &str,
+    path: &str,
+    replacement: Option<&str>,
+    check: impl FnOnce(),
+) {
+    let db = f.db();
+    let original: String = db
+        .query_row(
+            "SELECT message FROM events WHERE run_id=?1 AND kind=?2",
+            (id, kind),
+            |row| row.get(0),
+        )
+        .unwrap();
+    let changed = db
+        .execute(
+            "UPDATE events SET message=CASE WHEN ?4 IS NULL THEN json_remove(message,?3)
+         ELSE json_set(message,?3,?4) END WHERE run_id=?1 AND kind=?2",
+            (id, kind, path, replacement),
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    check();
+    db.execute(
+        "UPDATE events SET message=?3 WHERE run_id=?1 AND kind=?2",
+        (id, kind, original),
+    )
+    .unwrap();
+}
+
+#[test]
+fn l_staged_checkpoint_survives_interruptions_before_and_during_republication() {
+    let (mut f, parent) = staged_interruption();
+    let original = f.get("task_workspaces", parent)["items"][0].clone();
+    let mut id = recover_staged(&f, parent);
+    f.interrupt();
+    f.launch().unwrap();
+    for boundary in ["workspace_opened", "task_reused"] {
+        id = recover_staged(&f, id);
+        f.approve(id);
+        f.gate(id, "recovery");
+        f.interrupt();
+        // Simulate the exact durable event prefix without racing two adjacent writes.
+        let removed = f
+            .db()
+            .execute(
+                "DELETE FROM events WHERE run_id=?1 AND seq>(
+                    SELECT seq FROM events WHERE run_id=?1 AND kind=?2)",
+                (id, boundary),
+            )
+            .unwrap();
+        assert!(removed > 0);
+        f.launch().unwrap();
+        let events = f.events(id);
+        assert_eq!(count(&events, boundary), 1);
+        assert_eq!(count(&events, "task_completed"), 0);
+    }
+    // Before republication, a different digest must exclude the ancestor's output.
+    with_changed_evidence(
+        &f,
+        id,
+        "workspace_opened",
+        "$.restored.a.digest",
+        Some(&"0".repeat(64)),
+        || {
+            assert_eq!(f.get("recovery_status", id)["checkpoint_tasks"], json!([]));
+        },
+    );
+    let child = recover_staged(&f, id);
+    f.approve(child);
+    f.gate(child, "recovery");
+    let restored = f.get("task_workspaces", child)["items"][0].clone();
+    assert_eq!(restored["task_id"], "a");
+    assert_eq!(restored["reused"], true);
+    assert_eq!(restored["result_tree"], original["result_tree"]);
+    assert_eq!(restored["files"], original["files"]);
+    assert_eq!(f.launches(".claude"), 1);
+    let report = f.get("execution_report", child);
+    assert_eq!(report["reused_tasks"], 1);
+    assert!(report["by_task"]["a"].is_null());
+    f.cancel(child);
+    assert!(
+        !fs::read_dir(f.home.join("tmp"))
+            .unwrap()
+            .map(Result::unwrap)
+            .any(|e| e.file_name().to_string_lossy().starts_with("omni-"))
+    );
+}
+
+#[test]
+fn l_recovery_rejects_missing_or_changed_republished_evidence() {
+    let (mut f, parent) = staged_interruption();
+    let id = recover_staged(&f, parent);
+    f.approve(id);
+    f.gate(id, "recovery");
+    f.interrupt();
+    f.launch().unwrap();
+    for (kind, path) in [
+        ("task_completed", "$.checkpoint"),
+        ("task_completed", "$.checkpoint.output.files[0].content"),
+        ("task_completed", "$.workspace_digest"),
+        ("workspace_opened", "$.restored.a.digest"),
+    ] {
+        for replacement in [None, Some("0".repeat(64))] {
+            with_changed_evidence(&f, id, kind, path, replacement.as_deref(), || {
+                assert!(
+                    f.try_rpc("recovery_status", json!({"id":id})).is_err(),
+                    "{path}"
+                );
+                assert!(
+                    f.try_rpc("recover", json!({"id":id,"key":"invalid"}))
+                        .is_err(),
+                    "{path}"
+                );
+            });
+        }
+        assert_eq!(
+            f.get("recovery_status", id)["checkpoint_tasks"],
+            json!(["a"])
+        );
+    }
+    assert_eq!(f.launches(".claude"), 1);
+    assert_eq!(f.launches(".gemini"), 2);
+}
+
+#[test]
+fn l_missing_prerequisite_reruns_descendants_but_keeps_independent_output() {
+    let mut f = split();
+    let mut job = f.job("with-dependency", "execution-split hold-review");
+    job["execution_policy"] = json!({"worker_context":"task"});
+    let id = f.start(job);
+    f.approve(id);
+    f.wait("snapshot", json!({"id":id}), |_| f.launches(".codex") == 2);
+    f.interrupt();
+    // A legacy completion can retain its file evidence without a checkpoint.
+    assert_eq!(
+        f.db()
+            .execute(
+                "UPDATE events SET message=json_remove(message,'$.checkpoint')
+                 WHERE run_id=?1 AND kind='task_completed' AND json_extract(message,'$.id')='z'",
+                [id]
+            )
+            .unwrap(),
+        1
+    );
+    f.launch().unwrap();
+    assert_eq!(
+        f.get("recovery_status", id)["checkpoint_tasks"],
+        json!(["a", "tail"])
+    );
+    let child = f.rpc("recover", json!({"id":id,"key":"without-z"}))["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(child);
+    f.status(child, "awaiting_human");
+    let report = f.get("execution_report", child);
+    assert_eq!(report["reused_tasks"], 1);
+    assert!(report["by_task"]["a"].is_null());
+    for task in ["z", "tail"] {
+        assert_eq!(report["by_task"][task]["calls"], 1);
+    }
+    assert_eq!(f.launches(".claude"), 5);
+    let events = f.events(child);
+    ordered(&events, &["tests_passed", "review_approved"]);
+}
+
+#[test]
+fn l_dialogue_retry_invalidates_sibling_on_permission_model_or_skill_change() {
+    let mut f = Fixture::new();
+    let skill = f.home.join("project/.agents/skills/selected/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "Original instructions").unwrap();
+    f.team[2].skills.push("selected".into());
+    f.launch().unwrap();
+    let mut job = f.job("dialogue-parent", "dialogue-human");
+    job["worker_questions"] = json!(true);
+    job["execution_policy"] = json!({"worker_context":"task","max_parallel":2});
+    let wait_for_sibling = |f: &Fixture, id| {
+        f.approve(id);
+        f.wait("snapshot", json!({"id":id}), |s| {
+            s["worker_questions"][0]["task_id"] == "a"
+                && count(&f.events(id), "task_completed") == 1
+        });
+    };
+    let parent = f.start(job.clone());
+    wait_for_sibling(&f, parent);
+    f.interrupt();
+    f.launch().unwrap();
+    job["parent"] = json!(parent);
+    for change in ["unchanged", "permission", "model", "skill"] {
+        let mut retry = job.clone();
+        retry["key"] = json!(change);
+        match change {
+            "permission" => {
+                retry["team"][3]["permission"] = json!("read");
+                retry["team"][3]["scope"] = json!("test.js");
+            }
+            "model" => retry["team"][2]["model"] = json!("other-model"),
+            "skill" => fs::write(&skill, "Revised instructions").unwrap(),
+            _ => {}
+        }
+        let before = f.launches(".gemini");
+        let child = f.start(retry);
+        wait_for_sibling(&f, child);
+        let report = f.get("execution_report", child);
+        let reuse = change == "unchanged";
+        assert_eq!(report["reused_tasks"], usize::from(reuse), "{change}");
+        assert_eq!(report["by_task"]["b"].is_null(), reuse, "{change}");
+        assert_eq!(
+            f.launches(".gemini") - before,
+            usize::from(!reuse),
+            "{change}"
+        );
+        f.cancel(child);
+    }
+    fs::write(skill, "Original instructions").unwrap();
+}

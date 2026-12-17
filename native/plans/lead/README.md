@@ -6,6 +6,8 @@ The [P2–P4 offline Core readiness guide](READINESS.md) on `codex/lead-readines
 
 The [A–F offline reliability audit](HARDENING.md) uses its own worktree and synthetic providers. It covers long transcripts, quota recovery, interruptions, worker usage and linked workspaces. The [G–J follow-up](HARDENING-FIX.md) covers partial checkpoints, Vietnamese search, compact task prompts and competing retries. Both reports are separate from desktop sign-off.
 
+[K–P offline verification](HARDENING-KP.md) adds four-worker interruption and cancellation, restart and integrity checks, provider routing, 5,000 and 20,000 step libraries, a Lead decision audit and the P5B retest matrix. Run `bash native/test-lead-reliability.sh` from the hardening worktree for A–O.
+
 ## Work order
 
 | Phase | Owner | Entry | Exit |

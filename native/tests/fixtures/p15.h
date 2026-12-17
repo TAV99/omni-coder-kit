@@ -44,17 +44,41 @@ static int dual_failure(const char *prompt, const char *exe) {
             puts("{\"type\":\"turn.failed\",\"error\":{\"type\":\"usage_limit_reached\"}}");
         else reply("{}",1);
     } else if (strstr(prompt,"Design the dependency graph")) {
-        reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
+        const char *extra = strstr(prompt,"quad") ?
+            ",{\"id\":\"d\",\"worker\":\"Docs\",\"task\":\"fourth\",\"depends_on\":[],\"writes\":[\"d.js\"]}" : "";
+        char plan[768];
+        snprintf(plan,sizeof(plan),"{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
               "{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[],\"writes\":[\"b.js\"]},"
-              "{\"id\":\"api_route\",\"worker\":\"Data\",\"task\":\"third\",\"depends_on\":[],\"writes\":[\"c.js\"]}]}",0);
+              "{\"id\":\"api_route\",\"worker\":\"Data\",\"task\":\"third\",\"depends_on\":[],\"writes\":[\"c.js\"]}%s]}",extra);
+        reply(plan,0);
     } else if (strstr(prompt,"Replan the unfinished")) {
         if (!strstr(prompt,"\"b\":\"quota\"") ||
             !strstr(prompt,strstr(prompt,"dual-quota") ? "\"api_route\":\"quota\"" : "\"api_route\":\"invalid_output\"")) return 51;
-        reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]},"
+        // Plausible but invalid Lead decisions must fall back to scoped human choices.
+        if (strstr(prompt,"edit-done"))
+            reply("{\"changes\":[{\"id\":\"a\",\"worker\":\"Backend\"},{\"id\":\"b\",\"worker\":\"Backend\"},{\"id\":\"api_route\",\"worker\":\"Backend\"}]}",0);
+        else if (strstr(prompt,"omit-failure"))
+            reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}]}",0);
+        else if (strstr(prompt,"dependency-cycle"))
+            reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"api_route\"]},{\"id\":\"api_route\",\"worker\":\"Backend\",\"depends_on\":[\"b\"]}]}",0);
+        else if (strstr(prompt,"grant-change"))
+            reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"writes\":[\"a.js\"]},{\"id\":\"api_route\",\"worker\":\"Backend\"}]}",0);
+        else if (strstr(prompt,"unapproved-split"))
+            reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"},{\"id\":\"api_route\",\"worker\":\"Backend\"}],\"suggest_replan\":\"Split work\"}",0);
+        else reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]},"
               "{\"id\":\"api_route\",\"worker\":\"Backend\",\"depends_on\":[\"a\"]}]}",0);
     } else if (strstr(prompt,"Judge this candidate")) {
+        if (strstr(prompt,"quad") && !strstr(prompt,"module.exports=4")) return 54;
         if (!strstr(prompt,"passed count 1") || !strstr(prompt,"module.exports=3")) return 52;
         reply("{\"verdict\":\"APPROVE\",\"notes\":\"Checked all three\"}",0);
+    } else if (strstr(prompt,"quad") && strstr(prompt,"\"id\":\"d\"")) {
+        if (!strstr(prompt,"BASE_D") || strstr(prompt,"BASE_A")) return 55;
+        if (strstr(prompt,"Clarification data")) {
+            if (!strstr(prompt,"\"selected\":[\"one\"]")) return 56;
+            reply("{\"summary\":\"fourth\",\"files\":[{\"path\":\"d.js\",\"content\":\"module.exports=4;\"}]}",0);
+        } else {
+            reply("{\"questions\":[{\"id\":\"method\",\"type\":\"single\",\"label\":\"Which unit?\",\"required\":true,\"choices\":[{\"id\":\"one\",\"label\":\"One\"},{\"id\":\"two\",\"label\":\"Two\"}]}]}",0);
+        }
     } else if (strstr(prompt,"\"id\":\"b\"")) {
         reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",0);
     } else if (strstr(prompt,"\"id\":\"api_route\"")) {

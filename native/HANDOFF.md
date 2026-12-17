@@ -6,6 +6,8 @@ The [A–F audit](plans/lead/HARDENING.md) on `codex/lead-hardening` starts at `
 
 The [G–J follow-up](plans/lead/HARDENING-FIX.md) updates the Rust service in this worktree. A validated independent worker result can survive a sibling waiting for input. After interruption with a worker question, keep `retry_required` and require a fresh plan and approval. Check `task_reused` in the child. Thread search handles Vietnamese case differences and task context skips empty editor prompt sections. IPC shapes and schema version remain unchanged. Use the expanded offline runner for the retry stress case. The P5B app still uses the original pair.
 
+The [K–P verification and integration handoff](plans/lead/HARDENING-KP.md) extends the runner through multi-worker interruption, checkpoint evidence, quota replay, large thread libraries and unsafe Lead revisions. Use the existing CLI entry point in this worktree. A rejected sign-in after a quota probe now reaches the existing `auth_required` path. Keep the frozen P5B pair unchanged. The [retest matrix](plans/lead/HARDENING-KP.md#p--integration-criteria) applies only when evaluating a new combined candidate.
+
 ## Lead workflow · next assignments
 
 The [Lead P0–P5 index](plans/lead/README.md) uses separate numbering from the original native phases. Lead P0 and the P1 desktop follow-up passed offline on the [verified pair](plans/lead/P0-retry.md#offline-verification--2026-12-16). [P2 Discovery](plans/lead/P2-discovery.md) passed the offline contract checks. The [P3](plans/lead/P3-design-team.md) and [P4](plans/lead/P4-continuity.md) contracts passed on a desktop working copy. The [P5 report](LEAD-E2E.md) identifies the combined test build. P5A passed. P5B needs desktop verification.

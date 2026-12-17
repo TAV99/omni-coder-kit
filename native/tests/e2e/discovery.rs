@@ -698,6 +698,46 @@ fn registry_is_passive_and_routes_only_authorized_profiles() {
 }
 
 #[test]
+fn m_specialties_require_exact_write_grants_and_atomic_selection() {
+    let mut f = Fixture::new();
+    let mut reader = f.team[2].clone();
+    reader.name = "Reader".into();
+    reader.permission = "read".into();
+    reader.fallback_workers.clear();
+    f.team.push(reader);
+    f.team[2].create_files.push("new.js".into());
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut p = approve(&f, t);
+    let before = f.launches(".codex");
+    let edit = json!({"specialty":"Edit","paths":["b.js"],"prefer":["Reader","Frontend"]});
+    for invalid in [
+        edit.clone(),
+        json!({"specialty":"Other","paths":["a.js","b.js"],"prefer":["Backend","Frontend"]}),
+        json!({"specialty":"Other","paths":["b.js"],"prefer":["Reader"]}),
+        json!({"specialty":"Other","prefer":["Frontend","Ghost"]}),
+        json!({"specialty":"Other","prefer":["Frontend","Frontend"]}),
+    ] {
+        p["routing"] = json!([edit, invalid]);
+        assert!(f.try_rpc("team_route", p.clone()).is_err());
+        let state = read(&f, t);
+        assert_eq!(state["version"], 3);
+        assert!(state["assembly"].is_null());
+    }
+    p["routing"] = json!([edit,{"specialty":"Create","paths":["new.js"],"prefer":["Frontend"]}]);
+    f.rpc("team_route", p);
+    let assembly = &read(&f, t)["assembly"];
+    let mut expected = f.team[2].clone();
+    expected.fallback_workers.clear();
+    assert_eq!(assembly["team"], json!([f.team[0], expected, f.team[3]]));
+    let reason = assembly["reason"].as_str().unwrap();
+    assert!(reason.contains("Reader (outside grant)"));
+    assert_eq!(reason.matches("selected Frontend").count(), 2);
+    assert_eq!(before, f.launches(".codex"));
+    assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
+}
+
+#[test]
 fn registry_routes_around_known_resets_and_rejected_sign_in() {
     let mut f = Fixture::new();
     f.launch().unwrap();
