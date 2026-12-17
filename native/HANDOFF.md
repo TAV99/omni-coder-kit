@@ -1,4 +1,18 @@
-# Omni Native Core handoff · 2026-12-17
+# Omni Native Core handoff · 2026-12-18
+
+## Worker preview
+
+**2026-12-18 · codex/worker-workspace · base 4aea4e52.** [W0–W3](ROADMAP.md#worker-workspaces-w0w8) are verified offline in the separate worker worktree. See the [limit audit](plans/workers/AUDIT.md) and [command guide](WORKER-PREVIEW.md). The new command reads only explicitly granted files and validates changes in memory. Existing runs still send whole files and keep their original size limits. No RPC, database, desktop, provider execution or P5B artifact changed.
+
+- W0 passed two compatibility cases for the shared 32 KiB input and independent file output limits.
+- W1 passed four range, scope and size cases, including a late page in a 2 MiB source, 4 MiB per-file and 16 MiB aggregate boundaries, altered grants and a changed sibling.
+- W2 passed two navigation cases. A local Graphify node for `serve()` resolved to line 875 of `src/service.rs`. Only a matching declaration in a granted path can be used. The CLI example returned a 316-byte diff and the original digest stayed unchanged.
+- W3 passed three cases. Git applied the two-file preview in a disposable copy with exact expected bytes. A single 2 MiB line used compact output. Mixed invalid batches produced no candidate.
+- On this branch, four of the six Rust sources larger than 32 KiB at baseline passed individual preview scans. `engine.rs` contains a synthetic key marker in a test. `provider.rs` contains authentication header templates. The existing credential heuristic blocks both. Preserve that protection. Plan a separate review of false positives before W8.
+
+The single-threaded offline release suite passed 301 tests with eight opt-in exclusions. Formatting, release Clippy across all features and targets with warnings denied, and 20 Python support cases passed. Release Core SHA-256 `39c7ab1378d034cd037ed71aad8e13af2cf743c5e8aa97d0125ab03154fddc91` identifies this local verification build. Keep it separate from Lead P5B.
+
+Next is [W4 isolation](plans/workers/W4-isolation.md). Derive grants from an approved plan, freeze a private task base, bind it to the attempt and revalidate the candidate at import. The offline CLI assumes trusted arguments. Do not expose it as an unrestricted provider command. [W5](plans/workers/W5-providers.md) owns provider dispatch. [W7](plans/workers/W7-merge.md) owns large-artifact recovery, review and merge.
 
 ## Lead reliability · separate offline worktree
 

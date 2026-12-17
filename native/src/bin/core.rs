@@ -19,6 +19,7 @@ use std::{
 };
 
 const HELP: &str = r#"Omni Core · native workspace service
+  worker-preview PROJECT (--read PATH | --edit PATH)...   local JSON request on stdin
   serve                                      own the local socket in the foreground
   up | health | stop                         manage a background Core
   thread-timeline THREAD [AFTER [THROUGH]]     unified event references
@@ -246,6 +247,13 @@ fn main() -> Result<()> {
         );
     }
     let command = args.first().map(String::as_str).unwrap_or("help");
+    if command == "worker-preview" {
+        let root = args.get(1).context("Expected a project path")?;
+        let response =
+            omni_native::worker_preview(Path::new(root), &args[2..], std::io::stdin().lock())?;
+        println!("{response}");
+        return Ok(());
+    }
     let h = home()?;
     let call = |method: &str, mut params: Value| {
         if method == "start"

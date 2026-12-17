@@ -32,7 +32,7 @@ pub(crate) fn eligible(name: &str) -> bool {
         .any(|needle| lower.contains(needle))
 }
 
-fn source_file(path: &Path) -> bool {
+pub(crate) fn source_file(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|x| x.to_str()),
         Some(
@@ -112,6 +112,21 @@ pub(super) fn check_text(text: &str) -> Result<()> {
         "Possible credential in input or output"
     );
     Ok(())
+}
+
+pub(crate) fn check_edit(text: &str, max_bytes: usize) -> Result<()> {
+    ensure!(
+        !text.trim().is_empty()
+            && text.len() <= max_bytes
+            && !text.contains('\0')
+            && !text
+                .lines()
+                .any(|l| ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
+                    .iter()
+                    .any(|s| l.trim_start().starts_with(s))),
+        "Invalid file or unresolved conflict markers"
+    );
+    check_text(text)
 }
 
 pub(crate) fn checked_path(root: &Path, relative: &Path) -> Result<std::path::PathBuf> {

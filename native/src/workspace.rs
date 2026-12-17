@@ -915,3 +915,6 @@ fn rebuild_recorded_cli_batches_and_bind_each_build_to_its_tested_sources() {
         assert!(absent(&root, &team[1].create_files[0]).unwrap());
     }
 }
+
+#[cfg(test)]
+mod worker_limits;

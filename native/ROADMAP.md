@@ -4,6 +4,26 @@ The main interaction is a conversation with the AI Lead. Users describe a goal, 
 
 This roadmap covers the native Core and desktop client. The Node CLI and Squad project use separate phase numbers. A completed Core milestone does not imply that the separate SwiftUI worktree has shipped its views.
 
+## Worker workspaces W0–W8
+
+This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline Rust CLI for explicit source grants and patch previews. W4–W7 connect these operations to isolated workers, providers, review and durable recovery after contract review. W8 qualifies an identified build. The existing Lead P5B pair stays frozen throughout this work.
+
+| Phase | Outcome | Status |
+| --- | --- | --- |
+| [W0 · Architecture audit](plans/workers/W0-audit.md) | Identify every boundary between permission selection and durable delivery that depends on whole files. | Verified offline |
+| [W1 · Large file snapshots](plans/workers/W1-ranges.md) | Read selected bytes from large UTF-8 files without sending whole files to a model. | Verified offline |
+| [W2 · Code navigation](plans/workers/W2-navigation.md) | Find relevant code within the authorized snapshot and resolve Graphify locations without expanding access. | Verified offline |
+| [W3 · Checked patches](plans/workers/W3-patch.md) | Build a complete candidate in memory from small edits to existing authorized files. | Verified offline |
+| [W4 · Isolated execution workspaces](plans/workers/W4-isolation.md) | Give each approved task an independent private editing surface with a verifiable base. | Planned |
+| [W5 · Native CLI execution](plans/workers/W5-providers.md) | Run worker operations through reviewed capabilities for Codex, Claude and agy. | Planned |
+| [W6 · Adaptive worker context](plans/workers/W6-context.md) | Keep useful task context within the approved provider budget over repeated calls. | Planned |
+| [W7 · Multi-agent merge and recovery](plans/workers/W7-merge.md) | Merge independent patches and recover verified work after interruption. | Planned |
+| [W8 · Large project acceptance](plans/workers/W8-e2e.md) | Prove the complete path on large files and an exported OmniKit tree. | Planned |
+
+Read the [W0 audit](plans/workers/AUDIT.md) and the [W1–W3 CLI guide](WORKER-PREVIEW.md) before wiring a worker to this path. The existing coordinated run still uses the full-file protocol.
+
+Keep requests, responses and tool invocations bounded independently of source size. The user or an approved plan supplies exact permissions. No query, index or model response can expand them. The project remains unchanged until an explicit delivery decision.
+
 ## Completed Core and integration milestones
 
 | Phase | Scope |

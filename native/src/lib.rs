@@ -229,6 +229,8 @@ pub mod service;
 mod store;
 
 pub mod integration;
+mod worker;
+pub use worker::worker_preview;
 mod workspace;
 
 fn private_scratch() -> std::io::Result<tempfile::TempDir> {

@@ -198,18 +198,7 @@ struct Change {
     content: String,
 }
 fn valid_content(text: &str) -> Result<()> {
-    ensure!(
-        !text.trim().is_empty()
-            && text.len() <= 32768
-            && !text.contains('\0')
-            && !text
-                .lines()
-                .any(|l| ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-                    .iter()
-                    .any(|s| l.trim_start().starts_with(s))),
-        "Invalid file or unresolved conflict markers"
-    );
-    context::check_text(text)
+    context::check_edit(text, 32768)
 }
 impl TaskOutput {
     fn parse(text: &str, t: &Task) -> Result<Self> {
