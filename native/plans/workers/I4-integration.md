@@ -52,4 +52,4 @@ A separate [RPC regression](../../../apps/macos/OmniKit/Tests/OmniCoreTests/Work
 
 ## Remaining checks
 
-I4C belongs to the desktop owner. Reconcile any UI fixes in a separate review and repeat I4B against the chosen commits. Verify the policy editor, review screen, refusals, receipts, keyboard, VoiceOver, reconnect and two visible windows on the actual app. Record executable hashes for that build. Keep live provider qualification, target reconciliation, P16 pin review, signing, notarization and release approval separate.
+The [I4C handoff](I4C-handoff.md) records the desktop fixes and I4B repeat at `364700c6`. The desktop owner still needs to check that exact pair. Verify the policy editor, review screen, refusals, receipts, keyboard, VoiceOver, reconnect and two visible windows on the actual app. Record executable hashes for that build. Keep live provider qualification, target reconciliation, P16 pin review, signing, notarization and release approval separate.

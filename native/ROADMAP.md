@@ -14,9 +14,9 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | I4 preparation | [Offline contract, conflict review, recovery, storage, soak and candidate rehearsal](plans/workers/INTEGRATION-READINESS.md) | Readiness commit `72588eaf` |
 | I4A | [Combined contract and readiness](plans/workers/I4-integration.md) | Passed offline at `7287d51d` |
 | I4B | [Post-approval worker execution and stale decisions](plans/workers/I4-integration.md) | Six scenarios passed with real Core and offline CLI doubles |
-| I4C | Recheck the chosen desktop build on screen, including P5B accessibility and reconnect | Desktop owner, separate from this build |
-| I5 | Live qualification of reviewed provider versions | Pending separate approval |
-| I6 | Target reconciliation and P16 release checks | Pending conflict resolution, reviewed hashes and distribution approval |
+| I4C | [Integrated pair and desktop retest](plans/workers/I4C-handoff.md) | UI fixes `e0a69222` merged at `364700c6`. Final walkthrough, keyboard navigation and VoiceOver pending. Intermittent restart failures under investigation. |
+| I5 | [Live qualification plan](plans/workers/I5-live.md) | Prepared. Requires the desktop report and explicit scope approval. No live calls on this pair. |
+| I6 | [Target reconciliation](plans/workers/INTEGRATION-MERGE.md) and P16 release checks | Five conflicts remain with `3.2.0` at `7d4ded53`. Pending resolution, reviewed hashes and distribution approval. |
 
 Keep the frozen P5B binaries separate. Reconcile the target branch and repeat the release checks on the resulting candidate before distribution.
 

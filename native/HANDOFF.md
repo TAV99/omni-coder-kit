@@ -1,5 +1,11 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I4C · Integrated offline handoff
+
+**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. A retest with the frozen pair, complete keyboard navigation and actual VoiceOver is still pending.
+
+Two parallel Rust runs hit a lock error on immediate daemon restart in different tests. The initial stress run reported two failures. Its repeat passed 21 checks. Preserve the original observations and repeats in the linked test notes. Do not relax the single-writer lock. The [I5 plan](plans/workers/I5-live.md) is ready for scope review. No signed-in calls were made. Leave the [five target conflicts](plans/workers/INTEGRATION-MERGE.md), historical P16 pins, signing and distribution for their separate decisions.
+
 ## I4A and I4B · Offline integration
 
 **2026-12-18 · codex/worker-i4-integration.** Start with the [integrated results and repeat commands](plans/workers/I4-integration.md). Merge `7287d51d` combines I3 `a4ff9c06` with readiness `72588eaf`. The I4B additions exercise the real release Core from OmniCoreTests through human review, including stale plan and assembly decisions. Use `bash native/test-swift-contract.sh --require-i4b apps/macos/OmniKit` to require the full worker suite. Keep the UI owner's separate I4C fixes out of this baseline. Recheck the selected pair after those changes.

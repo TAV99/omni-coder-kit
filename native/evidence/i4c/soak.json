@@ -1,0 +1,118 @@
+{
+  "blockers": [
+    "i3_desktop",
+    "resolved_target",
+    "reviewed_p16_pins",
+    "signing",
+    "notarization",
+    "release_approval"
+  ],
+  "cleanup": true,
+  "core_sha256": "49ad7e02c34913491a79c72d76a6c07dee0c3b6239638b2fe6ee8f613db2d7ae",
+  "distribution_ready": false,
+  "inputs_sha256": "5836a4c1f59f7ae781c93673c475e7fe8ca6f7bf2f2e4678572988216527900b",
+  "mode": "soak",
+  "results": {
+    "core": "0.1.0",
+    "counts": {
+      "awaiting_human": 10,
+      "cancelled": 200
+    },
+    "elapsed_seconds": 600.04,
+    "events": 1380,
+    "findings": [],
+    "health_ms": {
+      "n": 200,
+      "p100": 23.15,
+      "p50": 0.348,
+      "p95": 4.195,
+      "p99": 10.734
+    },
+    "idle": [
+      {
+        "cpu_s": 0.01,
+        "fds": 8,
+        "rss_kib": 5200,
+        "second": 0.02,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.12,
+        "fds": 8,
+        "rss_kib": 2256,
+        "second": 60.06,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.21,
+        "fds": 8,
+        "rss_kib": 2272,
+        "second": 120.06,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.31,
+        "fds": 8,
+        "rss_kib": 2240,
+        "second": 180.07,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.4,
+        "fds": 8,
+        "rss_kib": 2240,
+        "second": 240.18,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.49,
+        "fds": 8,
+        "rss_kib": 4464,
+        "second": 300.06,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.59,
+        "fds": 8,
+        "rss_kib": 3920,
+        "second": 360.16,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.7,
+        "fds": 8,
+        "rss_kib": 2240,
+        "second": 420.1,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.8,
+        "fds": 8,
+        "rss_kib": 2256,
+        "second": 480.03,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.89,
+        "fds": 8,
+        "rss_kib": 2256,
+        "second": 540.08,
+        "threads": 7
+      },
+      {
+        "cpu_s": 0.96,
+        "fds": 8,
+        "rss_kib": 4928,
+        "second": 600.04,
+        "threads": 7
+      }
+    ],
+    "minutes": 10,
+    "protocol": 1,
+    "provider_invocations": 60,
+    "schema": 3,
+    "timeouts": 0
+  },
+  "scope": "offline_integration",
+  "source_head": "364700c6f165bb8d81526b1caea23e266560a7bb"
+}
