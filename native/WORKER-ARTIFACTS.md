@@ -39,4 +39,4 @@ Normal replay and delivery fail on invalid required receipts. During recovery, a
 
 ## Verification
 
-From `native/` on macOS run `cargo test --locked --offline --test e2e worker_merge`. Expect seven selected cases. See the [W7 record](plans/workers/W7-merge.md) for the offline scenarios. [W8](plans/workers/W8-e2e.md) owns large-project acceptance, measurements and the exported project trial. Desktop and live provider checks remain separate.
+From `native/` on macOS run `cargo test --locked --offline --test e2e worker_merge`. Expect seven selected cases. See the [W7 record](plans/workers/W7-merge.md) for the offline scenarios. The [W8 acceptance report](plans/workers/ACCEPTANCE.md) records large-file measurements, recovery and the exported project trial. Desktop and live provider checks remain separate.

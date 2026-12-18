@@ -1,5 +1,17 @@
 # Omni Native Core handoff · 2026-12-18
 
+## W8 · Large project acceptance
+
+**2026-12-18 · codex/worker-workspace · pinned W7 commit df910129.** Both Node suites passed 3,425 tests each with 12 skips, no failures and no cancellations before the W7 commit. Those runs cover W7. W8 changes tests, doubles and documentation only. The release Core SHA-256 remains `12761d3a7d82ad4c75cc61a4f680ce6785e78b01e215be9b5582826d1a05a1c1`.
+
+Read the [W8 evidence and reproduction steps](plans/workers/ACCEPTANCE.md) and [plan](plans/workers/W8-e2e.md). Use the cited Git objects in a private temporary environment. The four focused tests passed in debug and twice in release. The default editor path refused all three oversize inputs. With W7 enabled, two concurrent 2 MiB grants used under 18 KiB of reported serialized input across ten calls. Database and WAL growth was 13,162,800 bytes. The archive journey checked two existing JavaScript modules and the untouched source tree. Quota recovery reused both verified outputs and produced the same file hashes as the uninterrupted run.
+
+The legacy Swift contract runner used a disposable package export from `269b96df`. It passed 78 tests, all ten P15B scenarios and all nine Lead suites through P4. This covers older client behavior. No SwiftUI changes, installed app, live account or delivery to a real project were involved.
+
+The full offline Rust release run passed 334 tests including 119 E2E cases with zero failures and eight opt-in exclusions. Release Clippy with warnings denied, formatting, 20 Python support tests and the Graphify regression passed. All 12 checksums on the P5B handoff matched. The existing partial Swift extraction warning remains in Graphify.
+
+Next is integration review of the opt-in policy and retention cost. Before enabling desktop controls, agree on field support with the UI owner. Existing RPC names alone cannot distinguish W7. Preserve the frozen P5B handoff and keep service homes separate.
+
 ## W7 · Multi-agent merge and recovery
 
 **2026-12-18 · codex/worker-workspace · base 2ba3085d.** W6 was committed after both normal and loaded Node suites each reported 3,425 passes, 12 skips and zero failures or cancellations. These suites cover W6. The W7 work stays in this worktree. Keep the frozen P5B handoff and SwiftUI branch separate.
@@ -10,7 +22,7 @@ The focused offline suite passed seven cases. A pair of UTF-8 inputs above 200 K
 
 The final single-threaded offline release run passed 330 tests, including 115 E2E cases, with eight opt-in exclusions and zero failures. Release Clippy across all features and targets, formatting, 20 Python support tests and the Graphify regression passed. Local release Core SHA-256 `12761d3a7d82ad4c75cc61a4f680ce6785e78b01e215be9b5582826d1a05a1c1`. All 12 frozen P5B checksums matched. Graphify still reports a partial Swift extraction in `WorkspaceModel.swift` near line 204.
 
-Next is [W8 large project acceptance](plans/workers/W8-e2e.md) after pinning a W7 revision. Measure replay cost, memory and disk growth on larger inputs and the disposable project export. Desktop and live provider checks are separate.
+The [W8 acceptance plan](plans/workers/W8-e2e.md) uses this W7 implementation as its pinned candidate.
 
 ## W6 · Adaptive worker context
 

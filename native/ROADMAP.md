@@ -6,7 +6,7 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 
 ## Worker workspaces W0–W8
 
-This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline Rust CLI for explicit source grants and patch previews. W4–W7 connect these operations to isolated workers, providers, review and durable recovery after contract review. W8 qualifies an identified build. The existing Lead P5B pair stays frozen throughout this work.
+This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline Rust CLI for explicit source grants and patch previews. W4–W7 connect these operations to isolated workers, providers, review and durable recovery after contract review. W8 qualifies the CLI path on Core `df910129` and checks the legacy contract with OmniKit `269b96df`. See the [acceptance report](plans/workers/ACCEPTANCE.md) before integration review. The existing Lead P5B pair stays frozen throughout this work.
 
 | Phase | Outcome | Status |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline
 | [W5 · Native CLI execution](plans/workers/W5-providers.md) | Run worker operations through reviewed capabilities for Codex, Claude and agy. | Verified offline with CLI doubles |
 | [W6 · Adaptive worker context](plans/workers/W6-context.md) | Keep useful task context within the approved provider budget over repeated calls. | Verified offline with CLI doubles |
 | [W7 · Multi-agent merge and recovery](plans/workers/W7-merge.md) | Merge independent patches and recover verified work after interruption. | Verified offline with CLI doubles |
-| [W8 · Large project acceptance](plans/workers/W8-e2e.md) | Prove the complete path on large files and an exported OmniKit tree. | Planned |
+| [W8 · Large project acceptance](plans/workers/W8-e2e.md) | Prove the complete path on large files and an exported OmniKit tree. | [Verified offline on W7](plans/workers/ACCEPTANCE.md) |
 
 Read the [W0 audit](plans/workers/AUDIT.md) and the [W1–W3 CLI guide](WORKER-PREVIEW.md) before wiring a worker to this path. The default coordinated run still uses the full-file protocol. [W4 isolation](WORKER-ISOLATION.md) adds an explicit CLI policy for scoped editing and checked patch responses. [W5 provider operations](WORKER-PROVIDERS.md) add an optional version check, bounded source queries and a final checked patch for editing tasks. [W6 context selection](LEAD-EXECUTION.md#w6-adaptive-worker-context) compacts old results under the same reviewed limits. [W7 private artifacts](WORKER-ARTIFACTS.md) support larger grants, anchored shared edits and recovery with verified receipts when explicitly enabled.
 

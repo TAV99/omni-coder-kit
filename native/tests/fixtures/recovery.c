@@ -71,6 +71,7 @@ static int structural(const char *prompt,const char *exe) {
 #include "p15.h"
 #include "w5.h"
 #include "w7.h"
+#include "w8.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -90,6 +91,10 @@ int main(int argc, char **argv) {
         reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}]}",1);
         return 0;
     }
+    if (strstr(prompt, "w8-archive") && (strstr(prompt, "Omni discovery / design") ||
+        strstr(prompt, "Design the dependency graph") || strstr(prompt, "W5 snapshot ") ||
+        strstr(prompt, "Judge this candidate")))
+        return w8_archive(prompt, strstr(argv[0], "agy") ? 2 : strstr(argv[0], "claude") ? 0 : 1);
     if(strstr(prompt,"w5-w7-dep") && strstr(prompt,"Design the dependency graph")){
         reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
               "{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[\"a\"],\"writes\":[\"b.js\"]}]}",1);

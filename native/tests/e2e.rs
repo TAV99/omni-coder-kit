@@ -770,3 +770,6 @@ mod worker_budget;
 
 #[path = "e2e/worker_merge.rs"]
 mod worker_merge;
+
+#[path = "e2e/worker_large.rs"]
+mod worker_large;
