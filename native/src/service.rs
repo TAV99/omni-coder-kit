@@ -320,6 +320,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             "Service is shutting down"
         );
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
+            "worker_capabilities":crate::graph::Policy::worker_capabilities(),
             "pid":std::process::id(), "running":shared.running.load(Ordering::Acquire),
             "version":env!("CARGO_PKG_VERSION")});
         if shared.restart_required.load(Ordering::Acquire) {

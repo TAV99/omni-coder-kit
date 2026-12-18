@@ -62,7 +62,7 @@ fn three_way(base: &str, left: &str, right: &str) -> Option<String> {
 }
 
 /// Review evidence may not exceed this, with or without file diffs.
-const REVIEW_BYTES: usize = 192 * 1024;
+pub(super) const REVIEW_BYTES: usize = 192 * 1024;
 
 /// Each merged file as a unified diff against the files the run started from, so a reviewer
 /// can tell what a whole-file replacement kept. The bases are the editors' session inputs,

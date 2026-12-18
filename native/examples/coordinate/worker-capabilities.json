@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "features": ["isolated_workspace", "worker_tools", "context_compaction", "worker_artifacts"],
+  "providers": ["codex", "claude", "agy"],
+  "limits": {
+    "min_calls": 2,
+    "max_calls": 8,
+    "min_timeout_seconds": 1,
+    "max_timeout_seconds": 180,
+    "max_version_bytes": 64,
+    "min_worker_bytes": 1024,
+    "max_worker_bytes": 262144,
+    "default_editor_bytes": 32768,
+    "artifact_file_bytes": 4194304,
+    "artifact_total_bytes": 16777216,
+    "max_event_bytes": 65536,
+    "max_review_bytes": 196608,
+    "max_reply_bytes": 4194304
+  }
+}

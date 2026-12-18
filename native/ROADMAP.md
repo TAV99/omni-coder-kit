@@ -4,6 +4,17 @@ The main interaction is a conversation with the AI Lead. Users describe a goal, 
 
 This roadmap covers the native Core and desktop client. The Node CLI and Squad project use separate phase numbers. A completed Core milestone does not imply that the separate SwiftUI worktree has shipped its views.
 
+## Worker desktop integration
+
+| Step | Evidence | Status |
+| --- | --- | --- |
+| I1 | Reproduce the reviewed desktop delta from `c3d4702f` on Core `2dff5b02` | Applied on `codex/worker-ui-integration`, 44 paths |
+| I2 | [Field negotiation, pin eligibility and desktop fixtures](WORKER-IPC.md) | Implemented in Core, offline only |
+| I3 | [Swift decoder, policy controls, review, usage and errors](plans/workers/I3-desktop.md) | Pending UI owner |
+| Integrated acceptance | Recheck the exact pair, including P5B accessibility and reconnect | Pending I3 |
+
+Keep the frozen P5B binaries separate. Reconcile the target branch and repeat the release checks on the resulting candidate before distribution.
+
 ## Worker workspaces W0–W8
 
 This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline Rust CLI for explicit source grants and patch previews. W4–W7 connect these operations to isolated workers, providers, review and durable recovery after contract review. W8 qualifies the CLI path on Core `df910129` and checks the legacy contract with OmniKit `269b96df`. See the [acceptance report](plans/workers/ACCEPTANCE.md) before integration review. The existing Lead P5B pair stays frozen throughout this work.

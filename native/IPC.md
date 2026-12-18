@@ -20,13 +20,15 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
 
-[W5 worker operations](WORKER-PROVIDERS.md) add optional `execution_policy.worker_tools` to W4 isolated task execution. The object requires `versions` (a nonempty map of CLI names to exact version strings), `max_calls` (2–8 per dispatch) and `timeout_seconds` (1–180 per model call). The assembly, gate, graph and recovery retain the policy. Existing RPC methods do not advertise field support. Only send it to a known compatible build. No new RPC executes worker operations.
+[Worker capability negotiation](WORKER-IPC.md) uses optional `v1.health.worker_capabilities` alongside the method checks. Require version 1, the corresponding features and valid limits for new writes. Renegotiate on reconnect. Missing support leaves legacy policies available. Decode historical results independently.
 
-[W6 context selection](LEAD-EXECUTION.md#w6-adaptive-worker-context) adds optional numeric \`attempts[].compaction\` to \`v1.execution_report\` when an editing call omits old results. The report retains byte counts and range coordinates without source. The request and policy are unchanged. Old records remain readable. Use a compatible Core to reopen runs with compacted samples because older strict journal decoders may reject the extra field.
+[W5 worker operations](WORKER-PROVIDERS.md) add optional `execution_policy.worker_tools` to W4 isolated task execution. The object requires `versions` (a nonempty map of CLI names to exact version strings), `max_calls` (2–8 per dispatch) and `timeout_seconds` (1–180 per model call). The assembly, gate, graph and recovery retain the policy. Require the `worker_tools` and `isolated_workspace` features. Only use explicitly approved, eligible CLI pins. No new RPC executes worker operations.
 
-[W7 private artifacts](WORKER-ARTIFACTS.md) add optional boolean `execution_policy.worker_artifacts`. Send true only to a known W7 build with `worker_tools`. Omitted or false keeps the inline journal format. No RPC advertises this field or returns the private BLOB. Use a compatible build to reopen opted-in state.
+[W6 context selection](LEAD-EXECUTION.md#w6-adaptive-worker-context) adds optional numeric `attempts[].compaction` to `v1.execution_report` when an editing call omits old results. The report retains byte counts and range coordinates without source. The request and policy are unchanged. Old records remain readable. Use a compatible Core to reopen runs with compacted samples because older strict journal decoders may reject the extra field.
 
-[W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The existing methods and defaults are unchanged. The method list alone does not establish enum support. Keep the desktop selection disabled pending client coordination.
+[W7 private artifacts](WORKER-ARTIFACTS.md) add optional boolean `execution_policy.worker_artifacts`. Send true only with the `worker_artifacts` feature and a valid `worker_tools` policy. Omitted or false keeps the inline journal format. The private BLOB stays in Core. Use a compatible build to reopen opted-in state.
+
+[W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The existing methods and defaults are unchanged. Require the `isolated_workspace` feature and both task workspace methods before enabling this option.
 
 [Task worktrees](LEAD-WORKTREES.md#read-contract-and-desktop-handoff) add `v1.task_workspaces` with `{id}` and `v1.task_diff` with `{id, seq, path}`. Check both methods before sending `execution_policy.workspace` set to `git_worktree`. Only the diff response includes source. Each sequence refers to one completed submission before shared-file resolution. The default `snapshot` workspace leaves existing policies and events unchanged.
 
@@ -87,8 +89,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| health | {} | protocol, version, pid, running count, supported wire names in `methods` and optional `restart_required` |
-| probe | {} | Array of provider, version, available and detail. Availability means the CLI printed a version |
+| health | {} | protocol, version, pid, running count, supported wire names in `methods`, optional `worker_capabilities` and optional `restart_required` |
+| probe | {} | Array of provider, version, available, detail and optional `worker_pin_eligible`. Availability means the CLI printed a version |
 | teams | {} | Up to 500 preset names sorted by name |
 | team | name | Agent array |
 | save_team | name, team | saved preset name in `saved` |

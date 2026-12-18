@@ -57,7 +57,35 @@ fn max_parallel() -> usize {
     4
 }
 
+const MIN_WORKER_BYTES: usize = 1024;
+
 impl Policy {
+    // Static field support only. Health must stay off the database, provider
+    // and filesystem paths, even with a busy writer or no installed CLIs.
+    pub(crate) fn worker_capabilities() -> Value {
+        use crate::worker::{self, providers};
+        json!({
+            "version": 1,
+            "features": ["isolated_workspace", "worker_tools", "context_compaction", "worker_artifacts"],
+            "providers": providers::CLIS,
+            "limits": {
+                "min_calls": providers::CALLS.start(),
+                "max_calls": providers::CALLS.end(),
+                "min_timeout_seconds": providers::TIMEOUT_SECONDS.start(),
+                "max_timeout_seconds": providers::TIMEOUT_SECONDS.end(),
+                "max_version_bytes": providers::VERSION_BYTES,
+                "min_worker_bytes": MIN_WORKER_BYTES,
+                "max_worker_bytes": crate::memory::CEILING,
+                "default_editor_bytes": workspace::DEFAULT_EDITOR_BYTES,
+                "artifact_file_bytes": worker::FILE_BYTES,
+                "artifact_total_bytes": worker::TOTAL_BYTES,
+                "max_event_bytes": crate::store::MAX_EVENT_BYTES,
+                "max_review_bytes": super::manager::REVIEW_BYTES,
+                "max_reply_bytes": crate::client::MAX_RESPONSE,
+            }
+        })
+    }
+
     pub(super) fn task_context(&self, task: &Task) -> bool {
         !task.writes.is_empty() && self.worker_context == WorkerContext::Task
     }
@@ -81,7 +109,7 @@ impl Policy {
         );
         ensure!(
             self.max_worker_bytes
-                .is_none_or(|n| (1024..=crate::memory::CEILING).contains(&n)),
+                .is_none_or(|n| (MIN_WORKER_BYTES..=crate::memory::CEILING).contains(&n)),
             "Worker byte limit must be 1024–262144"
         );
         ensure!(

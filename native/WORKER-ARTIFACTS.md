@@ -2,7 +2,7 @@
 
 ## Opt in
 
-Use the [fixture policy](examples/coordinate/worker-artifacts.json) only in an interactive, coordinated CLI job on a known W7 Core with a separate private home. The version pins belong to offline doubles. The plan gate carries `execution_policy.worker_artifacts`. Enabling it requires [worker tools](WORKER-PROVIDERS.md), an isolated workspace and task context. Omission and false keep the older job format. No RPC advertises support for this field.
+Use the [fixture policy](examples/coordinate/worker-artifacts.json) only in an interactive, coordinated CLI job on a known W7 Core with a separate private home. The version pins belong to offline doubles. The plan gate carries `execution_policy.worker_artifacts`. Enabling it requires [worker tools](WORKER-PROVIDERS.md), an isolated workspace and task context. Omission and false keep the older job format. Desktop clients must [negotiate the worker_artifacts feature](WORKER-IPC.md) before sending true.
 
 | Scope | Limit when enabled |
 | --- | --- |

@@ -1,5 +1,22 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I1–I2 · Worker desktop integration
+
+**2026-12-18 · codex/worker-ui-integration.** Start with the [I2 worker contract](WORKER-IPC.md) and [I3 assignment for the desktop owner](plans/workers/I3-desktop.md). Use the integrated branch with both I1 and I2 for desktop work. The desktop handoff describes the earlier UI baseline. Keep the P5B pair and the target branch separate.
+
+I1 applied the 44-path desktop delta from `a9789ff6` to `c3d4702f` under `apps/macos` on top of W8 `2dff5b02`. The I1 commit `5ab665a7` matched the preflight tree `f7137883c4351b020e51d36311c374aaedcf00e4`. Keep Core's LeadDesign.swift, LeadDesignTests.swift and stricter RunDraft.swift. I2 adds optional `health.worker_capabilities` and `probe[].worker_pin_eligible` with no protocol major, RPC, default policy or storage change. The offline fixtures include a sanitized plan snapshot and selected W6 and W7 evidence.
+
+| Local verification on macOS arm64 | Result |
+| --- | --- |
+| Release Core SHA-256 | `a291ed957f7060f3c50f10a697881eba3979967139215f7dcd641bd512ce31b6` |
+| Release desktop executable SHA-256 | `158beee0cf1e02a7d2337dc571da30777d96dbb03b72fe740aed694b926405c5` with distribution signing disabled |
+| Rust and support | 339 passed including 123 E2E, eight opt-in exclusions, 20 Python tests passed. Formatting and release Clippy passed with warnings denied. |
+| Swift | Strict test build passed. Standard `--require-p4` passed 79, including all ten P15B scenarios and nine Lead suites. Removing the positive test filter in a disposable copy of the runner yielded 304 distinct passes including those 79. |
+| Node | `npm test` passed 3,425 with 12 skips, zero failures or cancellations. |
+| Offline Lead rehearsal | Reached `awaiting_human`. All 12 checksums in the frozen P5B handoff matched. |
+
+**I3 blocker.** A separate check used the combined OmniCore RPC decoder against this Core with private doubles. Of eight responses at the plan gate, only the two legacy responses decoded. Both run and snapshot failed for isolated, tools and artifacts at the workspace enum. The existing passing Swift suites do not cover that failure. Keep the new controls disabled until the decoder, reviewed round trips and capability checks pass. No GUI, VoiceOver, live account, signing or release qualification was exercised. After I3 repeat integrated offline acceptance and reconcile the target independently, including its rejected sign-in fix and P16 evidence.
+
 ## W8 · Large project acceptance
 
 **2026-12-18 · codex/worker-workspace · pinned W7 commit df910129.** Both Node suites passed 3,425 tests each with 12 skips, no failures and no cancellations before the W7 commit. Those runs cover W7. W8 changes tests, doubles and documentation only. The release Core SHA-256 remains `12761d3a7d82ad4c75cc61a4f680ce6785e78b01e215be9b5582826d1a05a1c1`.

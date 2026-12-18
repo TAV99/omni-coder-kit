@@ -1,0 +1,118 @@
+{
+  "probe": [
+    {
+      "available": true,
+      "detail": "CLI detected. Login and quota unchecked.",
+      "provider": "codex",
+      "version": "offline 1.0",
+      "worker_pin_eligible": true
+    },
+    {
+      "available": true,
+      "detail": "CLI detected. Login and quota unchecked.",
+      "provider": "claude",
+      "version": "offline 1.0",
+      "worker_pin_eligible": true
+    },
+    {
+      "available": true,
+      "detail": "CLI detected. Login and quota unchecked.",
+      "provider": "agy",
+      "version": "offline 1.0",
+      "worker_pin_eligible": true
+    }
+  ],
+  "compacted_attempt": {
+    "agent": "Backend",
+    "compaction": {
+      "omitted_operations": [
+        2
+      ],
+      "omitted_ranges": [
+        {
+          "bytes": 3072,
+          "offset": 12,
+          "operation": 2
+        }
+      ],
+      "original_input_bytes": 10521,
+      "original_serialized_bytes": 10521
+    },
+    "input_bytes": 6291,
+    "model": "",
+    "output_bytes": 130,
+    "phase": "cook",
+    "provider": "claude",
+    "removed_context_bytes": 4230,
+    "role": "worker",
+    "seq": 92,
+    "serialized_bytes": 6291,
+    "status": "response",
+    "task_id": "a",
+    "turn_id": 1
+  },
+  "task_workspaces": {
+    "enabled": true,
+    "id": 3,
+    "items": [
+      {
+        "base_tree": "a23a1bb048c6d24551f9f6e556b1a07d5c5ead47",
+        "executor": "Backend",
+        "files": [
+          {
+            "additions": 1,
+            "after": "d213d93fa4eeec1720bd22a1f7e6e2fa94723b1da5a42f434cfde8f30f4cc0ee",
+            "before": "3e076e85992bdc0e4e60b416c667322e52e5e7fd950c3d0f52918f062cbf7ea1",
+            "deletions": 1,
+            "kind": "modified",
+            "path": "a.js"
+          }
+        ],
+        "isolation_digest": "3f9e81d2ba9a67d0ccfd94c4b5ec636c9aa5998ea12f9840aa49c881d3e3e9af",
+        "phase": "cook",
+        "result_tree": "b7d991d7ea878f21383e7552c1bde48a7d188240",
+        "reused": false,
+        "seq": 164,
+        "task_id": "a"
+      },
+      {
+        "base_tree": "bb11af5c5d60b20bead64e72bf1a6b270a3cc53c",
+        "executor": "Frontend",
+        "files": [
+          {
+            "additions": 1,
+            "after": "3285a33ed546e6882d63b4eebe6d36cec09a13d51b5156249ec5281f91929581",
+            "before": "89d8869f45f95c0ab85fb991bcab8f8421de7a1d563a8b982e96e62d7ac4551b",
+            "deletions": 1,
+            "kind": "modified",
+            "path": "b.js"
+          }
+        ],
+        "isolation_digest": "9f61cdc7da32ebd149934cc3a5b801795168bb446f4932d2dd25612891801cc9",
+        "phase": "cook",
+        "result_tree": "434f81abe34be85a2df6ff1b54117b5b264afc13",
+        "reused": false,
+        "seq": 165,
+        "task_id": "b"
+      }
+    ]
+  },
+  "events": [
+    {
+      "agent": "Backend",
+      "at": 1797580403,
+      "kind": "task_completed",
+      "message": "{\"artifact\":{\"bytes\":220262,\"sha256\":\"7452b99f7c8cf87a4b6432799f0a96206dbfee30766a1efa7c5a2a96ca8e190d\"},\"files\":{\"a.js\":\"d213d93fa4eeec1720bd22a1f7e6e2fa94723b1da5a42f434cfde8f30f4cc0ee\"},\"id\":\"a\",\"summary\":\"done\",\"workspace\":{\"base_tree\":\"a23a1bb048c6d24551f9f6e556b1a07d5c5ead47\",\"files\":[{\"additions\":1,\"after\":\"d213d93fa4eeec1720bd22a1f7e6e2fa94723b1da5a42f434cfde8f30f4cc0ee\",\"before\":\"3e076e85992bdc0e4e60b416c667322e52e5e7fd950c3d0f52918f062cbf7ea1\",\"deletions\":1,\"kind\":\"modified\",\"path\":\"a.js\"}],\"isolation_digest\":\"3f9e81d2ba9a67d0ccfd94c4b5ec636c9aa5998ea12f9840aa49c881d3e3e9af\",\"result_tree\":\"b7d991d7ea878f21383e7552c1bde48a7d188240\",\"reused\":false},\"workspace_digest\":\"03a0874f88f086307ba0f87b93993d4645909ea3a14189c736b2951d806222ab\"}",
+      "phase": "cook",
+      "seq": 164
+    },
+    {
+      "agent": "Backend",
+      "at": 1797580403,
+      "kind": "proposal",
+      "message": "{\"artifact\":{\"bytes\":220078,\"sha256\":\"34fd32655e9f8479198ca3ac2b866dfa66dc2fd1e546e2fcafb9a4b493e51ca4\"}}",
+      "phase": "cook",
+      "seq": 167
+    }
+  ]
+}

@@ -200,7 +200,7 @@ struct Change {
     content: String,
 }
 fn valid_content(text: &str) -> Result<()> {
-    context::check_edit(text, 32768)
+    context::check_edit(text, workspace::DEFAULT_EDITOR_BYTES)
 }
 impl TaskOutput {
     fn parse(text: &str, t: &Task, artifacts: bool) -> Result<Self> {

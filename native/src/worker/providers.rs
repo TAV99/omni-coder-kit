@@ -5,6 +5,18 @@ use crate::{Agent, engine, provider};
 use serde::Serialize;
 use std::{sync::atomic::AtomicBool, time::Duration};
 
+pub(crate) const CLIS: [&str; 3] = ["codex", "claude", "agy"];
+pub(crate) const CALLS: std::ops::RangeInclusive<usize> = 2..=8;
+pub(crate) const TIMEOUT_SECONDS: std::ops::RangeInclusive<u64> = 1..=180;
+pub(crate) const VERSION_BYTES: usize = 64;
+
+// The display probe and approved worker pins must agree on UTF-8 byte limits.
+pub(crate) fn valid_pin(version: &str) -> bool {
+    (1..=VERSION_BYTES).contains(&version.len())
+        && version.trim() == version
+        && !version.chars().any(char::is_control)
+}
+
 pub(crate) const FAILURES: [(&str, &str); 3] = [
     (
         "worker_tools_unavailable",
@@ -34,16 +46,13 @@ pub(crate) struct Policy {
 impl Policy {
     pub(crate) fn validate(&self) -> Result<()> {
         ensure!(
-            (2..=8).contains(&self.max_calls) && (1..=180).contains(&self.timeout_seconds),
+            CALLS.contains(&self.max_calls) && TIMEOUT_SECONDS.contains(&self.timeout_seconds),
             "Expected 2–8 worker calls and 1–180 seconds per call"
         );
         ensure!(!self.versions.is_empty(), "Missing worker CLI versions");
         for (cli, v) in &self.versions {
             ensure!(
-                matches!(cli.as_str(), "codex" | "claude" | "agy")
-                    && (1..=64).contains(&v.len())
-                    && v.trim() == v
-                    && !v.chars().any(char::is_control),
+                CLIS.contains(&cli.as_str()) && valid_pin(v),
                 "Expected a supported CLI and exact version"
             );
             context::check_text(v)?;

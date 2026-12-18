@@ -13,6 +13,7 @@ use std::{
 };
 
 pub type Files = BTreeMap<String, String>;
+pub(crate) const DEFAULT_EDITOR_BYTES: usize = 32 * 1024;
 
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -193,7 +194,7 @@ pub(crate) fn inputs_for(
     }
     let mut input: serde_json::Value =
         serde_json::from_str(&context::load(project, "edit", "", &a.skills)?)?;
-    let mut remaining = 32 * 1024;
+    let mut remaining = DEFAULT_EDITOR_BYTES;
     for name in existing(a) {
         let path = context::checked_path(project, Path::new(name))?;
         let text = if let Some(total) = budget.as_deref_mut() {
@@ -250,7 +251,7 @@ pub(crate) fn edits_for(
                         <= if artifacts {
                             crate::worker::FILE_BYTES
                         } else {
-                            32768
+                            DEFAULT_EDITOR_BYTES
                         }
                     && !e.content.contains('\0'),
                 "Invalid edit or scope violation by {}",

@@ -600,6 +600,7 @@ fn p15_compatibility() {
     let before = f.events(id);
     let legacy = f.legacy_cli(&["health"]);
     assert_eq!(legacy["protocol"], 1);
+    assert!(legacy.get("worker_capabilities").is_none());
     assert_eq!(legacy["pid"], f.health()["pid"]);
     assert_eq!(
         legacy["methods"],
@@ -773,3 +774,6 @@ mod worker_merge;
 
 #[path = "e2e/worker_large.rs"]
 mod worker_large;
+
+#[path = "e2e/worker_contract.rs"]
+mod worker_contract;

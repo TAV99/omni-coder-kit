@@ -61,39 +61,42 @@ pub(crate) fn probe_version(provider: &str, cancel: &AtomicBool) -> Result<Strin
     execute_observed(cmd, "", cancel, Duration::from_secs(4), None, Some(owner))
 }
 
+fn display_version(text: &str) -> Result<(String, bool)> {
+    let full = text.trim();
+    let first = full.lines().next().context("No CLI version returned")?;
+    crate::context::check_text(first)?;
+    ensure!(
+        !first.chars().any(char::is_control),
+        "Unexpected CLI version output"
+    );
+    let eligible = full == first && crate::worker::providers::valid_pin(full);
+    Ok((first.chars().take(64).collect(), eligible))
+}
+
 fn probe_one(provider: &str) -> ProviderInfo {
-    let result = probe_version(provider, &AtomicBool::new(false)).and_then(|text| {
-        let version = text
-            .trim()
-            .lines()
-            .next()
-            .context("No CLI version returned")?;
-        crate::context::check_text(version)?;
-        ensure!(
-            !version.chars().any(char::is_control),
-            "Unexpected CLI version output"
-        );
-        Ok(version.chars().take(64).collect::<String>())
-    });
-    let (version, available, detail) = match result {
-        Ok(version) => (
+    let result =
+        probe_version(provider, &AtomicBool::new(false)).and_then(|text| display_version(&text));
+    let (version, available, worker_pin_eligible, detail) = match result {
+        Ok((version, eligible)) => (
             version,
             true,
+            eligible,
             "CLI detected. Login and quota unchecked.".into(),
         ),
-        Err(err) => (String::new(), false, err.to_string()),
+        Err(err) => (String::new(), false, false, err.to_string()),
     };
     ProviderInfo {
         provider: provider.into(),
         version,
         available,
+        worker_pin_eligible,
         detail,
     }
 }
 
 pub fn probe() -> Vec<ProviderInfo> {
     thread::scope(|scope| {
-        let workers = ["codex", "claude", "agy"]
+        let workers = crate::worker::providers::CLIS
             .map(|provider| (provider, scope.spawn(move || probe_one(provider))));
         workers
             .into_iter()
@@ -102,6 +105,7 @@ pub fn probe() -> Vec<ProviderInfo> {
                     provider: provider.into(),
                     version: String::new(),
                     available: false,
+                    worker_pin_eligible: false,
                     detail: "Version probe interrupted".into(),
                 })
             })
@@ -750,6 +754,24 @@ fn execute_observed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_contract_only_complete_single_line_versions_are_eligible() {
+        assert_eq!(
+            display_version("  offline 1.0\r\n").unwrap(),
+            ("offline 1.0".to_owned(), true)
+        );
+        assert_eq!(
+            display_version("release\nsource=private").unwrap(),
+            ("release".to_owned(), false)
+        );
+        assert!(!display_version(&"x".repeat(65)).unwrap().1);
+        assert!(display_version(&"đ".repeat(32)).unwrap().1);
+        assert!(!display_version(&"đ".repeat(33)).unwrap().1);
+        for invalid in ["\n", "abc\0def", "api_key=private"] {
+            assert!(display_version(invalid).is_err());
+        }
+    }
 
     #[test]
     fn worker_providers_refuse_ambiguous_or_native_operations() {

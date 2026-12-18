@@ -516,6 +516,10 @@ impl Fixture {
                 assert!(matches!(method, "health" | "snapshot" | "events"));
                 let mut result = self.rpc(method, frame["params"].clone());
                 if method == "health" {
+                    result
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("worker_capabilities");
                     result["methods"] = json!(["v1.health", "v1.snapshot", "v1.events"]);
                 }
                 writeln!(

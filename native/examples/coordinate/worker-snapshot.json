@@ -1,0 +1,194 @@
+{
+  "chat_open": true,
+  "gate": {
+    "execution_policy": {
+      "max_parallel": 2,
+      "max_worker_bytes": 65536,
+      "order": "critical_path",
+      "provider_limits": {},
+      "worker_artifacts": true,
+      "worker_context": "task",
+      "worker_tools": {
+        "max_calls": 4,
+        "timeout_seconds": 10,
+        "versions": {
+          "agy": "offline 1.0",
+          "claude": "offline 1.0",
+          "codex": "offline 1.0"
+        }
+      },
+      "workspace": "isolated"
+    },
+    "kind": "plan",
+    "reviewer": "Review",
+    "tasks": [
+      {
+        "depends_on": [],
+        "id": "a",
+        "task": "first",
+        "worker": "Backend",
+        "writes": [
+          "a.js"
+        ]
+      },
+      {
+        "depends_on": [],
+        "id": "b",
+        "task": "second",
+        "worker": "Frontend",
+        "writes": [
+          "b.js"
+        ]
+      }
+    ],
+    "version": 1,
+    "waves": [
+      {
+        "tasks": [
+          "a",
+          "b"
+        ],
+        "wave": 1
+      }
+    ]
+  },
+  "graph": {
+    "attempt": 0,
+    "edges": [],
+    "execution_policy": {
+      "max_parallel": 2,
+      "max_worker_bytes": 65536,
+      "order": "critical_path",
+      "provider_limits": {},
+      "worker_artifacts": true,
+      "worker_context": "task",
+      "worker_tools": {
+        "max_calls": 4,
+        "timeout_seconds": 10,
+        "versions": {
+          "agy": "offline 1.0",
+          "claude": "offline 1.0",
+          "codex": "offline 1.0"
+        }
+      },
+      "workspace": "isolated"
+    },
+    "id": 4,
+    "shared_files": {},
+    "status": "running",
+    "tasks": [],
+    "waves": [],
+    "workspace_digest": null
+  },
+  "roles": {
+    "lead": {
+      "connection": "cli",
+      "last_outcome": "response",
+      "model": "",
+      "name": "Lead",
+      "provider": "codex",
+      "remaining": 0,
+      "switches": 0
+    },
+    "reviewer": {
+      "connection": "cli",
+      "last_outcome": null,
+      "model": "",
+      "name": "Review",
+      "provider": "codex",
+      "remaining": 0,
+      "switches": 0
+    }
+  },
+  "run": {
+    "allow_paid": false,
+    "coordinated": true,
+    "error": null,
+    "execution_policy": {
+      "max_parallel": 2,
+      "max_worker_bytes": 65536,
+      "order": "critical_path",
+      "provider_limits": {},
+      "worker_artifacts": true,
+      "worker_context": "task",
+      "worker_tools": {
+        "max_calls": 4,
+        "timeout_seconds": 10,
+        "versions": {
+          "agy": "offline 1.0",
+          "claude": "offline 1.0",
+          "codex": "offline 1.0"
+        }
+      },
+      "workspace": "isolated"
+    },
+    "finished": null,
+    "goal": "sum",
+    "id": 4,
+    "interactive": true,
+    "key": "worker-artifacts",
+    "output": null,
+    "parent": null,
+    "phase": "plan",
+    "project": "/fixture/project",
+    "rehearsal": false,
+    "share_handoff": false,
+    "started": 1700000000,
+    "status": "running",
+    "team": [
+      {
+        "connection": "cli",
+        "instructions": "",
+        "model": "",
+        "name": "Lead",
+        "permission": "prompt",
+        "provider": "codex",
+        "role": "lead",
+        "scope": "",
+        "skills": []
+      },
+      {
+        "connection": "cli",
+        "instructions": "",
+        "model": "",
+        "name": "Backend",
+        "permission": "edit",
+        "provider": "claude",
+        "role": "worker",
+        "scope": "a.js",
+        "skills": []
+      },
+      {
+        "connection": "cli",
+        "fallback_workers": [
+          "Backend"
+        ],
+        "instructions": "",
+        "model": "",
+        "name": "Frontend",
+        "permission": "edit",
+        "provider": "agy",
+        "role": "worker",
+        "scope": "b.js",
+        "skills": []
+      },
+      {
+        "connection": "cli",
+        "instructions": "",
+        "model": "",
+        "name": "Review",
+        "permission": "prompt",
+        "provider": "codex",
+        "role": "reviewer",
+        "scope": "",
+        "skills": []
+      }
+    ],
+    "test": "test.js"
+  },
+  "skill_manifest": null,
+  "steering_busy": false,
+  "steering_tasks": [],
+  "through_seq": 42,
+  "turns": []
+}

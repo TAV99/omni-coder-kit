@@ -43,6 +43,9 @@ pub struct ProviderInfo {
     pub provider: String,
     pub version: String,
     pub available: bool,
+    /// The complete version result fits the worker policy without truncation.
+    #[serde(default)]
+    pub worker_pin_eligible: bool,
     pub detail: String,
 }
 

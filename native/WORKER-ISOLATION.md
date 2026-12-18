@@ -4,7 +4,7 @@ The [W4 plan](plans/workers/W4-isolation.md) extends [task worktrees](LEAD-WORKT
 
 ## Enable explicitly
 
-Choose [isolated.json](examples/coordinate/isolated.json) in a W4-capable Core build. This is a CLI rollout. The existing health methods alone cannot distinguish W4 from older builds. No SwiftUI change or automatic selection is included. Existing jobs retain their policies. Avoid opening isolated runs in older clients that cannot decode the workspace value. Use a separate data directory for trials.
+Choose [isolated.json](examples/coordinate/isolated.json) in a W4-capable Core build. Desktop clients must [negotiate isolated_workspace](WORKER-IPC.md) before offering this option. Existing jobs retain their policies. Avoid opening isolated runs in older clients that cannot decode the workspace value. Use a separate data directory for trials.
 
 | Reviewed workspace | Timing | Input and evidence |
 | --- | --- | --- |
