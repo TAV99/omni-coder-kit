@@ -1,8 +1,16 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I4D and I5A · Current integration baseline
+
+**2026-12-18 · codex/worker-i4-integration.** Start with the [reconciled I4D results](plans/workers/I4D-evidence.md), [desktop report](../apps/macos/HANDOFF.md) and [I5 plan](plans/workers/I5-live.md). Merge `c6c65dff` contains the Core fork fix and exact input display. Commit `e5129947` adds the report. The selected local pair is `native/target/i4c-c6c65dff`. Earlier pairs and their measurements below are historical. Keep them separate.
+
+The [offline preflight](evidence/i5a/preflight.json) validated the private service, four profiles and a synthetic plan cancelled before approval. The inventory found three executable CLI names, including two candidate paths for Codex. The real account, model, version pins and quota remain unverified. Do not use the offline preset for a live run. It has a replacement worker, mock pins and a different timeout.
+
+**I5B is on hold.** No signed-in probe, model call or target merge was authorized. Resolve the [automatic retry and correction limits](plans/workers/I5-live.md#retry-and-budget-decision) before any live run. Review the [five target conflicts](plans/workers/INTEGRATION-MERGE.md) at I6. P16 pins and distribution approval stay separate.
+
 ## Core restart after a provider fork
 
-**2026-12-18 · codex/core-restart-lock · based on `4dd0974e`.** The [I4C handoff](plans/workers/I4C-handoff.md) and its frozen pair still describe the earlier build. The [writer lock change](ARCHITECTURE.md#persistence-and-restart) is separate. Keep testing I4C with its original pair. Qualify a new binary after integration.
+**2026-12-18 · codex/core-restart-lock · based on `4dd0974e`.** The [I4C handoff](plans/workers/I4C-handoff.md) and its frozen pair still describe the earlier build. The [writer lock change](ARCHITECTURE.md#persistence-and-restart) is separate. The later I4D report records the integrated pair.
 
 The macOS regression `service::restart_can_lock_while_a_forked_provider_has_not_execed` holds a forked child before exec with a pipe. Releasing the parent's descriptor reproduced `Another Core owns this data directory` on the original code. With `O_CLOFORK`, a new owner acquires the same lock immediately while the child is still alive. A concurrent owner is still refused. There is no retry, timeout change, PID lookup or socket cleanup before ownership. The non-macOS path is unchanged.
 
@@ -20,7 +28,7 @@ cargo test --locked --offline --release --no-fail-fast -- --test-threads=2
 
 ## I4C · Integrated offline handoff
 
-**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. A retest with the frozen pair, complete keyboard navigation and actual VoiceOver is still pending.
+**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. See I4D above for the completed walkthrough and deferred accessibility work.
 
 Two parallel Rust runs hit a lock error on immediate daemon restart in different tests. The initial stress run reported two failures. Its repeat passed 21 checks. Preserve the original observations and repeats in the linked test notes. Do not relax the single-writer lock. The [I5 plan](plans/workers/I5-live.md) is ready for scope review. No signed-in calls were made. Leave the [five target conflicts](plans/workers/INTEGRATION-MERGE.md), historical P16 pins, signing and distribution for their separate decisions.
 

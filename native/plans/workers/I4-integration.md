@@ -50,6 +50,6 @@ For additional coverage, a temporary copy of the runner used the strict build, k
 
 A separate [RPC regression](../../../apps/macos/OmniKit/Tests/OmniCoreTests/WorkerPolicyTests.swift) checks distinct dynamic dictionary keys for limits, CLI pins and file paths. No wire format change was needed. The first discovery test normalized `/private/tmp` to the `/tmp` alias with Foundation. Using the original canonical fixture path fixed the test.
 
-## Remaining checks
+## Follow-up
 
-The [I4C handoff](I4C-handoff.md) records the desktop fixes and I4B repeat at `364700c6`. The desktop owner still needs to check that exact pair. Verify the policy editor, review screen, refusals, receipts, keyboard, VoiceOver, reconnect and two visible windows on the actual app. Record executable hashes for that build. Keep live provider qualification, target reconciliation, P16 pin review, signing, notarization and release approval separate.
+The [I4C walkthrough](I4C-handoff.md) and [I4D evidence](I4D-evidence.md) distinguish the original pair from the integrated lock and display fixes. Follow the [I5 plan](I5-live.md) before any live call. Target reconciliation, signing, notarization and release approval remain open.

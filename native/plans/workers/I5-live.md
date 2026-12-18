@@ -1,30 +1,68 @@
 # I5 · Live CLI qualification plan
 
-**Prepared, no live execution.** Start from the [integrated I4C build](I4C-handoff.md) after the desktop owner records the visible retest. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. This phase qualifies a specific CLI version, account route, model and role on the chosen application build.
+**I5A complete. I5B awaits explicit approval.** The [I4D pair](I4D-evidence.md) is the selected offline baseline. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. Only a completed I5B trial can qualify a CLI version, account route, model and role on this build.
 
-## I5.0 · Written scope and offline entrance
+## I5A · Offline preparation
 
-- [ ] Confirm the frozen hashes, the I4B results, the desktop report and any remaining accessibility defects. Close safety blockers such as a wrong-run action, stale approval, unexpected writes or a missing policy field before starting.
-- [ ] Record explicit authorization for the CLI names, roles, model IDs, accounts by non-secret alias, maximum runs, retries, duration, quota or spend ceiling, and operator. Include every CLI reached by the version probe. Obtain a separate decision for any extra run, route, fallback or increased budget. If a requested limit cannot be enforced or monitored, do not start.
-- [ ] Choose a clean disposable project and a separate Core state directory. Use only synthetic inputs reviewed for sharing. Record a hash of the starting tree. Keep the offline fixture home, default project, previous journals and credential files out of the project. No paid API routes, remote adapters, Git remotes or delivery actions.
-- [ ] Verify the actual daemon PID, binary identity, protocol and [worker capabilities](../../WORKER-IPC.md). Review the available signed-in CLI paths before a single explicit probe. Stop for an unexpected executable, a changed version or a missing eligible pin. Pin each editor and any approved replacement byte-for-byte. A version check says nothing about sign-in or available quota.
+The [preflight receipt](../../evidence/i5a/preflight.json) records a disposable run on the build Mac. From the repository root with the reviewed local package and Node available, repeat the [tests](../../../scripts/core-reliability/test_i5_preflight.py) and [preflight](../../../scripts/core-reliability/i5_preflight.py).
 
-## I5.1 · Proposed minimum trial
+```sh
+/usr/bin/python3 -I -B scripts/core-reliability/test_i5_preflight.py
+/usr/bin/python3 -I -B scripts/core-reliability/i5_preflight.py
+```
 
-The first proposed scope is one interactive coordinated run, no retries or fallback, with Codex as Lead and reviewer, Claude and agy as the two editors. All four role and model choices still need approval. The fixture CLI versions are invalid for live use. Set a whole-run budget separately from the per-dispatch tool-call limit.
+The preflight takes no launch arguments. A missing package, changed manifest, capability mismatch, incomplete inventory or failed cleanup requires investigation. Keep the supplied SHA-256 values fixed. Requalification of another build needs a new review.
+
+| Check | Result on 2026-12-18 |
+| --- | --- |
+| Build | All 13 files matched the I4D manifest before and after. The desktop report and six I4B cases are recorded separately. |
+| Host inventory | Codex and agy resolve first under the user's local bin directory. Claude resolves via PATH. Codex had two candidate paths. This follows [Core discovery order](../../src/provider.rs) using file metadata only. Repeat in the actual launch environment. |
+| Private service | Staged the verified Core in a fresh private home. Checked the socket, service PID, executable identity, protocol 1, required methods, idle state and [worker capabilities](../../examples/coordinate/worker-capabilities.json). |
+| Passive registry | A fresh Discovery thread and a CLI-only preset returned four matching profiles without launching a provider. The Lead and reviewer use Codex. Claude edits only `a.js`, agy only `b.js`. No fallbacks. |
+| Plan rehearsal | A separate interactive coordinated job used only the reviewed doubles. Core retained the proposed policy and both fixture pins at the plan gate. Cancelled before approval. No editor ran. |
+| Cleanup | The starting project hash matched after shutdown. The test socket, temporary state and fixture processes were removed. No live credentials, prompts or home paths are in the receipt. |
+
+Use the three files in [audit.SOURCES](../../../scripts/core-reliability/audit.py) to recreate the synthetic project. The receipt hashes the compact sorted JSON map from filename to lowercase file SHA-256. Use only those files for the trial. Keep the two editor grants disjoint and the test immutable. The offline preset shipped with the package has a fallback and a ten-second timeout. Neither it nor its version pins are live inputs.
+
+## I5B · Authorization required
+
+No live version check, login, request, model selection, additional route or budget is approved by this document. Collect written scope before executing any signed-in CLI. Do not infer sign-in, provider capacity or available quota from local files.
+
+| Decision | Proposed scope | Approval |
+| --- | --- | --- |
+| Operator and environment | One operator, identified Mac, separate disposable project and state, reviewed executable paths | Pending |
+| Lead and reviewer | Codex CLI, separate roles, explicit model IDs and non-secret account aliases | Pending |
+| Editors | Claude CLI for `a.js`, agy for `b.js`, explicit model IDs and non-secret account aliases | Pending |
+| Version checks | One explicit probe of all three CLIs, plus automatic W5 checks before every editor call | Pending |
+| Scope | One Discovery thread and coordinated run. No operator retries, fallback routes, quota waits, private artifacts, API routes, remote Git or delivery | Pending |
+| Whole trial | Duration, quota or spend ceiling, monitoring method, internal retries and corrections, stop authority | Pending |
+
+### Retry and budget decision
+
+The original proposal requested zero retries. Empty fallback lists prevent delegation to another worker or CLI. They still allow the [same editor](../../src/graph/recovery.rs) to be selected again. [Discovery plan start](../../src/store/discovery.rs) sets `manual_recovery` to false. The [engine](../../src/engine.rs) can also schedule correction rounds after failed checks. The [W5](../../WORKER-PROVIDERS.md) four-call limit resets for each dispatch. It excludes Lead turns, review and local version probes. The per-call timeout cannot cap the entire trial.
+
+Keep I5B blocked if the required internal retry limit is zero or the chosen whole-run ceiling cannot be enforced or monitored. Either verify an enforceable control on a newly reviewed build or obtain explicit approval for bounded internal recovery and correction with a suitable budget. No implicit retries or spending are authorized. Never expand scope after a failed call.
+
+### After written approval only
+
+- [ ] Reconfirm the manifest and safety findings. Stop for a stale approval, wrong-run action, missing policy field or unexpected write. Record the operator, limits and controls for the selected scope.
+- [ ] Prepare the clean project and independent Core state. Verify the starting digest. Keep fixture homes, user journals, credentials and unrelated files out of the project. Review what will be shared.
+- [ ] Verify the actual service PID, binary, socket, protocol and [capabilities](../../WORKER-IPC.md). Check the resolved executable paths against approval. Probe only the approved CLIs. Stop on any unexpected path, unavailable CLI, ineligible editor pin or changed version. Preserve the exact eligible version strings. Keep API use and quota waiting disabled.
+
+### Proposed minimum trial
 
 1. Start a fresh Lead thread. Ask for two independent JavaScript modules whose exported numbers sum to three. Resolve questions, review the design and record its digest. Grant one existing module per editor and a fixed local test. Keep templates, tests and other files outside worker write grants.
-2. Inspect the team, model routes, scopes and assembly digest. Require isolated workspaces, task context, parallelism up to two, a 65,536-byte input limit and approved exact CLI pins. Propose four worker calls per dispatch and 60 seconds per call. Leave private artifact storage off for the first trial. No automatic expansion of a grant or limit.
+2. Inspect the team, model routes, scopes and assembly digest. Require empty fallback lists, isolated workspaces, task context, parallelism up to two, a 65,536-byte input limit and approved exact CLI pins. Propose four worker calls per dispatch and 60 seconds per call. Leave private artifact storage off for the first trial. No automatic expansion of a grant or limit.
 3. Confirm the gate matches the review, then approve once. Record each executor, handshake outcome, call count, workspace proof, task preview and any compaction. Keep prompts, bodies and diffs private. Require successful local tests and independent review on the merged candidate. Stop at `awaiting_human`. Do not accept, export, integrate or publish.
 4. Verify the original project hash, history, one approval and no duplicate dispatch. Record observed quota separately from estimated tokens. Stop the test-owned service, check that its socket and workers exited and dispose of the private fixture after recording redacted evidence.
 
-## I5.2 · Optional expansion and stop conditions
+### Optional expansion and stop conditions
 
 A passing trial covers only the combinations observed. Test Codex as an editor, alternate model routes or [W7 private storage](../../WORKER-ARTIFACTS.md) only within separately approved scope. For W7, use synthetic inputs above the inline limit and compare receipt digests and sizes before and after a normal restart. Keep forced quota depletion, authentication failures, denial, crash injection and cancellation tests offline.
 
 Stop on an unexpected provider, unapproved cost, unresolved receipt, pin drift, invalid tool frame, grant violation, sign-in request or project write. Do not retry automatically. Preserve completed work. Reconcile an uncertain response by reading the existing run and timeline before taking further action. Record the first failure and any explicitly approved repeat separately.
 
-## I5.3 · Report and exit
+### Report and exit
 
 | Build and role | CLI version and model | Approved limit / observed use | Gate and execution evidence | Outcome |
 | --- | --- | --- | --- | --- |

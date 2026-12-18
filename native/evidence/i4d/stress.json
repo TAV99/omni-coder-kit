@@ -1,0 +1,30 @@
+{
+  "blockers": [
+    "i3_desktop",
+    "resolved_target",
+    "reviewed_p16_pins",
+    "signing",
+    "notarization",
+    "release_approval"
+  ],
+  "cleanup": true,
+  "core_sha256": "3597904d3d91de7cb1c7de8bf670c92392015ce8b7e3115f802d5b79b19621f8",
+  "distribution_ready": false,
+  "inputs_sha256": "a8a153a9c9acb085130280eab340ad85ed4f1e985dd10f62849d758a439641e3",
+  "mode": "stress",
+  "results": {
+    "passes": 21,
+    "rounds": 3,
+    "tests": [
+      "readiness::coordination::k_four_workers_restart_mid_replan_and_retry_once",
+      "reliability::revoked_sign_in_preserves_sibling_without_replanning",
+      "worker_large::worker_large_quota_restart",
+      "worker_merge::worker_merge_crashes_on_both_sides_of_publication_never_inherit_decisions",
+      "worker_merge::worker_merge_discards_bad_receipts_and_transitive_dependents_only",
+      "worker_providers::worker_providers_recover_only_failed_grant",
+      "worker_readiness::provider_exit_and_lost_recovery_reply_preserve_one_checkpoint"
+    ]
+  },
+  "scope": "offline_integration",
+  "source_head": "c6c65dff61cd1feb171efe91ddca6b405b12ca13"
+}

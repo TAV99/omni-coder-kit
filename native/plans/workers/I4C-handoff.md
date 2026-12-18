@@ -1,5 +1,7 @@
 # I4C · Integrated desktop handoff
 
+> Historical walkthrough for `364700c6`. Use the [I4D evidence](I4D-evidence.md) for the current pair and desktop scope.
+
 ## Candidate identity
 
 On 2026-12-18 branch `codex/worker-i4-integration` merged I4B `504ad113` and I4C `e0a69222` into `364700c6f165bb8d81526b1caea23e266560a7bb`. The tree `dd70f25052960130b6a1c26acc1816417296ff46` matches the rehearsal. The production Swift sources match I4C. The native build inputs match I4B. Both sets of tests in WorkerPolicyTests.swift survived the merge.
