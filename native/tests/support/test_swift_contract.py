@@ -249,6 +249,37 @@ class ContractTests(unittest.TestCase):
         records.append(event("testEnded", [{"symbol": "pass"}]))
         (self.root / "worker-events.jsonl").write_text("\n".join(records))
 
+    def test_i4b_requires_each_execution_case_and_the_i3_evidence(self):
+        self.add_worker_results()
+        self.worker_events(self.examples)
+        suite = "OmniCoreTests.RustWorkerExecutionTests"
+        names = (
+            "isolatedTasksExposeSeparateProofsAndDiffs",
+            "workerToolsCompleteOneReviewedPlanAcrossTwoSessions",
+            "changedArtifactPolicyInvalidatesBothVersionAndDigest",
+            "toolDenialStopsWithoutAutomaticRetry",
+            "boundedWorkerContextReportsCompactionOnce",
+            "privateArtifactReceiptsSurviveReconnection",
+        )
+        self.assertEqual(self.results("--require-i3").returncode, 0)
+        missing = self.results("--require-i4b")
+        self.assertEqual(missing.returncode, 1)
+        for name in names:
+            self.assertIn(f"{suite}.{name}", missing.stderr)
+            self.add(suite, name)
+        self.check()
+        ok = self.results("--require-i4b")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("I4B matched 6/6", ok.stdout)
+        self.assertIn("I3 matched 8/8", ok.stdout)
+        ET.SubElement(self.suite[-1], "skipped")
+        self.check()
+        self.assertEqual(self.results("--require-i4b").returncode, 1)
+        self.suite[-1].remove(self.suite[-1][-1])
+        self.check()
+        self.worker_events(self.examples[:-1])
+        self.assertEqual(self.results("--require-i4b").returncode, 1)
+
     def test_i3_requires_p4_and_eight_policy_responses(self):
         self.check()
         missing = self.results("--require-i3")

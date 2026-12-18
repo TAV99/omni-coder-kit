@@ -10,9 +10,13 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | --- | --- | --- |
 | I1 | Reproduce the reviewed desktop delta from `c3d4702f` on Core `2dff5b02` | Applied on `codex/worker-ui-integration`, 44 paths |
 | I2 | [Field negotiation, pin eligibility and desktop fixtures](WORKER-IPC.md) | Implemented in Core, offline only |
-| I3 | [Swift decoder, policy controls, review, usage and errors](plans/workers/I3-desktop.md) | Pending UI owner |
-| I4 preparation | [Offline contract, conflict review, recovery, storage, soak and candidate rehearsal](plans/workers/INTEGRATION-READINESS.md) | Separate branch from `251c5231` |
-| Integrated acceptance | Recheck the exact pair, including P5B accessibility and reconnect | Pending I3 |
+| I3 | [Swift decoder, policy controls, review, usage and errors](plans/workers/I3-desktop.md) | Desktop commit `a4ff9c06` |
+| I4 preparation | [Offline contract, conflict review, recovery, storage, soak and candidate rehearsal](plans/workers/INTEGRATION-READINESS.md) | Readiness commit `72588eaf` |
+| I4A | [Combined contract and readiness](plans/workers/I4-integration.md) | Passed offline at `7287d51d` |
+| I4B | [Post-approval worker execution and stale decisions](plans/workers/I4-integration.md) | Six scenarios passed with real Core and offline CLI doubles |
+| I4C | Recheck the chosen desktop build on screen, including P5B accessibility and reconnect | Desktop owner, separate from this build |
+| I5 | Live qualification of reviewed provider versions | Pending separate approval |
+| I6 | Target reconciliation and P16 release checks | Pending conflict resolution, reviewed hashes and distribution approval |
 
 Keep the frozen P5B binaries separate. Reconcile the target branch and repeat the release checks on the resulting candidate before distribution.
 

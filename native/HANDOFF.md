@@ -1,5 +1,11 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I4A and I4B · Offline integration
+
+**2026-12-18 · codex/worker-i4-integration.** Start with the [integrated results and repeat commands](plans/workers/I4-integration.md). Merge `7287d51d` combines I3 `a4ff9c06` with readiness `72588eaf`. The I4B additions exercise the real release Core from OmniCoreTests through human review, including stale plan and assembly decisions. Use `bash native/test-swift-contract.sh --require-i4b apps/macos/OmniKit` to require the full worker suite. Keep the UI owner's separate I4C fixes out of this baseline. Recheck the selected pair after those changes.
+
+The expanded concurrent Swift run had four window failures before a clean repeat. The Node watchdog tests also needed a repeat under lower load. See the [test notes](plans/workers/I4-integration.md) before relying on those results. The [target conflict review](plans/workers/INTEGRATION-MERGE.md) still applies. Keep the P5B handoff, P16 pins and `3.2.0` unchanged.
+
 ## I4 preparation · Offline readiness
 
 **2026-12-18 · codex/integration-readiness from I2 `251c5231`.** Work here is separate from the active I3 checkout. Read the [runbook and evidence](plans/workers/INTEGRATION-READINESS.md) and [conflict review](plans/workers/INTEGRATION-MERGE.md). The staged rehearsal used a locally rebuilt Core with SHA-256 `bd4095abcd96ede17cb31171d3b38d2286082f74106848eb098b9aea54581ffb`. This hash differs from the I2 handoff and the reviewed P16 binary. Each set of measurements belongs to its recorded image.
@@ -23,7 +29,7 @@ I1 applied the 44-path desktop delta from `a9789ff6` to `c3d4702f` under `apps/m
 | Node | `npm test` passed 3,425 with 12 skips, zero failures or cancellations. |
 | Offline Lead rehearsal | Reached `awaiting_human`. All 12 checksums in the frozen P5B handoff matched. |
 
-**I3 blocker.** A separate check used the combined OmniCore RPC decoder against this Core with private doubles. Of eight responses at the plan gate, only the two legacy responses decoded. Both run and snapshot failed for isolated, tools and artifacts at the workspace enum. The existing passing Swift suites do not cover that failure. Keep the new controls disabled until the decoder, reviewed round trips and capability checks pass. No GUI, VoiceOver, live account, signing or release qualification was exercised. After I3 repeat integrated offline acceptance and reconcile the target independently, including its rejected sign-in fix and P16 evidence.
+**Historical I2 issue, resolved by I3.** The earlier decoder accepted only the two legacy responses. I3 decoded all eight run and snapshot responses on the integrated branch. See the I4 results above for the post-approval checks.
 
 ## W8 · Large project acceptance
 

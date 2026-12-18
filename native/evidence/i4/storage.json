@@ -1,0 +1,72 @@
+{
+  "blockers": [
+    "i3_desktop",
+    "resolved_target",
+    "reviewed_p16_pins",
+    "signing",
+    "notarization",
+    "release_approval"
+  ],
+  "cleanup": true,
+  "core_sha256": "49ad7e02c34913491a79c72d76a6c07dee0c3b6239638b2fe6ee8f613db2d7ae",
+  "distribution_ready": false,
+  "inputs_sha256": "045ab6a5204b9cf422458b9b8afb7d3c76c28a2ec0145c00118efc4bf96363cd",
+  "mode": "storage",
+  "results": {
+    "artifacts": {
+      "existing_editor_bytes": 440056,
+      "live_samples": [
+        {
+          "db_bytes": 4096,
+          "wal_bytes": 127752
+        },
+        {
+          "db_bytes": 4096,
+          "wal_bytes": 1573872
+        },
+        {
+          "db_bytes": 4096,
+          "wal_bytes": 3003512
+        }
+      ],
+      "pending_preserved": true,
+      "private_bytes": 1761360,
+      "rejected_preserved": true,
+      "replay_without_calls": true,
+      "retained": 8,
+      "runs": 2,
+      "stopped_bytes": 1916928
+    },
+    "migration": {
+      "backup_integrity": true,
+      "blockers": [
+        "desktop_checks",
+        "signing",
+        "notarization",
+        "release_approval"
+      ],
+      "core": "0.1.0",
+      "corrupt_refused": true,
+      "desktop_checks": "missing",
+      "distribution_ready": false,
+      "events": 59,
+      "failed_migration": true,
+      "future_refused": true,
+      "limited_write_refused": true,
+      "migration_from": 2,
+      "notarization": "unverified",
+      "old_schema": 3,
+      "protocol": 1,
+      "receipt_replay": true,
+      "restore_drill": "passed",
+      "rollback_matches": true,
+      "runs": 2,
+      "schema": 3,
+      "signing": "unverified",
+      "source_unchanged": true
+    },
+    "prior_sha256": "5e8ac86fd3b581258753b796da1978c1dd39498f346ae0dcaee1c94f90d4a08c"
+  },
+  "scope": "offline_integration",
+  "source_head": "7287d51d288064cd4de7d65d43d5f02b3adf3855"
+}

@@ -4,18 +4,18 @@ set -euo pipefail
 native=$(cd "$(dirname "$0")" && pwd -P)
 phase=
 case "${1:-}" in
-    --require-p2|--require-p3|--require-p4|--require-i3) phase=$1; shift ;;
+    --require-p2|--require-p3|--require-p4|--require-i3|--require-i4b) phase=$1; shift ;;
 esac
 kit=${1:-"$native/../apps/macos/OmniKit"}
 if [[ $# -gt 1 || $kit == -* || ! -f "$kit/Tests/OmniCoreTests/RustContractTests.swift" ]]; then
-    echo 'Usage: bash native/test-swift-contract.sh [--require-p2|--require-p3|--require-p4|--require-i3] [/path/to/apps/macos/OmniKit]' >&2
+    echo 'Usage: bash native/test-swift-contract.sh [--require-p2|--require-p3|--require-p4|--require-i3|--require-i4b] [/path/to/apps/macos/OmniKit]' >&2
     exit 2
 fi
 kit=$(cd "$kit" && pwd -P)
 export PATH="$HOME/.cargo/bin:$PATH"
 check="$native/tests/support/swift_contract.py"
 set -- inputs "$native"
-if [[ $phase == --require-i3 ]]; then
+if [[ $phase == --require-i3 || $phase == --require-i4b ]]; then
     set -- "$@" "$phase"
 fi
 /usr/bin/python3 -B "$check" "$@"
@@ -71,7 +71,7 @@ quota_suite='OmniCoreTests[.]RustQuotaTests'
 swift test --filter "$quota_suite" --xunit-output "$scratch/results-quota.xml"
 set -- --skip-build --filter 'IPCContractTests|Rust[A-Za-z]+Tests' --skip "$quota_suite" \
     --xunit-output "$scratch/results.xml"
-if [[ $phase == --require-i3 ]]; then
+if [[ $phase == --require-i3 || $phase == --require-i4b ]]; then
     set -- "$@" --event-stream-output-path "$scratch/worker-events.jsonl"
 fi
 swift test "$@"

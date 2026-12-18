@@ -57,6 +57,30 @@ enum WorkerFixtures {
 }
 
 @Suite struct WorkerPolicyDecodingTests {
+    @Test func rpcPreservesDynamicKeysWithUnderscores() throws {
+        let names = ["future_cli", "futureCli"]
+        let versions = [names[0]: "v1", names[1]: "v2"]
+        let limits = [names[0]: 1, names[1]: 2]
+        let policy = try WorkerFixtures.decode(CoreIPC.ExecutionPolicy.self, [
+            "provider_limits": limits,
+            "worker_tools": ["versions": versions, "max_calls": 4, "timeout_seconds": 10] as [String: Any]
+        ] as [String: Any])
+        #expect(policy.providerLimits == limits)
+        #expect(policy.workerTools?.versions == versions)
+        let roundTrip = try WorkerFixtures.decode(CoreIPC.ExecutionPolicy.self, WorkerFixtures.encoded(policy))
+        #expect(roundTrip.providerLimits == limits)
+        #expect(roundTrip.workerTools?.versions == versions)
+
+        let paths = ["api_route.js", "apiRoute.js"]
+        let files = Dictionary(uniqueKeysWithValues: paths.map {
+            ($0, ["path": $0, "first": "a", "second": "b", "status": "pending"])
+        })
+        let graph = try WorkerFixtures.decode(CoreIPC.Graph.self, [
+            "id": 1, "attempt": 1, "status": "running", "tasks": [], "shared_files": files
+        ] as [String: Any])
+        #expect(graph.sharedFiles.mapValues(\.path) == Dictionary(uniqueKeysWithValues: paths.map { ($0, $0) }))
+    }
+
     @Test func recordedSnapshotDecodesThroughTheRPCReader() throws {
         let fixture = try WorkerFixtures.object("worker-snapshot.json")
         let snapshot = try WorkerFixtures.decode(CoreIPC.Snapshot.self, fixture)

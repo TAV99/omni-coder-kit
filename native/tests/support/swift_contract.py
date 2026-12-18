@@ -1,4 +1,4 @@
-"""Validate shared inputs and Swift Testing xUnit reports for P15B, Lead and I3."""
+"""Validate shared inputs and Swift Testing xUnit reports for P15B, Lead, I3 and I4B."""
 import argparse
 import json
 import os
@@ -40,6 +40,15 @@ WORKER_TESTS = (
     "healthIsPassiveAndPinsComeOnlyFromAnExplicitCheck",
     "retryKeepsTheReviewedPolicyAndOlderConnectionsOnlyRead",
     "assemblyIsVerifiedBeforeThePlanStarts",
+)
+EXECUTION_SUITE = "OmniCoreTests.RustWorkerExecutionTests"
+EXECUTION_TESTS = (
+    "isolatedTasksExposeSeparateProofsAndDiffs",
+    "workerToolsCompleteOneReviewedPlanAcrossTwoSessions",
+    "changedArtifactPolicyInvalidatesBothVersionAndDigest",
+    "toolDenialStopsWithoutAutomaticRetry",
+    "boundedWorkerContextReportsCompactionOnce",
+    "privateArtifactReceiptsSurviveReconnection",
 )
 WORKER_EXAMPLES = {
     "execution-policy": ("max_parallel", "provider_limits"),
@@ -137,7 +146,7 @@ def verified_worker_cases(directory):
     return passed and ended == len(expected) and sorted(started) == expected
 
 
-def check_cases(directory, kit=None, *, required_phase=0, require_i3=False):
+def check_cases(directory, kit=None, *, required_phase=0, require_i3=False, require_i4b=False):
     passed = set()
     errors = []
     # SwiftPM can emit a separate, empty XCTest suite alongside Swift Testing.
@@ -162,7 +171,11 @@ def check_cases(directory, kit=None, *, required_phase=0, require_i3=False):
     if missing:
         errors.append("Missing passing scenarios " + ", ".join(missing))
     counts = {}
-    if require_i3:
+    if require_i4b:
+        absent = [name for name in EXECUTION_TESTS if (EXECUTION_SUITE, name) not in passed]
+        errors.extend(f"Missing passing execution test {EXECUTION_SUITE}.{name}" for name in absent)
+        counts[EXECUTION_SUITE] = len(EXECUTION_TESTS) - len(absent)
+    if require_i3 or require_i4b:
         required_phase = 4
         for name in WORKER_TESTS:
             if (WORKER_SUITE, name) not in passed:
@@ -222,9 +235,13 @@ if __name__ == "__main__":
                            const=number, default=0, help=f"require Lead suites through P{number}")
     phase.add_argument("--require-i3", action="store_true",
                        help="check worker examples on inputs or require P4 and all policy responses on results")
+    phase.add_argument("--require-i4b", action="store_true",
+                       help="require all I3 checks and the offline post-approval execution scenarios")
     args = parser.parse_args()
+    if args.require_i4b:
+        args.require_i3 = True
     if args.require_i3 and args.mode not in ("inputs", "results"):
-        parser.error("Only inputs and results accept --require-i3")
+        parser.error("Only inputs and results accept --require-i3 or --require-i4b")
     if args.mode != "results" and (args.kit or args.required_phase):
         parser.error("Only results accepts a kit or a Lead phase")
     mode, directory = args.mode, args.directory
@@ -238,9 +255,12 @@ if __name__ == "__main__":
             check_ready(directory, mode == "ready")
         elif mode == "results":
             issues, matched, passed, counts = check_cases(
-                Path(directory), args.kit, required_phase=args.required_phase, require_i3=args.require_i3)
+                Path(directory), args.kit, required_phase=args.required_phase,
+                require_i3=args.require_i3, require_i4b=args.require_i4b)
             for name, count in counts.items():
-                if name == WORKER_SUITE:
+                if name == EXECUTION_SUITE:
+                    print(f"I4B matched {count}/{len(EXECUTION_TESTS)} execution scenarios in {name}")
+                elif name == WORKER_SUITE:
                     print(f"I3 matched {count}/{2 * len(WORKER_POLICIES)} policy responses in {name}")
                 else:
                     print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
