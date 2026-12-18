@@ -1,5 +1,17 @@
 # Omni Native Core handoff · 2026-12-18
 
+## W4 · Isolated execution workspaces
+
+**2026-12-18 · codex/worker-workspace · base 5ea66acd.** W0–W3 and the nine plans were committed after the normal and four-way Node runs each passed 3,425 tests with 12 skips. W4 is a separate change. The [W4 plan](plans/workers/W4-isolation.md), [command guide](WORKER-ISOLATION.md) and [sample policy](examples/coordinate/isolated.json) cover opt-in execution. Keep `codex/lead-readiness` and the P5B pair untouched.
+
+Use the existing interactive coordination or assembly flow with `workspace` set to `isolated` and `worker_context` set to `task`. Approval still precedes dispatch. Core stages a private source view and separate synthetic Git base. Workers can supply W3 anchored edits to existing targets. The same validated full output feeds merge, test, review and human acceptance. The 32 KiB live source limit and existing event limits remain. The W3 preview continues to support larger local files independently.
+
+Six CLI E2E cases passed, including a dirty Git project, simultaneous questions, malicious changes to the scratch view, cancellation, a hard interruption during preparation, fresh approval on recovery, checkpoint reuse and an attempted cross-run proof substitution. A negative control reproduced deletion of a substituted directory on cancellation. The fix pins the original inode and skips cleanup if the root identity changes. Crash residue is never a recovery source. See [cleanup and sandbox boundaries](WORKER-ISOLATION.md#lifetime-and-limits).
+
+The single-threaded release suite passed 307 tests, including 97 E2E cases, with eight opt-in exclusions. Release Clippy across all features and targets, formatting, the Graphify regression and 20 Python support tests passed. Release Core SHA-256 `5a58beb54cadacb6ab14a7bca91d0971e7ad173ae5bfa119d29c8c2febf9f2b3` identifies this CLI-only build. The 12 original P5B checksums still match. The Node totals above cover the W0–W3 commit.
+
+Next is [W5 provider execution](plans/workers/W5-providers.md). Scope provider operations to the approved task and keep native tools behind verified capabilities. W4 grants no shell or new provider filesystem access. Coordinate any desktop rollout separately. Older clients cannot infer support for the new enum from the existing method names.
+
 ## Worker preview
 
 **2026-12-18 · codex/worker-workspace · base 4aea4e52.** [W0–W3](ROADMAP.md#worker-workspaces-w0w8) are verified offline in the separate worker worktree. See the [limit audit](plans/workers/AUDIT.md) and [command guide](WORKER-PREVIEW.md). The new command reads only explicitly granted files and validates changes in memory. Existing runs still send whole files and keep their original size limits. No RPC, database, desktop, provider execution or P5B artifact changed.
@@ -12,7 +24,7 @@
 
 The single-threaded offline release suite passed 301 tests with eight opt-in exclusions. Formatting, release Clippy across all features and targets with warnings denied, and 20 Python support cases passed. Release Core SHA-256 `39c7ab1378d034cd037ed71aad8e13af2cf743c5e8aa97d0125ab03154fddc91` identifies this local verification build. Keep it separate from Lead P5B.
 
-Next is [W4 isolation](plans/workers/W4-isolation.md). Derive grants from an approved plan, freeze a private task base, bind it to the attempt and revalidate the candidate at import. The offline CLI assumes trusted arguments. Do not expose it as an unrestricted provider command. [W5](plans/workers/W5-providers.md) owns provider dispatch. [W7](plans/workers/W7-merge.md) owns large-artifact recovery, review and merge.
+[W4 isolation](plans/workers/W4-isolation.md) follows this baseline. The offline CLI assumes trusted arguments. Do not expose it as an unrestricted provider command. [W5](plans/workers/W5-providers.md) owns provider dispatch. [W7](plans/workers/W7-merge.md) owns large-artifact recovery, review and merge.
 
 ## Lead reliability · separate offline worktree
 

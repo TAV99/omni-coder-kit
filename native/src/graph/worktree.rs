@@ -1,6 +1,7 @@
 //! Stage each editor submission against the frozen inputs in a disposable repository.
 //! Only Core can see the worktree. No provider receives a path or a Git capability.
 use super::*;
+use crate::worker::isolation::OwnedDir;
 use std::{fs, io::Write, path::Path, process::Command, time::Duration};
 
 pub(crate) const FAILURE: &str = "Task workspace verification failed";
@@ -8,6 +9,8 @@ pub(crate) const FAILURE: &str = "Task workspace verification failed";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) isolation_digest: Option<String>,
     base_tree: String,
     result_tree: String,
     reused: bool,
@@ -70,26 +73,31 @@ fn index(root: &Path, cancel: &AtomicBool) -> Result<String> {
     Ok(git(root, &["write-tree"], cancel)?.trim().to_owned())
 }
 
-pub(super) fn stage(
-    snapshot: &str,
-    task: &Task,
-    output: &TaskOutput,
-    reused: bool,
-    cancel: &AtomicBool,
-) -> Result<Evidence> {
+pub(super) struct Prepared {
+    scratch: OwnedDir,
+    tree: std::path::PathBuf,
+    base_tree: String,
+    data: Value,
+    paths: HashSet<String>,
+}
+
+pub(super) fn prepare(snapshot: &str, task: &Task, cancel: &AtomicBool) -> Result<Prepared> {
     active(cancel)?;
     let data: Value = serde_json::from_str(snapshot)?;
-    let scratch = crate::private_scratch()?;
+    let scratch = OwnedDir::new(crate::private_scratch()?)?;
     // macOS may spell TMPDIR through /var. Resolve the private root once
     // so O_NOFOLLOW_ANY still rejects links under the workspace.
-    let root = scratch.path().canonicalize()?;
+    let root = scratch.path()?;
     let seed = root.join("seed");
     let tree = root.join("task");
     fs::create_dir(&seed)?;
     git(&seed, &["init", "--quiet", "--template="], cancel)?;
     let mut paths = HashSet::new();
     for name in &task.writes {
-        ensure!(paths.insert(name) && workspace::valid_name(name), FAILURE);
+        ensure!(
+            paths.insert(name.clone()) && workspace::valid_name(name),
+            FAILURE
+        );
         if let Some(text) = data["source"].get(name) {
             put(&seed, name, text.as_str().context(FAILURE)?)?;
         } else {
@@ -120,84 +128,111 @@ pub(super) fn stage(
         ],
         cancel,
     )?;
-    let mut files = vec![];
-    for change in &output.files {
-        let path = &change.path;
-        ensure!(paths.remove(path), FAILURE);
-        let before = if let Some(old) = data["source"].get(path) {
-            let original = workspace::original(&tree, path)?;
-            ensure!(old == &original, FAILURE);
-            fs::remove_file(tree.join(path))?;
-            hash(original)
-        } else {
-            workspace::ABSENT.into()
-        };
-        put(&tree, path, &change.content)?;
-        let after = hash(&change.content);
-        let kind = if before == workspace::ABSENT {
-            "created"
-        } else if before == after {
-            "unchanged"
-        } else {
-            "modified"
-        };
-        files.push(FileStat {
-            path: path.clone(),
-            before,
-            after,
-            kind: kind.into(),
-            additions: 0,
-            deletions: 0,
-        });
-    }
-    ensure!(paths.is_empty(), FAILURE);
-    let result_tree = index(&tree, cancel)?;
-    // Verify what Git actually recorded, including files with zero changed lines.
-    for file in &files {
-        let blob = format!("{result_tree}:{}", file.path);
-        ensure!(
-            hash(git(&tree, &["cat-file", "blob", &blob], cancel)?) == file.after,
-            FAILURE
-        );
-    }
-    let stats = git(
-        &tree,
-        &[
-            "diff",
-            "--cached",
-            "--numstat",
-            "-z",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "HEAD",
-            "--",
-        ],
-        cancel,
-    )?;
-    let mut changed = files
-        .iter_mut()
-        .filter(|f| f.kind != "unchanged")
-        .map(|f| (f.path.clone(), f))
-        .collect::<BTreeMap<_, _>>();
-    for record in stats.split_terminator('\0') {
-        let mut fields = record.splitn(3, '\t');
-        let added = fields.next().context(FAILURE)?.parse()?;
-        let removed = fields.next().context(FAILURE)?.parse()?;
-        let file = changed
-            .remove(fields.next().context(FAILURE)?)
-            .context(FAILURE)?;
-        file.additions = added;
-        file.deletions = removed;
-    }
-    ensure!(changed.is_empty(), FAILURE);
-    scratch.close()?;
-    Ok(Evidence {
+    Ok(Prepared {
+        scratch,
+        tree,
         base_tree,
-        result_tree,
-        reused,
-        files,
+        data,
+        paths,
     })
+}
+
+impl Prepared {
+    pub(super) fn finish(
+        self,
+        output: &TaskOutput,
+        reused: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Evidence> {
+        active(cancel)?;
+        let Self {
+            scratch,
+            tree,
+            base_tree,
+            data,
+            mut paths,
+        } = self;
+        scratch.path()?;
+        let mut files = vec![];
+        for change in &output.files {
+            let path = &change.path;
+            ensure!(paths.remove(path), FAILURE);
+            let before = if let Some(old) = data["source"].get(path) {
+                let original = workspace::original(&tree, path)?;
+                ensure!(old == &original, FAILURE);
+                fs::remove_file(tree.join(path))?;
+                hash(original)
+            } else {
+                workspace::ABSENT.into()
+            };
+            put(&tree, path, &change.content)?;
+            let after = hash(&change.content);
+            let kind = if before == workspace::ABSENT {
+                "created"
+            } else if before == after {
+                "unchanged"
+            } else {
+                "modified"
+            };
+            files.push(FileStat {
+                path: path.clone(),
+                before,
+                after,
+                kind: kind.into(),
+                additions: 0,
+                deletions: 0,
+            });
+        }
+        ensure!(paths.is_empty(), FAILURE);
+        let result_tree = index(&tree, cancel)?;
+        // Verify what Git actually recorded, including files with zero changed lines.
+        for file in &files {
+            let blob = format!("{result_tree}:{}", file.path);
+            ensure!(
+                hash(git(&tree, &["cat-file", "blob", &blob], cancel)?) == file.after,
+                FAILURE
+            );
+        }
+        let stats = git(
+            &tree,
+            &[
+                "diff",
+                "--cached",
+                "--numstat",
+                "-z",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "HEAD",
+                "--",
+            ],
+            cancel,
+        )?;
+        let mut changed = files
+            .iter_mut()
+            .filter(|f| f.kind != "unchanged")
+            .map(|f| (f.path.clone(), f))
+            .collect::<BTreeMap<_, _>>();
+        for record in stats.split_terminator('\0') {
+            let mut fields = record.splitn(3, '\t');
+            let added = fields.next().context(FAILURE)?.parse()?;
+            let removed = fields.next().context(FAILURE)?.parse()?;
+            let file = changed
+                .remove(fields.next().context(FAILURE)?)
+                .context(FAILURE)?;
+            file.additions = added;
+            file.deletions = removed;
+        }
+        ensure!(changed.is_empty(), FAILURE);
+        scratch.close()?;
+        Ok(Evidence {
+            isolation_digest: None,
+            base_tree,
+            result_tree,
+            reused,
+            files,
+        })
+    }
 }
 
 impl Evidence {
@@ -206,10 +241,16 @@ impl Evidence {
     }
 }
 
-pub(super) fn verify(value: &Value, checkpoint: &Checkpoint, reused: bool) -> Result<()> {
+pub(super) fn verify(
+    value: &Value,
+    checkpoint: &Checkpoint,
+    reused: bool,
+    expected: Option<String>,
+) -> Result<()> {
     let evidence: Evidence = serde_json::from_value(value["workspace"].clone())?;
     ensure!(
         evidence.digest(checkpoint)? == value["workspace_digest"]
+            && evidence.isolation_digest == expected
             && evidence.reused == reused
             && evidence.files.len() == checkpoint.output.files.len()
             && evidence
@@ -227,6 +268,16 @@ pub(super) fn verify(value: &Value, checkpoint: &Checkpoint, reused: bool) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn stage(
+        snapshot: &str,
+        task: &Task,
+        output: &TaskOutput,
+        reused: bool,
+        cancel: &AtomicBool,
+    ) -> Result<Evidence> {
+        prepare(snapshot, task, cancel)?.finish(output, reused, cancel)
+    }
 
     fn task(writes: &[&str]) -> Task {
         Task {

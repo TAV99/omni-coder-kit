@@ -2,6 +2,8 @@
 
 **Development branch `codex/lead-design`, 2026-12-15.** This is an optional extension of the [execution policy](LEAD-EXECUTION.md). Check `health.methods` for both `v1.task_workspaces` and `v1.task_diff` before enabling it. Older clients and stored jobs retain the snapshot behavior. No database migration is required.
 
+For [W4 isolated execution](WORKER-ISOLATION.md) use a W4-capable build and the separate `isolated` policy. The lifecycle below describes `git_worktree`.
+
 ## Enable on an interactive CLI coordination run
 
 Set `"workspace": "git_worktree"` inside the reviewed `execution_policy`. The same policy travels through `v1.start` or the Lead assembly preview, plan approval, replans and child recovery. The default `snapshot` is omitted from serialized policies to preserve existing digests. Unknown modes fail validation. A policy also opts into the scheduling defaults in [D](LEAD-EXECUTION.md#d--scheduling).

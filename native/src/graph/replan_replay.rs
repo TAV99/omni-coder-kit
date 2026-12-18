@@ -2,8 +2,9 @@
 use super::*;
 
 impl Replay {
-    pub(crate) fn for_job(enabled: bool, policy: Option<Policy>) -> Self {
+    pub(crate) fn for_job(run_id: i64, enabled: bool, policy: Option<Policy>) -> Self {
         Self {
+            run_id,
             structural: enabled,
             policy,
             ..Self::default()

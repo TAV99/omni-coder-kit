@@ -13,6 +13,7 @@ use std::{
 
 #[derive(Default)]
 pub struct Interaction {
+    pub run_id: i64,
     pub routes: crate::routes::Routes,
     state: Mutex<State>,
     wake: Condvar,

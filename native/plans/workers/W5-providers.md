@@ -10,7 +10,7 @@
 
 ## Entry and constraints
 
-Start from W4 isolation and reviewed per-provider capability matrix. Paths below are relative to `native/`. Use a separate worktree, private test data and CLI doubles. Keep the frozen P5B pair untouched. Review any new contract before enabling it. Preserve legacy behavior for clients that omit it. Keep desktop work separate.
+Start from [W4 isolation](../../WORKER-ISOLATION.md) and a reviewed per-provider capability matrix. The W4 view stays private to Core. Keep the provider sandbox and mediate tool requests through the approved task instead of passing an unrestricted workspace path. Paths below are relative to `native/`. Use a separate worktree, private test data and CLI doubles. Keep the frozen P5B pair untouched. Review any new contract before enabling it. Preserve legacy behavior for clients that omit it. Keep desktop work separate.
 
 ## Files and interfaces
 

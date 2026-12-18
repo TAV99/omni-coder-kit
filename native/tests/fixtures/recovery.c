@@ -132,6 +132,11 @@ int main(int argc, char **argv) {
         if (strstr(prompt,"dialogue-transfer") && (strstr(prompt,"Design the dependency graph") ||
             strstr(prompt,"If a requirement is genuinely missing") || strstr(prompt,"Clarification data")))
             return transfer_question(prompt,mode);
+        if (strstr(prompt,"dialogue-patch") && strstr(prompt,"If a requirement is genuinely missing") && mode==0) {
+            if (!strstr(prompt,"anchored edits") || !strstr(prompt,"BASE_A") || strstr(prompt,"BASE_B")) return 65;
+            reply("{\"summary\":\"first\",\"edits\":[{\"path\":\"a.js\",\"offset\":0,\"old\":\"// BASE_A\",\"new\":\"module.exports=1;\"}]}",mode);
+            return 0;
+        }
         if (strstr(prompt,"If a requirement is genuinely missing")) {
             if (mode==2 && !strstr(prompt,"dialogue-both")) {
                 reply("{\"summary\":\"second\",\"files\":[{\"path\":\"b.js\",\"content\":\"module.exports=2;\"}]}",mode);

@@ -20,6 +20,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
 
+[W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The existing methods and defaults are unchanged. The method list alone does not establish enum support. Keep the desktop selection disabled pending client coordination.
+
 [Task worktrees](LEAD-WORKTREES.md#read-contract-and-desktop-handoff) add `v1.task_workspaces` with `{id}` and `v1.task_diff` with `{id, seq, path}`. Check both methods before sending `execution_policy.workspace` set to `git_worktree`. Only the diff response includes source. Each sequence refers to one completed submission before shared-file resolution. The default `snapshot` workspace leaves existing policies and events unchanged.
 
 ### Service health and final writes

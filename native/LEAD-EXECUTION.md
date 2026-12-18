@@ -23,7 +23,7 @@ Check for `v1.execution_report` in `health.methods`. Only send `execution_policy
 | `provider_limits` | Optional limits from 1 to 4 per `codex`, `claude` or `agy` | Empty map |
 | `worker_context` | `full` or `task` | `full` |
 | `max_worker_bytes` | Integer from 1,024 to 262,144 | No additional worker limit |
-| `workspace` | `snapshot` or [`git_worktree`](LEAD-WORKTREES.md) when the two workspace methods are available | `snapshot` |
+| `workspace` | `snapshot`, [`git_worktree`](LEAD-WORKTREES.md) with both workspace methods, or [`isolated`](WORKER-ISOLATION.md) on W4 with task context | `snapshot` |
 
 Omitting the entire policy keeps the original ID order, full worker context and existing event stream. An empty object opts into critical path order and measurement. To measure the original behavior use `{"order":"task_id"}`. Unknown fields or invalid values fail before a provider turn.
 

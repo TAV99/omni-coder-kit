@@ -471,7 +471,7 @@ fn p13_replan_replay_revalidates_evidence() -> Result<()> {
         "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
         "replaced":gate["replaced"],"added":gate["added"],"key_digest":hash("decision")});
     let replay = |key: &str, enabled: bool| -> Result<Replay> {
-        let mut log = Replay::for_job(enabled, None);
+        let mut log = Replay::for_job(1, enabled, None);
         log.record(&team, "plan", "Lead", "task_graph", &json!(g).to_string())?;
         log.record(
             &team,
@@ -709,7 +709,7 @@ fn worktree_failure_keeps_read_only_sibling_and_stops_reassignment() -> Result<(
         error,
         r#"Task workspace verification failed ({"b":"workspace_failed"})"#
     );
-    let mut replay = Replay::for_job(false, Some(policy));
+    let mut replay = Replay::for_job(1, false, Some(policy));
     replay.record(&team, "plan", "Lead", "task_graph", &plan)?;
     for (phase, agent, kind, msg) in events.into_inner().unwrap() {
         assert!(!matches!(

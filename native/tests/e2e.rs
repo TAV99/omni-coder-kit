@@ -758,3 +758,6 @@ mod execution;
 
 #[path = "e2e/readiness.rs"]
 mod readiness;
+
+#[path = "e2e/worker_isolation.rs"]
+mod worker_isolation;

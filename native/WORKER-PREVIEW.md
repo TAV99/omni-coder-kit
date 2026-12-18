@@ -15,7 +15,7 @@ printf '%s\n' '{"op":"list"}' | target/release/omni-core worker-preview .. \
 
 - Select 1–32 distinct, exact, project-relative paths with `--read` or `--edit`. At most 12 can be editable. Edit includes read. Paths use the [existing filename rules](src/workspace.rs) and [source extensions](src/context.rs). No directory traversal, directory grants, duplicate names after ASCII case folding, hidden components, links, binary content or recognized credential patterns.
 - The preview reads the complete selected text locally on each request. It checks up to 4 MiB per existing UTF-8 file and 16 MiB combined. This bounds local validation work. Only requested pages or changes appear in results. A credential marker outside the requested page still blocks the snapshot. Pattern matching can reject test strings and cannot guarantee secret detection.
-- Keep the caller trusted. Anyone controlling the CLI arguments can choose a different project and different grants. A digest identifies the observed inputs. It confers no authorization. Each command reads files sequentially. There is no filesystem transaction or persistent workspace. W4 must freeze inputs and derive permissions from the approved task before giving a worker access.
+- Keep the caller trusted. Anyone controlling the CLI arguments can choose a different project and different grants. A digest identifies the observed inputs. It confers no authorization. Each command reads files sequentially. There is no filesystem transaction or persistent workspace. [W4](WORKER-ISOLATION.md) separately freezes inputs and derives permissions from the approved task.
 - The stdin limit is 64 KiB of JSON. Duplicate or unknown keys, trailing data, missing required fields and ambiguous requests fail. The encoded response limit is 128 KiB before the final newline. These limits are independent of the old worker context budget and event cap.
 
 ## Operations
@@ -38,7 +38,7 @@ A Graphify hint has exactly `source_file` and `source_location` (for example `L8
 
 Each of 1–128 edits has `path, offset, old, new`. Use original byte offsets and non-empty exact anchors. Keep replacements in ascending order within a file. Interleaving files is allowed. For insertion retain a neighboring anchor in the replacement. To delete a span use an empty replacement. A change cannot create, rename or delete a file. No-op edits, overlapping spans, stale text, conflict markers, NUL, blank output, suspected secrets and excessive final sizes fail the batch. Untouched bytes including CRLF and a missing final newline are preserved.
 
-The default `format` is `unified`. Its line tables are capped at 131,072 lines per input or output file. For a very long line, large diff or larger line count request `"format":"edits"` with the same snapshot. The same candidate validation runs and the result includes the original checked edit list with resulting digests. Neither format materializes a file or authorizes integration. W4 can consume the internal [candidate](src/worker/patch.rs) directly.
+The default `format` is `unified`. Its line tables are capped at 131,072 lines per input or output file. For a very long line, large diff or larger line count request `"format":"edits"` with the same snapshot. The same candidate validation runs and the result includes the original checked edit list with resulting digests. Neither format materializes a file or authorizes integration. W4 uses the same internal [patch engine](src/worker/patch.rs) on its own frozen inputs.
 
 ## Reproduce against this repository
 

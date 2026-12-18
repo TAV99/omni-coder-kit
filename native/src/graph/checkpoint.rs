@@ -136,6 +136,23 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
             &snapshot,
             &dependencies,
         ))?);
+        let policy = self
+            .schedule
+            .as_ref()
+            .map(|s| &s.policy)
+            .filter(|_| !task.writes.is_empty());
+        let isolated = if policy.is_some_and(Policy::isolated) {
+            let run = r.interactive.context(WORKSPACE_FAILURE)?.run_id;
+            let digest =
+                crate::worker::isolation::binding(run, r.attempt as u64, task, executor, &key)
+                    .context(WORKSPACE_FAILURE)?;
+            let view = crate::worker::isolation::Workspace::prepare(&snapshot, task, digest)
+                .context(WORKSPACE_FAILURE)?;
+            let git = worktree::prepare(&snapshot, task, r.cancel).context(WORKSPACE_FAILURE)?;
+            Some((view, git))
+        } else {
+            None
+        };
         let (checkpoint, reused) = if let Some(saved) = self.checkpoints.get(&task.id)
             && saved.key == key
             && manager.dependencies_reused(task)
@@ -149,19 +166,32 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
             let output = r.run(
                 task,
                 executor,
-                &snapshot,
-                removed,
+                (&snapshot, removed),
+                isolated.as_ref().map(|(view, _)| view),
                 &handoffs,
                 self.routing.failures.get(&task.id),
             )?;
             (Checkpoint { key, output }, false)
         };
-        // Keep temporary files off disk during provider calls and human gates.
-        let workspace = if !task.writes.is_empty()
-            && self.schedule.as_ref().is_some_and(|s| s.policy.worktrees())
-        {
+        let workspace = if let Some((view, git)) = isolated {
+            active(r.cancel)?;
+            let files = checkpoint
+                .output
+                .files
+                .iter()
+                .map(|f| (f.path.clone(), f.content.clone()))
+                .collect();
+            let digest = view.import(&files).context(WORKSPACE_FAILURE)?;
+            let mut evidence = git
+                .finish(&checkpoint.output, reused, r.cancel)
+                .context(WORKSPACE_FAILURE)?;
+            evidence.isolation_digest = Some(digest);
+            Some(evidence)
+        } else if policy.is_some_and(Policy::worktrees) {
+            // Legacy worktrees only exist after the turn has finished.
             Some(
-                worktree::stage(&snapshot, task, &checkpoint.output, reused, r.cancel)
+                worktree::prepare(&snapshot, task, r.cancel)
+                    .and_then(|git| git.finish(&checkpoint.output, reused, r.cancel))
                     .context(WORKSPACE_FAILURE)?,
             )
         } else {

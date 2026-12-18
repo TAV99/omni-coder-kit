@@ -771,6 +771,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             let flag = Arc::new(AtomicBool::new(false));
             let interactive = launch.job.interactive.then(|| {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
+                ui.run_id = id;
                 ui.questions = launch.job.interactive_questions;
                 ui.worker_questions = launch.job.worker_questions;
                 ui.execution_policy = launch.job.execution_policy.clone();

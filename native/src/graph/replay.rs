@@ -5,6 +5,7 @@ mod structural;
 
 #[derive(Default)]
 pub(crate) struct Replay {
+    run_id: i64,
     structural: bool,
     policy: Option<Policy>,
     requests: HashSet<String>,
@@ -600,7 +601,27 @@ impl Replay {
                         "Checkpoint disagrees with task completion"
                     );
                     if staged {
-                        worktree::verify(&value, &checkpoint, self.reused.contains_key(id))?;
+                        let expected = if self.policy.as_ref().is_some_and(Policy::isolated) {
+                            let executor = team
+                                .iter()
+                                .find(|a| a.name == worker)
+                                .context(WORKSPACE_FAILURE)?;
+                            Some(crate::worker::isolation::binding(
+                                self.run_id,
+                                self.attempt,
+                                task,
+                                executor,
+                                &checkpoint.key,
+                            )?)
+                        } else {
+                            None
+                        };
+                        worktree::verify(
+                            &value,
+                            &checkpoint,
+                            self.reused.contains_key(id),
+                            expected,
+                        )?;
                     }
                     if let Some(key) = self.reused.get(id) {
                         if self.attempt == 1 {

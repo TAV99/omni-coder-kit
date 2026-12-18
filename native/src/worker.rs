@@ -13,6 +13,7 @@ use std::{
     path::Path,
 };
 
+pub(crate) mod isolation;
 mod navigation;
 mod patch;
 use navigation::{Kind, Query};

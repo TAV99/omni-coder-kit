@@ -454,8 +454,11 @@ impl Store {
             "Invalid agent cursor or limit"
         );
         let mut routes = crate::routes::RouteReplay::default();
-        let mut graph =
-            crate::graph::Replay::for_job(job.structural_replans, job.execution_policy.clone());
+        let mut graph = crate::graph::Replay::for_job(
+            q.id,
+            job.structural_replans,
+            job.execution_policy.clone(),
+        );
         let mut cards = Cards::default();
         {
             let mut stmt=tx.prepare("SELECT seq,phase,agent,kind,message FROM events WHERE run_id=?1 AND seq<=?2 ORDER BY seq")?;

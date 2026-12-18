@@ -20,7 +20,7 @@ pub(super) struct Edit {
 }
 
 impl Snapshot {
-    fn apply(&self, edits: &[Edit]) -> Result<Files> {
+    pub(super) fn apply(&self, edits: &[Edit]) -> Result<Files> {
         ensure!(
             (1..=128).contains(&edits.len()),
             "Expected 1–128 replacements"

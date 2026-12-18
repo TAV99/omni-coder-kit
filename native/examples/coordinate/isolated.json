@@ -1,0 +1,5 @@
+{
+  "workspace": "isolated",
+  "worker_context": "task",
+  "max_parallel": 2
+}

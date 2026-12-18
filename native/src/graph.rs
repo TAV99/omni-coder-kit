@@ -253,12 +253,13 @@ impl Round<'_> {
         &self,
         t: &Task,
         executor: &Agent,
-        snapshot: &str,
-        removed: usize,
+        input: (&str, usize),
+        isolated: Option<&crate::worker::isolation::Workspace>,
         handoffs: &Value,
         failure: Option<&String>,
     ) -> Result<TaskOutput> {
         active(self.cancel)?;
+        let (snapshot, removed) = input;
         let compact = self
             .interactive
             .and_then(|ui| ui.execution_policy.as_ref())
@@ -282,7 +283,7 @@ impl Round<'_> {
         if !compact || !self.feedback.is_empty() {
             context.push_str(&format!("\nTest/review feedback: {}", self.feedback));
         }
-        let prompt = format!(
+        let mut prompt = format!(
             r#"Workflow: {}
 Goal: {}
 Task: {}
@@ -293,6 +294,10 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
             json!(t),
             executor.name
         );
+        if isolated.is_some() {
+            prompt.push_str(r#"
+For existing files you may instead return anchored edits as {"summary":"brief","edits":[{"path":"target","offset":0,"old":"exact original","new":"replacement"}]}. Use original zero-based UTF-8 byte offsets in ascending order, with nonempty exact anchors. Cover every write. Use complete files for creations."#);
+        }
         let text = if let Some(ui) = self.interactive {
             let dispatch = crate::engine::WorkerTurn {
                 id: &t.id,
@@ -311,6 +316,10 @@ Return ONLY JSON {{"summary":"brief contract and results for downstream workers"
             )?
         } else {
             turn(executor, snapshot, &prompt, self.invoke, self.cancel)?
+        };
+        let text = match isolated {
+            Some(view) => view.normalize(&text).context("Invalid worker output")?,
+            None => text,
         };
         TaskOutput::parse(&text, t).context("Invalid worker output")
     }
@@ -677,7 +686,7 @@ mod tests {
         assert!(evidence.get("file_diffs_omitted").is_none());
         let events = events.into_inner().unwrap();
         let replay = |omit: &str, changes: &Files| -> Result<()> {
-            let mut tracker = Replay::for_job(false, policy.clone());
+            let mut tracker = Replay::for_job(1, false, policy.clone());
             tracker.record(&team, "plan", "Lead", "task_graph", &plan().to_string())?;
             for (p, a, k, m) in &events {
                 if k != omit {

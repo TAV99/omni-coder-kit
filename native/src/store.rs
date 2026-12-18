@@ -181,7 +181,7 @@ pub(crate) fn reviewed_output(
     let mut assignments = Vec::new();
     let mut proposals = std::collections::HashMap::new();
     let mut graph =
-        crate::graph::Replay::for_job(job.structural_replans, job.execution_policy.clone());
+        crate::graph::Replay::for_job(id, job.structural_replans, job.execution_policy.clone());
     let mut verdict = None;
     let mut proof: Option<workspace::Evidence> = None;
     let mut changes = workspace::Files::new();
@@ -893,7 +893,8 @@ impl Store {
             .0
             .query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))?;
         let job: Job = serde_json::from_str(&raw)?;
-        let mut graph = crate::graph::Replay::for_job(job.structural_replans, job.execution_policy);
+        let mut graph =
+            crate::graph::Replay::for_job(id, job.structural_replans, job.execution_policy);
         let mut stmt = self
             .0
             .prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;

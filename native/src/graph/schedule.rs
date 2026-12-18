@@ -32,6 +32,7 @@ enum Workspace {
     #[default]
     Snapshot,
     GitWorktree,
+    Isolated,
 }
 
 impl Workspace {
@@ -58,10 +59,18 @@ impl Policy {
     }
 
     pub(crate) fn worktrees(&self) -> bool {
-        self.workspace == Workspace::GitWorktree
+        self.workspace != Workspace::Snapshot
+    }
+
+    pub(super) fn isolated(&self) -> bool {
+        self.workspace == Workspace::Isolated
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.isolated() || self.worker_context == WorkerContext::Task,
+            "Isolated workspaces require task context"
+        );
         ensure!(
             (1..=4).contains(&self.max_parallel),
             "Expected 1–4 parallel tasks"
