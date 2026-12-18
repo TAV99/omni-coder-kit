@@ -861,13 +861,20 @@ fn acquire(home: &Path) -> Result<File> {
         Err(e) => return Err(e.into()),
     }
     private_dir(home)?;
+    // A provider can still be between fork and exec when Core dies. CLOEXEC
+    // alone lets that child keep the writer lock until its first exec.
+    // Darwin sys/fcntl.h defines O_CLOFORK, absent from libc 0.2.191.
+    #[cfg(target_os = "macos")]
+    const O_CLOFORK: libc::c_int = 0x0800_0000;
+    #[cfg(not(target_os = "macos"))]
+    const O_CLOFORK: libc::c_int = 0;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | O_CLOFORK)
         .open(home.join("core.lock"))?;
     lock.try_lock()
         .context("Another Core owns this data directory")?;
@@ -938,4 +945,39 @@ pub fn serve(home: &Path) -> Result<()> {
     }
     fs::remove_file(path)?;
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn restart_can_lock_while_a_forked_provider_has_not_execed() {
+    use std::{io, os::fd::AsRawFd};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("state");
+    let owner = acquire(&home).unwrap();
+    let (reader, writer) = io::pipe().unwrap();
+    let (read_fd, write_fd) = (reader.as_raw_fd(), writer.as_raw_fd());
+
+    // Hold a child between fork and exec until the parent has tried to restart.
+    // SAFETY: the child uses only async-signal-safe calls and never unwinds.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0);
+    if pid == 0 {
+        let mut byte = 0u8;
+        unsafe {
+            libc::close(write_fd);
+            let n = libc::read(read_fd, (&mut byte as *mut u8).cast(), 1);
+            libc::_exit(if n == 0 { 0 } else { 1 });
+        }
+    }
+
+    drop(owner);
+    let restarted = acquire(&home);
+    drop(writer);
+    let mut status = 0;
+    // SAFETY: wait only for our own child with a writable status word.
+    assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+    assert_eq!(status, 0);
+    let _owner = restarted.expect("a provider child must not retain the writer lock");
+    assert!(acquire(&home).is_err());
 }

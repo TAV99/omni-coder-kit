@@ -1,5 +1,23 @@
 # Omni Native Core handoff · 2026-12-18
 
+## Core restart after a provider fork
+
+**2026-12-18 · codex/core-restart-lock · based on `4dd0974e`.** The [I4C handoff](plans/workers/I4C-handoff.md) and its frozen pair still describe the earlier build. The [writer lock change](ARCHITECTURE.md#persistence-and-restart) is separate. Keep testing I4C with its original pair. Qualify a new binary after integration.
+
+The macOS regression `service::restart_can_lock_while_a_forked_provider_has_not_execed` holds a forked child before exec with a pipe. Releasing the parent's descriptor reproduced `Another Core owns this data directory` on the original code. With `O_CLOFORK`, a new owner acquires the same lock immediately while the child is still alive. A concurrent owner is still refused. There is no retry, timeout change, PID lookup or socket cleanup before ownership. The non-macOS path is unchanged.
+
+On macOS 26.6.2 arm64, a local CLI diagnostic sent a slow Discovery turn through an offline double in each private home, waited for the daemon's first child, killed and reaped only that daemon, then tried a nonblocking lock on the same inode before relaunch. The original build still had a busy lock in 60 of 60 samples. All 60 actual relaunches succeeded because the lock cleared during startup. The new build had zero busy samples across 100 cycles. All 100 restarts retained one interrupted turn and recognized a replay of the original key. Old against new, new against old and new against new each rejected the second writer without changing the serving PID or socket. The original stress runner recorded only failed test names. These observations cannot identify the cause of every historical failure.
+
+The first full run lacked the local TypeScript installation and failed three build tests. After offline setup, the two-thread release suite passed 341 tests, including 124 E2E, with eight ignored. The focused regression passed 50 additional runs. The seven recovery cases in the integration stress matrix passed all three rounds on the same executable. This was a working-tree check, outside the committed candidate release process.
+
+To repeat the regression, install the pinned TypeScript tools with `npm ci --offline --prefix native/tools --ignore-scripts --no-audit --no-fund` from a populated cache. Run the following from the repository root.
+
+```sh
+cd native
+cargo test --locked --offline --release --lib -- --exact service::restart_can_lock_while_a_forked_provider_has_not_execed
+cargo test --locked --offline --release --no-fail-fast -- --test-threads=2
+```
+
 ## I4C · Integrated offline handoff
 
 **2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. A retest with the frozen pair, complete keyboard navigation and actual VoiceOver is still pending.

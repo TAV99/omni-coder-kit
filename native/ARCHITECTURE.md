@@ -65,6 +65,8 @@ After execution, the service closes user controls and keeps the capacity slot th
 
 ### Persistence and restart
 
+Before changing the socket or opening SQLite, [the service](src/service.rs) takes an exclusive lock on `core.lock` for the daemon's lifetime. On macOS it opens this descriptor with `O_CLOFORK`. A [provider owner](src/provider/guard.rs) can be between fork and exec when the daemon dies. Closing the descriptor at exec alone would let that child keep the lock after the daemon exits. A second live daemon must still fail immediately. Never unlink the lock file to recover a service.
+
 The daemon owns the socket and opens `core.sqlite3` under the private `OMNI_NATIVE_HOME` or `~/.omni-native`. The current schema uses `user_version=3`, WAL, foreign keys and full synchronous writes. The `teams` table stores presets, `runs` stores immutable job JSON plus lifecycle fields, and `events` stores ordered phase, agent, kind, message and timestamp records. Authorized local delivery commands can open their own connection. SwiftUI never opens the database.
 
 The snapshot is a consistent SQLite read plus live interaction state. [Activity](src/store/activity.rs) exposes filtered projections. Raw events and SQLite can contain plaintext source, questions and diagnostics. Use explicit field allowlists for activity and support exports. Keep raw data out of ordinary logs, handoffs and clipboard actions.
