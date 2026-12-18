@@ -61,6 +61,7 @@ impl Broker<'_> {
                         task: self.task,
                         turn: self.turn,
                         removed: 0,
+                        compaction: None,
                     }),
                 };
                 meter.check_worker(a, p)?;

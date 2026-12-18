@@ -1,5 +1,17 @@
 # Omni Native Core handoff · 2026-12-18
 
+## W6 · Adaptive worker context
+
+**2026-12-18 · codex/worker-workspace · base 062bcef1.** W5 was committed after both Node suites passed 3,425 tests with 12 skips and no failures. These Node runs cover W5. Keep the P5B pair and the UI worktree separate.
+
+[W6 selection rules](LEAD-EXECUTION.md#w6-adaptive-worker-context) apply only to W5 editing calls. Try the complete prompt first. Preserve the initial manifest, recent anchors, required decisions and grants when dropping older results. The report adds optional numeric compaction details. Existing snapshot clients need no changes. Use a compatible build and private state for testing.
+
+The [W6 plan and offline measurements](plans/workers/W6-context.md) record three unit tests and five E2E cases. The two CLI doubles used 43.5% and 46.0% fewer serialized input bytes in the six-call fixture. The quota-switch case preserved the dependency handoff and the completed sibling. Reports reconciled after restart for both a compacted success and a local refusal. No live provider was contacted.
+
+The single-threaded offline release suite passed 323 tests, including 108 E2E cases, with eight opt-in exclusions and zero failures. Release Clippy across all features and targets, formatting, 20 Python support tests and the Graphify regression passed. Local release Core SHA-256 `99067a02d5220473428317ebd2a9c830315777f1a9467abf3c82860c0e7abb94`. All 12 checksums for the P5B handoff matched.
+
+Next is [W7 merge and recovery](plans/workers/W7-merge.md). Review private artifact retention and migration before changing checkpoints. The coordinated editor source budget remains 32 KiB, and the existing merge, journal, review and delivery limits still apply.
+
 ## W5 · Native CLI worker operations
 
 **2026-12-18 · codex/worker-workspace · base 32830b6f.** W4 was committed after the normal and four-way Node suites each reported 3,425 passes, 12 skips and zero failures. These totals cover W4. The W5 changes stay on the isolated worker branch. Keep the original P5B binaries, UI worktree and service data untouched.
@@ -10,7 +22,7 @@ The first two E2E cases failed on the absent policy field. The final focused run
 
 The single-threaded offline release suite passed 315 tests including 103 E2E cases, with eight opt-in exclusions and zero failures. The Graphify regression passed. Release Core SHA-256 `bb9e853b56a5ab4b77832c1b8216888feb3e6451ee2dba795b66e7f13bce2c31` identifies the local CLI build. All 12 checksums for the frozen P5B pair matched.
 
-Next is [W6 adaptive context](plans/workers/W6-context.md). The editing loop currently sends the complete bounded history and refuses prompts over budget. The coordinated editor source ceiling is still 32 KiB. W7 owns larger persisted artifacts. No live CLI version has been qualified.
+Before [W6 adaptive context](plans/workers/W6-context.md), the editing loop sent the complete bounded history and refused prompts over budget. The coordinated editor source ceiling is still 32 KiB. W7 owns larger persisted artifacts. No live CLI version has been qualified.
 
 ## W4 · Isolated execution workspaces
 

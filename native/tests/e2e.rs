@@ -764,3 +764,6 @@ mod worker_isolation;
 
 #[path = "e2e/worker_providers.rs"]
 mod worker_providers;
+
+#[path = "e2e/worker_budget.rs"]
+mod worker_budget;

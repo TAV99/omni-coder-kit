@@ -13,6 +13,7 @@ use std::{
     path::Path,
 };
 
+pub(crate) mod budget;
 pub(crate) mod isolation;
 mod navigation;
 mod patch;

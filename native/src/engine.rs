@@ -223,25 +223,36 @@ impl WorkerTurn<'_> {
                     task: self.id,
                     turn: id,
                     removed: self.removed,
+                    compaction: None,
                 }),
             };
-            let mut session =
-                crate::worker::providers::Session::new(ui.worker_questions && context.is_some());
+            let mut session = crate::worker::providers::Session::new(
+                ui.worker_questions && context.is_some(),
+                meter.worker_limit().unwrap_or(crate::memory::CEILING),
+            );
             let mut ask = |request: &str| {
                 if let Some((view, policy)) = self.tools {
-                    return session.run(view, policy, self.executor, &input, request, |p| {
-                        ui.before_worker_call(self.id, stop)?;
-                        let a = self.executor;
-                        meter.check_worker(a, p)?;
-                        policy.check(a, stop)?;
-                        ui.before_worker_call(self.id, stop)?;
-                        ui.routes
-                            .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
-                                meter.invoke(a, p, || {
-                                    crate::provider::invoke_worker(a, p, stop, policy.timeout())
+                    return session.run(
+                        view,
+                        policy,
+                        self.executor,
+                        &input,
+                        request,
+                        |p, changes| {
+                            let meter = meter.with_compaction(changes);
+                            ui.before_worker_call(self.id, stop)?;
+                            let a = self.executor;
+                            meter.check_worker(a, p)?;
+                            policy.check(a, stop)?;
+                            ui.before_worker_call(self.id, stop)?;
+                            ui.routes
+                                .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
+                                    meter.invoke(a, p, || {
+                                        crate::provider::invoke_worker(a, p, stop, policy.timeout())
+                                    })
                                 })
-                            })
-                    });
+                        },
+                    );
                 }
                 turn(
                     self.executor,

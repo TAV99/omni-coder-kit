@@ -16,11 +16,11 @@ This track branches from Lead hardening `4aea4e52`. W0–W3 introduce an offline
 | [W3 · Checked patches](plans/workers/W3-patch.md) | Build a complete candidate in memory from small edits to existing authorized files. | Verified offline |
 | [W4 · Isolated execution workspaces](plans/workers/W4-isolation.md) | Give each approved task an independent private editing surface with a verifiable base. | Verified offline |
 | [W5 · Native CLI execution](plans/workers/W5-providers.md) | Run worker operations through reviewed capabilities for Codex, Claude and agy. | Verified offline with CLI doubles |
-| [W6 · Adaptive worker context](plans/workers/W6-context.md) | Keep useful task context within the approved provider budget over repeated calls. | Planned |
+| [W6 · Adaptive worker context](plans/workers/W6-context.md) | Keep useful task context within the approved provider budget over repeated calls. | Verified offline with CLI doubles |
 | [W7 · Multi-agent merge and recovery](plans/workers/W7-merge.md) | Merge independent patches and recover verified work after interruption. | Planned |
 | [W8 · Large project acceptance](plans/workers/W8-e2e.md) | Prove the complete path on large files and an exported OmniKit tree. | Planned |
 
-Read the [W0 audit](plans/workers/AUDIT.md) and the [W1–W3 CLI guide](WORKER-PREVIEW.md) before wiring a worker to this path. The default coordinated run still uses the full-file protocol. [W4 isolation](WORKER-ISOLATION.md) adds an explicit CLI policy for scoped editing and checked patch responses. [W5 provider operations](WORKER-PROVIDERS.md) add an optional version check, bounded source queries and a final checked patch for editing tasks.
+Read the [W0 audit](plans/workers/AUDIT.md) and the [W1–W3 CLI guide](WORKER-PREVIEW.md) before wiring a worker to this path. The default coordinated run still uses the full-file protocol. [W4 isolation](WORKER-ISOLATION.md) adds an explicit CLI policy for scoped editing and checked patch responses. [W5 provider operations](WORKER-PROVIDERS.md) add an optional version check, bounded source queries and a final checked patch for editing tasks. [W6 context selection](LEAD-EXECUTION.md#w6-adaptive-worker-context) compacts old results under the same reviewed limits.
 
 Keep requests, responses and tool invocations bounded independently of source size. The user or an approved plan supplies exact permissions. No query, index or model response can expand them. The project remains unchanged until an explicit delivery decision.
 

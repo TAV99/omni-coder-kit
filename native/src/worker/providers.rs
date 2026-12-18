@@ -126,13 +126,15 @@ impl isolation::Workspace {
 #[derive(Default)]
 pub(crate) struct Session {
     allow_questions: bool,
+    limit: usize,
     calls: usize,
     history: Vec<Value>,
 }
 
 impl Session {
-    pub(crate) fn new(allow_questions: bool) -> Self {
+    pub(crate) fn new(allow_questions: bool, limit: usize) -> Self {
         Self {
+            limit,
             allow_questions,
             ..Self::default()
         }
@@ -145,25 +147,22 @@ impl Session {
         agent: &Agent,
         inputs: &Value,
         request: &str,
-        call: impl Fn(&str) -> Result<String>,
+        call: impl Fn(&str, Option<&budget::Compaction>) -> Result<String>,
     ) -> Result<String> {
         let mut data = inputs.clone();
         data.as_object_mut().context(DENIED)?.remove("source");
         while self.calls < policy.max_calls {
             self.calls += 1;
-            let prompt = if self.calls == 1 {
-                HELLO.to_owned()
+            let (prompt, changes) = if self.calls == 1 {
+                (HELLO.to_owned(), None)
             } else {
-                format!(
-                    "W5 call {} of {}. W5 snapshot {}\n{RULES}\nInstructions: {}\nInputs: {data}\n{request}\nOperations: {}",
-                    self.calls,
-                    policy.max_calls,
-                    workspace.base.digest,
-                    agent.instructions,
-                    json!(self.history)
-                )
+                let required = format!(
+                    "W5 call {} of {}. W5 snapshot {}\n{RULES}\nInstructions: {}\nInputs: {data}\n{request}",
+                    self.calls, policy.max_calls, workspace.base.digest, agent.instructions,
+                );
+                budget::compose(&agent.provider, &required, &self.history, self.limit)
             };
-            let raw = call(&prompt)?;
+            let raw = call(&prompt, changes.as_ref())?;
             let invalid = if self.calls == 1 { UNAVAILABLE } else { DENIED };
             let fail = || anyhow::anyhow!(invalid);
             engine::validate_output(agent, &raw).map_err(|_| fail())?;

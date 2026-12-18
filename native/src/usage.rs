@@ -1,4 +1,5 @@
 //! Measure text at the CLI boundary. Never persist prompts or responses here.
+use crate::worker::budget::Compaction;
 use crate::{Agent, engine::Emit, interaction::Interaction, provider::cli_input};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ pub(crate) struct Dispatch<'a> {
     pub task: &'a str,
     pub turn: u64,
     pub removed: usize,
+    pub compaction: Option<&'a Compaction>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -23,6 +25,8 @@ pub(crate) struct Sample {
     pub serialized_bytes: usize,
     pub output_bytes: Option<usize>,
     pub removed_context_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<Compaction>,
 }
 
 pub(crate) struct Meter<'a> {
@@ -35,6 +39,7 @@ pub(crate) struct Meter<'a> {
 pub(crate) const LIMIT: &str = "Worker prompt exceeds the reviewed input limit";
 impl Meter<'_> {
     fn sample(&self, a: &Agent, prompt: &str) -> Sample {
+        let compaction = self.dispatch.and_then(|d| d.compaction);
         Sample {
             provider: a.provider.clone(),
             model: a.model.clone(),
@@ -45,7 +50,9 @@ impl Meter<'_> {
             input_bytes: prompt.len(),
             serialized_bytes: cli_input(&a.provider, prompt).len(),
             output_bytes: None,
-            removed_context_bytes: self.dispatch.map_or(0, |d| d.removed),
+            removed_context_bytes: self.dispatch.map_or(0, |d| d.removed)
+                + compaction.map_or(0, |c| c.original_input_bytes - prompt.len()),
+            compaction: compaction.cloned(),
         }
     }
 
@@ -58,17 +65,25 @@ impl Meter<'_> {
         );
     }
 
+    pub fn with_compaction<'a>(&'a self, compaction: Option<&'a Compaction>) -> Meter<'a> {
+        Meter {
+            dispatch: self.dispatch.map(|d| Dispatch { compaction, ..d }),
+            ..*self
+        }
+    }
+
+    pub fn worker_limit(&self) -> Option<usize> {
+        let policy = self.ui?.execution_policy.as_ref()?;
+        policy
+            .max_worker_bytes
+            .or_else(|| policy.worker_tools.as_ref().map(|_| crate::memory::CEILING))
+    }
+
     // Check before entering a route. A local refusal should neither trigger
     // provider recovery nor consume a quota retry.
     pub fn check_worker(&self, a: &Agent, prompt: &str) -> Result<()> {
         if a.role == "worker"
-            && let Some(limit) = self
-                .ui
-                .and_then(|u| u.execution_policy.as_ref())
-                .and_then(|p| {
-                    p.max_worker_bytes
-                        .or_else(|| p.worker_tools.as_ref().map(|_| crate::memory::CEILING))
-                })
+            && let Some(limit) = self.worker_limit()
             && (prompt.len() > limit || cli_input(&a.provider, prompt).len() > limit)
         {
             self.record(a, &self.sample(a, prompt));

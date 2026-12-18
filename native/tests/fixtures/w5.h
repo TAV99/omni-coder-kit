@@ -36,6 +36,37 @@ static int w5(const char *prompt,int argc,char **argv) {
         }
         if(strstr(prompt,"w5-timeout") || strstr(prompt,"w5-cancel")) sleep(8);
     }
+    // Two pages, a reread, then the exact anchor for the patch.
+    if(strstr(prompt,"-w6")){
+        if(!a && strstr(prompt,"w5-replace-w6") &&
+           (!strstr(prompt,"Completed prerequisites") || !strstr(prompt,"done"))) return 92;
+        int step=0;
+        const char *call=strstr(prompt,"W5 call ");
+        if(!call || sscanf(call,"W5 call %d",&step)!=1) return 93;
+        if(step==3 && !strstr(prompt,"PAGE_ONE_001")) return 94;
+        if(step==4 && (!strstr(prompt,"PAGE_TWO_002") ||
+             (strstr(prompt,"reread") && strstr(prompt,"PAGE_ONE_001")))) return 95;
+        if(a && strstr(prompt,"w5-w6-question")) {
+            if(step==4){
+                if(!strstr(prompt,"If a requirement is genuinely missing") || !strstr(prompt,"reread")) return 97;
+                reply("{\"questions\":[{\"id\":\"method\",\"type\":\"single\",\"label\":\"Which method?\",\"required\":true,\"choices\":[{\"id\":\"one\",\"label\":\"One\"},{\"id\":\"two\",\"label\":\"Two\"}]}]}",mode);
+                return 0;
+            }
+            if(step>=5 && (!strstr(prompt,"Clarification data") ||
+                !strstr(prompt,"\"selected\":[\"two\"]"))) return 98;
+        } else if(step==5 && !strstr(prompt,"PAGE_ONE_001")) return 96;
+        if(step==3 && strstr(prompt,"w5-w6-block")){
+            snprintf(out,sizeof(out),"{\"op\":\"read\",\"snapshot\":\"%s\",\"path\":\"%s.js\",\"offset\":12,\"bytes\":6144}",token,a?"a":"b");
+            reply(out,mode);
+            return 0;
+        }
+        if(step<6) {
+            snprintf(out,sizeof(out),"{\"op\":\"read\",\"snapshot\":\"%s\",\"path\":\"%s.js\",\"offset\":%d,\"bytes\":%d}",
+                token,a?"a":"b",step==5?0:step==3?3084:12,step==5?9:3072);
+            reply(out,mode);
+            return 0;
+        }
+    }
     if(a && strstr(prompt,"w5-auth")){
         fputs("Authentication required PRIVATE_FIXTURE_MARKER\n",stderr);
         return 1;
