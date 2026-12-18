@@ -392,4 +392,14 @@ public enum ExecutionText {
     public static func bytes(_ n: Int) -> String {
         n < 1024 ? "\(n) B" : n < 1_048_576 ? "\((n + 512) / 1024) KiB" : String(format: "%.1f MiB", Double(n) / 1_048_576).replacingOccurrences(of: ".", with: ",")
     }
+
+    /// A limit the person reviews or keeps. `bytes` rounds, which suits measured sizes but hid a reviewed
+    /// 9,622-byte limit as "9 KiB". Whole KiB and MiB stay short; any other value shows every byte.
+    public static func exactBytes(_ n: Int) -> String {
+        if n > 0, n % 1_048_576 == 0 { return "\(n / 1_048_576) MiB" }
+        if n > 0, n < 1_048_576, n % 1024 == 0 { return "\(n / 1024) KiB" }
+        var digits = String(n.magnitude), groups: [Substring] = []
+        while digits.count > 3 { groups.insert(digits.suffix(3), at: 0); digits.removeLast(3) }
+        return (n < 0 ? "-" : "") + ([Substring(digits)] + groups).joined(separator: ".") + " byte"
+    }
 }

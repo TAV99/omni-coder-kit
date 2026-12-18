@@ -98,7 +98,7 @@ struct ExecutionPolicySection: View {
         } set: { policy?.maxWorkerBytes = $0 }) {
             Text("Không giới hạn").tag(Int?.none)
             ForEach(Self.byteChoices(keeping: policy?.maxWorkerBytes, within: support.workerBytesRange), id: \.self) {
-                Text(ExecutionText.bytes($0)).tag(Optional($0))
+                Text(ExecutionText.exactBytes($0)).tag(Optional($0))
             }
         }
         Text(policy?.maxWorkerBytes != nil
@@ -267,7 +267,7 @@ struct ExecutionPolicySummary: View {
             ("Song song tối đa", "\(policy.effectiveParallel) tác vụ"),
             ("Theo CLI", limits.isEmpty ? "theo mức chung" : limits.joined(separator: ", ")),
             ("Ngữ cảnh worker", ExecutionText.context(policy.effectiveContext)),
-            ("Giới hạn đầu vào", policy.maxWorkerBytes.map(ExecutionText.bytes) ?? "không"),
+            ("Giới hạn đầu vào", policy.maxWorkerBytes.map(ExecutionText.exactBytes) ?? "không"),
             ("Nơi làm việc", ExecutionText.workspace(policy.effectiveWorkspace)),
         ]
         if let tools = policy.workerTools {

@@ -82,7 +82,7 @@ struct RunRetryInspector: View {
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
                 if byteLimitHit {
-                    Label("Chạy lại giữ nguyên giới hạn đầu vào\(desktop.executionPolicy?.maxWorkerBytes.map { " " + ExecutionText.bytes($0) } ?? "") với cùng mục tiêu và đội, nên worker nhiều khả năng lại bị chặn. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới.", systemImage: "ruler")
+                    Label("Chạy lại giữ nguyên giới hạn đầu vào\(desktop.executionPolicy?.maxWorkerBytes.map { " " + ExecutionText.exactBytes($0) } ?? "") với cùng mục tiêu và đội, nên worker nhiều khả năng lại bị chặn. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới.", systemImage: "ruler")
                         .font(.callout).foregroundStyle(Tone.attention.text)
                 }
                 if limitHit, !byteLimitHit, let reason = desktop.runErrorCode.flatMap(ExecutionText.failure) {

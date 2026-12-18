@@ -74,3 +74,19 @@ import Testing
         #expect(Set(ids).count == ids.count)
     }
 }
+
+/// I4C walkthrough: a reviewed 9,622-byte limit read as "9 KiB", so the person could not confirm the exact value.
+@MainActor
+@Suite struct ReviewedByteLimitTests {
+    @Test func reviewedLimitsKeepEveryByte() {
+        #expect(ExecutionText.exactBytes(9622) == "9.622 byte")
+        #expect(ExecutionText.exactBytes(5000) == "5.000 byte")
+        #expect(ExecutionText.exactBytes(1023) == "1.023 byte")
+        #expect(ExecutionText.exactBytes(65_536) == "64 KiB")
+        #expect(ExecutionText.exactBytes(1_049_600) == "1.049.600 byte")
+        #expect(ExecutionText.exactBytes(4_194_304) == "4 MiB")
+        let policy = CoreIPC.ExecutionPolicy(maxWorkerBytes: 9622)
+        let rows = Dictionary(uniqueKeysWithValues: ExecutionPolicySummary.rows(policy))
+        #expect(rows["Giới hạn đầu vào"] == "9.622 byte")
+    }
+}

@@ -1,5 +1,35 @@
 # OmniKit desktop handoff · 2026-12-18
 
+## I4C · Frozen pair walkthrough · 2026-12-18
+
+This walkthrough followed the [I4C handoff](../../native/plans/workers/I4C-handoff.md) on `codex/worker-i4-integration` at `364700c6`. It used the local frozen copy `native/target/i4c-364700c6`.
+- The manifest hashed to `898ebbe5…`. Core was `49ad7e02…`, the app executable `e921347e…` and the `-DP15` double `42362165…`. All matched the table before and after.
+- `check.py` passed all four CLI cases.
+- Each case ran in a home made by `prepare.py`, with `env.json` as the entire environment. No live provider was used, and no candidate was accepted, exported or applied.
+- The app was driven in the background through accessibility. Full-screen input was used only for the folder chooser and shortcuts.
+
+The [Core restart lock change](../../native/HANDOFF.md) on `codex/core-restart-lock` is not in this pair. During this walkthrough, every restart after a SIGTERM to the test Core succeeded. The desktop needs no change for that lock. Qualify the desktop again on the next integrated binary.
+
+| Case | Result |
+| --- | --- |
+| small `w5-claude` | **Pass.** The New Run policy was built in the sheet.<br>No CLI ran before the explicit version check, and each check ran each CLI once. "Tạo run" stayed disabled until both editor CLIs were pinned.<br>The gate policy matched `worker-tools.json` field by field, and all ten review rows were correct. Approved in the app.<br>Reached `awaiting_human` with two distinct isolation digests, the same as Core. Diffs loaded only on opening. |
+| small `w5-read-denied` | **Pass.** Submitted through CLI with the same policy, because the New Run sheet starts fresh. Approved in the app.<br>`worker_tool_denied` reads in Vietnamese with "Core không tự chạy lại". There was no retry and no project write. |
+| pages `w5-w6` | **Pass after the fix below.** Seeded with the handoff snippet (9,622 bytes, 6 calls, three pins).<br>Both tasks ran six calls. "Ngữ cảnh đã rút gọn" lists both tasks and notes that omitted bytes are not counted again. |
+| large `w5-w7-large` | **Pass.** Four receipts of 215 KiB (above 200,000 bytes): two on the tasks and two on the merged proposals. Their hashes match Core's events.<br>Quitting and reopening the app showed the same hashes. No private body appeared in Core or app logs. |
+| Reconnect, retry and windows | **Pass.**<br>• Killing the test Core shows "Mất kết nối… đang kết nối lại", keeps choices and disables commands. Restarting Core reconnects without a click.<br>• The interrupted run reads in Vietnamese. One "Chạy lại run" made one child that kept the reviewed policy.<br>• Cancelling from window 2 closed window 1's open cancel question and cancelled only that run.<br>• `project2` opened in a new window with no runs, and the sidebar switched back.<br>• ⇧⌘N and Escape open and close New Run. |
+| Tab, Shift-Tab, VoiceOver, resizing | **Blocked or untested.**<br>• Keyboard navigation and VoiceOver are system settings, left unchanged without the owner's permission.<br>• Resizing was not repeated on this pair. |
+
+Fixed after the walkthrough on `codex/worker-ui-integration`, outside the frozen pair:
+
+- **A reviewed input limit read rounded.** `ExecutionText.bytes` rounds to whole KiB, so the gate showed 9,622 bytes as "9 KiB" and the person could not confirm the reviewed value. `ExecutionText.exactBytes` keeps whole KiB and MiB short and shows other values in full, for example "9.622 byte". It is used in three places: the review summary, the New Run picker (which keeps a loaded odd value) and the retry note on an input-limit stop. Measured sizes keep the rounded `bytes`. Covered by `ReviewedByteLimitTests`. The I3 summary test missed this because its fixture used 64 KiB.
+
+Still open: a window with runs but no selection says "Chưa có run", both at launch and in a second window.
+
+Checks after the fix:
+- The strict Swift build passed.
+- `swift test` passed 328 tests (98+26+204).
+- `--require-p4` matched P15B 10/10 across 83 tests, and `RustWorkerPolicyTests` passed.
+
 ## I4C · Screen check of the I3 desktop · 2026-12-18
 
 Release app built from `a4ff9c06` plus the fixes below. It ran as a renamed copy (`dev.omni.native.i4ctest`) on a private `OMNI_NATIVE_HOME` under `/private/tmp/omx-i4c`, against release Core `251c5231` (SHA-256 prefix `a291ed957f7060f3`). CLI doubles came from `native/tests/fixtures/recovery.c -DP15`, with `--version` reporting "offline 1.0". No real CLI, credential or paid call was used. The window was driven through accessibility in the background, and with full-screen input for keystrokes, pop-up menus and the folder chooser. I4A and I4B have not run yet, so repeat this on the integrated pair.
@@ -71,7 +101,7 @@ The Core roadmap is `native/ROADMAP.md` on `codex/worker-workspace`. The table b
 | Lead P5B | 9/11 CLI rows; desktop owner checks L01 focus, accessibility and the L11 240 pt resize | Fixed in source at `269b96d` (`P5BRegressionTests`: L11 resize, L10 fork and rename popovers, L01 question validation). Screen check passed on `d8bf245` (below); VoiceOver still to do. P5C live runs need separate approval. |
 | Lead hardening A–P (`codex/lead-hardening` `4aea4e5`) | Verified offline | `IPC.md` changed in three places. Two already matched the desktop: an early `task_completed` next to pending worker questions, and `auth_required` before quota wording. The third is fixed here: a `restored` map lists checkpoints that still match, and only `task_reused` proves reuse. |
 | Worker workspaces W0–W3 (`5ea66ac`) | Verified offline as a local `omni-core worker-preview` CLI | None. Each plan says "Leave SwiftUI, IPC, live execution and storage formats unchanged". `health.methods` does not change, and coordinated runs keep the full-file protocol. |
-| W4–W8 | Committed through W8 `2dff5b02`; I1 `5ab665a7` and I2 `251c5231` (contract in `native/WORKER-IPC.md`) | I3 committed in the integration worktree (see the I3 section above). |
+| W4–W8 | Committed through W8 `2dff5b02`; I1 `5ab665a7` and I2 `251c5231` (contract in `native/WORKER-IPC.md`) | I3 and the I4C fixes committed here, integrated at `364700c6`. The frozen-pair walkthrough passed; Tab, VoiceOver and resizing remain (see the I4C sections above). |
 
 ### Verification on this branch
 
