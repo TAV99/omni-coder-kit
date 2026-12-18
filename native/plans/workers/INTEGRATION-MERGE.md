@@ -36,3 +36,17 @@ cargo test --locked --offline --release --test e2e -- --exact --test-threads=1 \
 ```
 
 Then repeat the full offline suites, I3 contract and desktop acceptance on the same pair. A clean textual merge alone does not establish sign-in behavior.
+
+## Resolution · 2026-12-19
+
+On `codex/i6-target`, merge `4e15fd95` joined `e5129947` with `7d4ded53`. The base and target delta were the same as above, and Git reported the same five conflicts. Each hunk was inspected.
+
+| File | Decision |
+| --- | --- |
+| IPC.md | Kept the integration text. It already names `auth_required` and manual retry after sign-in, and also adds worker dialogue retry rules. |
+| src/provider.rs | Kept the shared `pub(crate) sign_in_rejected`, worker parsing and the quota precedence test. Removed the auto-merged second sign-in check in `parse_reply`. It was unreachable because the first check runs before quota. |
+| src/graph.rs | Kept `task_failure`, which already maps `Check CLI sign-in` to `auth_required` alongside worker tool, workspace and context codes. |
+| src/graph/recovery.rs | Kept the workspace, context and worker tool refusals. The sorted, deduplicated signed-out provider stop is present once. |
+| src/graph/recovery_tests.rs | Kept the later recovery coverage. `signed_out_worker_stops_recovery_and_names_the_cli` is present once. |
+
+The resulting tree `018bf1b0` equals `e5129947`. The six sign-in tests above passed three times per command, and the full Rust, Swift, contract and Python suites passed on this checkout. Keep P16 pins unchanged until the candidate is reviewed.

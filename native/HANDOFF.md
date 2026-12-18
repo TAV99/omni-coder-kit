@@ -1,5 +1,28 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I6 · Target reconciliation with 3.2.0
+
+**2026-12-19 · codex/i6-target · merge `4e15fd95`.** The merge brings 3.2.0 (`7d4ded53`) into the integrated worker branch at `e5129947` and keeps the target's history. The 3.2.0 branch itself is unchanged. See the [resolution](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19).
+
+- **Conflicts:** the five expected files. The integration side already implemented the sign-in fix with broader checks, so each conflict kept that side. Git also auto-merged an unreachable second sign-in check into `parse_reply`; it was removed.
+- **Result:** the merged tree `018bf1b0` equals `e5129947`.
+- **Checks on this checkout:**
+  - the six sign-in regressions passed three times per command;
+  - fmt and release Clippy passed;
+  - the Rust release suite passed 341 tests with 8 ignored;
+  - 335 Swift tests passed with zero warnings;
+  - `--require-i4b` matched P15B 10/10 across 89 tests;
+  - 28 Python support tests passed.
+- **Not repeated:** npm and the five readiness modes. They passed on the identical code at `c6c65dff`.
+- **Core identity:** Core built here hashes to `a714867d…`, against `3597904d…` at `c6c65dff`. Both binaries have the same size. Their strings match once the embedded checkout path is normalized. Record the release Core hash from the checkout that produces the candidate.
+
+Still pending, each needing the owner:
+- P16 pin review and rotation after independent review of this candidate.
+- Desktop checks in the release verifier, signing, notarization and the release decision.
+- I5 live qualification, paused.
+
+Tab, Shift-Tab and VoiceOver are deferred until after release.
+
 ## Core restart after a provider fork
 
 **2026-12-18 · codex/core-restart-lock · based on `4dd0974e`.** The [I4C handoff](plans/workers/I4C-handoff.md) and its frozen pair still describe the earlier build. The [writer lock change](ARCHITECTURE.md#persistence-and-restart) is separate. Keep testing I4C with its original pair. Qualify a new binary after integration.
@@ -20,7 +43,7 @@ cargo test --locked --offline --release --no-fail-fast -- --test-threads=2
 
 ## I4C · Integrated offline handoff
 
-**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. A retest with the frozen pair, complete keyboard navigation and actual VoiceOver is still pending.
+**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. The frozen-pair retest passed and was repeated on `c6c65dff`; see the [desktop handoff](../apps/macos/HANDOFF.md). Keyboard navigation and VoiceOver are deferred until after release.
 
 Two parallel Rust runs hit a lock error on immediate daemon restart in different tests. The initial stress run reported two failures. Its repeat passed 21 checks. Preserve the original observations and repeats in the linked test notes. Do not relax the single-writer lock. The [I5 plan](plans/workers/I5-live.md) is ready for scope review. No signed-in calls were made. Leave the [five target conflicts](plans/workers/INTEGRATION-MERGE.md), historical P16 pins, signing and distribution for their separate decisions.
 
