@@ -11,6 +11,7 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | I1 | Reproduce the reviewed desktop delta from `c3d4702f` on Core `2dff5b02` | Applied on `codex/worker-ui-integration`, 44 paths |
 | I2 | [Field negotiation, pin eligibility and desktop fixtures](WORKER-IPC.md) | Implemented in Core, offline only |
 | I3 | [Swift decoder, policy controls, review, usage and errors](plans/workers/I3-desktop.md) | Pending UI owner |
+| I4 preparation | [Offline contract, conflict review, recovery, storage, soak and candidate rehearsal](plans/workers/INTEGRATION-READINESS.md) | Separate branch from `251c5231` |
 | Integrated acceptance | Recheck the exact pair, including P5B accessibility and reconnect | Pending I3 |
 
 Keep the frozen P5B binaries separate. Reconcile the target branch and repeat the release checks on the resulting candidate before distribution.

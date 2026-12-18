@@ -1,5 +1,13 @@
 # Omni Native Core handoff · 2026-12-18
 
+## I4 preparation · Offline readiness
+
+**2026-12-18 · codex/integration-readiness from I2 `251c5231`.** Work here is separate from the active I3 checkout. Read the [runbook and evidence](plans/workers/INTEGRATION-READINESS.md) and [conflict review](plans/workers/INTEGRATION-MERGE.md). The staged rehearsal used a locally rebuilt Core with SHA-256 `bd4095abcd96ede17cb31171d3b38d2286082f74106848eb098b9aea54581ffb`. This hash differs from the I2 handoff and the reviewed P16 binary. Each set of measurements belongs to its recorded image.
+
+The [stress matrix](evidence/integration/stress.json) passed 21 checks on repeat. A corrupt receipt test failed in the first invocation and then passed five individual repeats and six later matrix rounds. Keep this intermittent result open for the final pair. Check the [full observations](plans/workers/INTEGRATION-READINESS.md#observations--2026-12-18) for the storage, timing and candidate limits.
+
+Use the new `--require-i3` runner on a disposable combined checkout after reviewing the desktop tests. The I2 package passed the 79-case prior contract and correctly failed the new gate with zero worker coverage. A [disposable I3 copy](plans/workers/INTEGRATION-READINESS.md#draft-check-separate-from-acceptance) passed 83 contract tests including all eight worker responses. Verify the [test layout](plans/workers/I3-desktop.md#verification-and-handoff) and rerun on the reviewed commit. Desktop acceptance, target reconciliation and release approval remain open. Preserve the separate P5B handoff and the pre-W7 rollback copy.
+
 ## I1–I2 · Worker desktop integration
 
 **2026-12-18 · codex/worker-ui-integration.** Start with the [I2 worker contract](WORKER-IPC.md) and [I3 assignment for the desktop owner](plans/workers/I3-desktop.md). Use the integrated branch with both I1 and I2 for desktop work. The desktop handoff describes the earlier UI baseline. Keep the P5B pair and the target branch separate.

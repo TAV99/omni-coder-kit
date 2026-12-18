@@ -1,0 +1,104 @@
+{
+  "cleanup": true,
+  "core": "0.1.0",
+  "core_sha256": "bd4095abcd96ede17cb31171d3b38d2286082f74106848eb098b9aea54581ffb",
+  "counts": {
+    "awaiting_human": 10,
+    "cancelled": 200
+  },
+  "elapsed_seconds": 600.04,
+  "events": 1379,
+  "findings": [],
+  "health_ms": {
+    "n": 200,
+    "p100": 11.912,
+    "p50": 0.162,
+    "p95": 3.105,
+    "p99": 6.7
+  },
+  "idle": [
+    {
+      "cpu_s": 0.01,
+      "fds": 8,
+      "rss_kib": 5168,
+      "second": 0.02,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.07,
+      "fds": 8,
+      "rss_kib": 4944,
+      "second": 60.03,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.13,
+      "fds": 8,
+      "rss_kib": 2272,
+      "second": 120.06,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.21,
+      "fds": 8,
+      "rss_kib": 4912,
+      "second": 180.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.28,
+      "fds": 8,
+      "rss_kib": 2256,
+      "second": 240.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.34,
+      "fds": 8,
+      "rss_kib": 2256,
+      "second": 300.03,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.41,
+      "fds": 8,
+      "rss_kib": 2240,
+      "second": 360.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.47,
+      "fds": 8,
+      "rss_kib": 4928,
+      "second": 420.03,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.55,
+      "fds": 8,
+      "rss_kib": 2240,
+      "second": 480.56,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.67,
+      "fds": 8,
+      "rss_kib": 2256,
+      "second": 540.06,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.73,
+      "fds": 8,
+      "rss_kib": 4912,
+      "second": 600.04,
+      "threads": 7
+    }
+  ],
+  "minutes": 10,
+  "protocol": 1,
+  "provider_invocations": 60,
+  "schema": 3,
+  "scope": "offline_integration",
+  "timeouts": 0
+}
