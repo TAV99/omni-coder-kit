@@ -20,11 +20,11 @@ Implement Swift support for the reviewed worker policy on `codex/worker-ui-integ
 
 ## Verification and handoff
 
-Use the existing private Rust fixture harness and `OMNI_CONTRACT_NATIVE/examples/coordinate`. Ensure missing fixtures fail a selected contract run. Add a real-Core suite matching the runner filter, for example `RustWorkerPolicyTests`, and verify its individual results. Start each of the four policies with local doubles, inspect both results at the plan gate and cancel safely. Cover blocked and successful controls, round trips, read-only compatibility and worker evidence. Run from the integration root.
+Use the existing private Rust fixture harness and `OMNI_CONTRACT_NATIVE/examples/coordinate`. Ensure missing fixtures fail a selected contract run. The readiness runner requires the real-Core suite `OmniCoreTests.RustWorkerPolicyTests`. Keep the health and pin, retry and compatibility, and assembly tests. Run `policyIsReviewedAtThePlanGateAndCancelled(_:)` with exactly the four policy JSON filenames. Swift 6.4 emits one xUnit result for this function. The runner also checks the four completed cases in Swift Testing's private event stream. Each case must verify both `run` and `snapshot` against the reviewed policy. If the suite changes, review the mapping and update the runner and its tests together. Start each of the four policies with local doubles, inspect both results at the plan gate and cancel safely. Cover blocked and successful controls, round trips, read-only compatibility and worker evidence. Run from a disposable combined checkout containing the readiness runner and the I3 package. The older `--require-p4` switch only covers the prior baseline.
 
 ```sh
 (cd apps/macos/OmniKit && swift build --build-tests -Xswiftc -warnings-as-errors && swift test)
-CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p4 apps/macos/OmniKit
+CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-i3 apps/macos/OmniKit
 xcodebuild -project apps/macos/OmniNative.xcodeproj -scheme OmniNative -configuration Release \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$PWD/native/target/desktop-i3" \
   -disableAutomaticPackageResolution -skipPackageUpdates CODE_SIGNING_ALLOWED=NO build

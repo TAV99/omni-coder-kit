@@ -1,4 +1,4 @@
-"""Validate shared inputs and Swift Testing xUnit reports for P15B."""
+"""Validate shared inputs and Swift Testing xUnit reports for P15B, Lead and I3."""
 import argparse
 import json
 import os
@@ -32,6 +32,24 @@ LEAD_SUITES = {
     "RustContinuityWindowTests": ("OmniUITests", 4),
 }
 WINDOW_CASE = "p15WindowsShareOneRunThroughDetachAndRecovery"
+WORKER_SUITE = "OmniCoreTests.RustWorkerPolicyTests"
+POLICY_TEST = "policyIsReviewedAtThePlanGateAndCancelled(_:)"
+WORKER_POLICIES = ("execution-policy", "isolated", "worker-tools", "worker-artifacts")
+WORKER_TESTS = (
+    POLICY_TEST,
+    "healthIsPassiveAndPinsComeOnlyFromAnExplicitCheck",
+    "retryKeepsTheReviewedPolicyAndOlderConnectionsOnlyRead",
+    "assemblyIsVerifiedBeforeThePlanStarts",
+)
+WORKER_EXAMPLES = {
+    "execution-policy": ("max_parallel", "provider_limits"),
+    "isolated": ("workspace", "worker_context"),
+    "worker-tools": ("workspace", "worker_tools"),
+    "worker-artifacts": ("workspace", "worker_tools", "worker_artifacts"),
+    "worker-capabilities": ("version", "features", "providers", "limits"),
+    "worker-snapshot": ("run", "gate", "graph"),
+    "worker-evidence": ("probe", "compacted_attempt", "task_workspaces", "events"),
+}
 
 
 def check_inputs(directory):
@@ -46,6 +64,21 @@ def check_inputs(directory):
             raise ValueError(f"Invalid scenario ID in {path}")
 
 
+def check_worker_examples(directory):
+    # Catch missing or incomplete fixture exports before starting the Core.
+    # The Swift and Rust tests own the wire-level assertions.
+    for name, fields in WORKER_EXAMPLES.items():
+        path = directory / (name + ".json")
+        if not path.is_file():
+            raise ValueError(f"Missing worker example {path}")
+        try:
+            data = json.loads(path.read_text())
+        except ValueError as error:
+            raise ValueError(f"Invalid worker example {path}: {error}") from error
+        if not isinstance(data, dict) or not all(data.get(field) for field in fields):
+            raise ValueError(f"Incomplete worker example {path}")
+
+
 def check_tools(directory):
     packages = json.loads((directory / "package.json").read_text())["dependencies"]
     for name, version in packages.items():
@@ -54,7 +87,57 @@ def check_tools(directory):
             raise ValueError(f"Expected {name} {version}. Run bash setup.sh in native/ first.")
 
 
-def check_cases(directory, kit=None, *, required_phase=0):
+def verified_worker_cases(directory):
+    # Swift Testing emits one xUnit row for the whole parameterized function.
+    # Count its distinct fixture arguments only after the same function passes.
+    path = directory / "worker-events.jsonl"
+    if not path.is_file():
+        return False
+    prefix = f"{WORKER_SUITE}/{POLICY_TEST}/"
+    expected = sorted(f'"{name}.json"' for name in WORKER_POLICIES)
+    started, ended, passed = [], 0, False
+    identity = None
+    with path.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            if not isinstance(row, dict) or row.get("kind") != "event":
+                continue
+            event = row.get("payload")
+            if not isinstance(event, dict):
+                return False
+            test_id = event.get("testID")
+            if not isinstance(test_id, str) or not test_id.startswith(prefix):
+                continue
+            if passed or (identity and identity != test_id):
+                return False
+            kind = event.get("kind")
+            if (identity is None) != (kind == "testStarted"):
+                return False
+            identity = test_id
+            messages = event.get("messages", [])
+            if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
+                return False
+            if kind == "testCaseStarted":
+                # Swift 6.4 exposes argument names in the case message.
+                values = [m["text"].split(" → ", 1)[1].split(" to ", 1)[0] for m in messages
+                          if isinstance(m.get("text"), str) and " → " in m["text"]]
+                if len(values) != 1:
+                    return False
+                started.extend(values)
+            elif kind == "testCaseEnded":
+                ended += 1
+                if ended > len(started):
+                    return False
+            elif kind == "testEnded":
+                if not any(m.get("symbol") == "pass" for m in messages):
+                    return False
+                passed = True
+            elif kind in ("issueRecorded", "testSkipped"):
+                return False
+    return passed and ended == len(expected) and sorted(started) == expected
+
+
+def check_cases(directory, kit=None, *, required_phase=0, require_i3=False):
     passed = set()
     errors = []
     # SwiftPM can emit a separate, empty XCTest suite alongside Swift Testing.
@@ -78,9 +161,18 @@ def check_cases(directory, kit=None, *, required_phase=0):
     missing = [name for name in SCENARIOS if (CONTRACT + ".Scenarios", name) not in passed]
     if missing:
         errors.append("Missing passing scenarios " + ", ".join(missing))
+    counts = {}
+    if require_i3:
+        required_phase = 4
+        for name in WORKER_TESTS:
+            if (WORKER_SUITE, name) not in passed:
+                errors.append(f"Missing passing worker test {WORKER_SUITE}.{name}")
+        complete = (WORKER_SUITE, POLICY_TEST) in passed and verified_worker_cases(directory)
+        counts[WORKER_SUITE] = 2 * len(WORKER_POLICIES) if complete else 0
+        if not complete:
+            errors.append("Missing or inconsistent I3 case evidence for " + ", ".join(WORKER_POLICIES))
     # Older desktop worktrees have no Lead suites. Once the kit contains one,
     # a successful baseline must not hide a filter that skipped the new tests.
-    counts = {}
     for name, (module, phase) in LEAD_SUITES.items():
         group = f"{module}.{name}"
         counts[name] = sum(suite == group for suite, _ in passed)
@@ -128,21 +220,30 @@ if __name__ == "__main__":
     for number in (2, 3, 4):
         phase.add_argument(f"--require-p{number}", dest="required_phase", action="store_const",
                            const=number, default=0, help=f"require Lead suites through P{number}")
+    phase.add_argument("--require-i3", action="store_true",
+                       help="check worker examples on inputs or require P4 and all policy responses on results")
     args = parser.parse_args()
+    if args.require_i3 and args.mode not in ("inputs", "results"):
+        parser.error("Only inputs and results accept --require-i3")
     if args.mode != "results" and (args.kit or args.required_phase):
         parser.error("Only results accepts a kit or a Lead phase")
     mode, directory = args.mode, args.directory
     try:
         if mode == "inputs":
             check_inputs(Path(directory) / "tests" / "scenarios")
+            if args.require_i3:
+                check_worker_examples(Path(directory) / "examples" / "coordinate")
             check_tools(Path(directory) / "tools")
         elif mode in ("ready", "restored"):
             check_ready(directory, mode == "ready")
         elif mode == "results":
             issues, matched, passed, counts = check_cases(
-                Path(directory), args.kit, required_phase=args.required_phase)
+                Path(directory), args.kit, required_phase=args.required_phase, require_i3=args.require_i3)
             for name, count in counts.items():
-                print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
+                if name == WORKER_SUITE:
+                    print(f"I3 matched {count}/{2 * len(WORKER_POLICIES)} policy responses in {name}")
+                else:
+                    print(f"{name} — {count} passing" if count else f"{name} — no passing cases")
             print(f"P15B matched {matched}/{len(SCENARIOS)} scenarios across {passed} passing tests",
                   flush=True)
             if issues:

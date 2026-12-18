@@ -218,6 +218,114 @@ class ContractTests(unittest.TestCase):
             self.assertIn(f"{name} — 1 passing", ok.stdout)
         self.assertNotEqual(self.results("--require-p3", "--require-p4").returncode, 0)
 
+    worker_suite = "OmniCoreTests.RustWorkerPolicyTests"
+    policy_test = "policyIsReviewedAtThePlanGateAndCancelled(_:)"
+    examples = ("execution-policy", "isolated", "worker-tools", "worker-artifacts")
+
+    def add_worker_results(self):
+        for name, module in self.lead_cases.items():
+            self.add(module + "." + name, "throughRust")
+        case = self.add(self.worker_suite, self.policy_test)
+        case.set("name", self.policy_test)
+        for name in ("healthIsPassiveAndPinsComeOnlyFromAnExplicitCheck",
+                     "retryKeepsTheReviewedPolicyAndOlderConnectionsOnlyRead",
+                     "assemblyIsVerifiedBeforeThePlanStarts"):
+            self.add(self.worker_suite, name)
+        self.check()
+        return case
+
+    def worker_events(self, policies, *, ends=4, suite=None):
+        test_id = f"{suite or self.worker_suite}/{self.policy_test}/RustWorkerPolicyTests.swift:44:6"
+
+        def event(kind, messages):
+            return json.dumps({"kind": "event", "payload": {
+                "testID": test_id, "kind": kind, "messages": messages}})
+
+        records = [event("testStarted", [])]
+        for name in policies:
+            message = f'Test case passing 1 argument name → "{name}.json" to {self.policy_test} started.'
+            records.append(event("testCaseStarted", [{"symbol": "default", "text": message}]))
+        records.extend(event("testCaseEnded", []) for _ in range(ends))
+        records.append(event("testEnded", [{"symbol": "pass"}]))
+        (self.root / "worker-events.jsonl").write_text("\n".join(records))
+
+    def test_i3_requires_p4_and_eight_policy_responses(self):
+        self.check()
+        missing = self.results("--require-i3")
+        self.assertEqual(missing.returncode, 1, missing.stderr)
+        for name, module in self.lead_cases.items():
+            self.assertIn(f"Missing passing suite {module}.{name}", missing.stderr)
+        self.assertIn("I3 matched 0/8", missing.stdout)
+        case = self.add_worker_results()
+        self.assertEqual(self.results("--require-p4").returncode, 0)
+        self.assertNotEqual(self.results("--require-p4", "--require-i3").returncode, 0)
+        self.assertEqual(self.results("--require-i3").returncode, 1)
+        self.worker_events(self.examples)
+        ok = self.results("--require-i3")
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertIn("I3 matched 8/8 policy responses", ok.stdout)
+        self.assertIn("P15B matched 10/10", ok.stdout)
+        ET.SubElement(case, "skipped")
+        self.check()
+        self.assertEqual(self.results("--require-i3").returncode, 1)
+
+    def test_i3_rejects_missing_duplicate_and_unrelated_arguments(self):
+        self.add_worker_results()
+        for policies in (self.examples[:-1], self.examples[:-1] + ("isolated",),
+                         self.examples + ("extra",)):
+            self.worker_events(policies)
+            self.assertEqual(self.results("--require-i3").returncode, 1)
+        self.worker_events(self.examples, ends=3)
+        self.assertEqual(self.results("--require-i3").returncode, 1)
+        stream = self.root / "worker-events.jsonl"
+        self.worker_events(self.examples)
+        full = stream.read_text().splitlines()
+        failed = full[-1].replace('"pass"', '"fail"')
+        for rows in (full[1:], full[:-1], full + full, full + ["bad JSON"],
+                     full[:-1] + [failed, full[-1]]):
+            stream.write_text("\n".join(rows))
+            self.assertEqual(self.results("--require-i3").returncode, 1)
+        self.worker_events(self.examples, suite="OmniUITests.RustWorkerPolicyTests")
+        self.assertEqual(self.results("--require-i3").returncode, 1)
+        self.worker_events(self.examples)
+        self.suite.remove(self.suite.find("testcase[@name='assemblyIsVerifiedBeforeThePlanStarts()']"))
+        self.check()
+        self.assertEqual(self.results("--require-i3").returncode, 1)
+
+    def test_i3_inputs_require_worker_examples_including_execution_evidence(self):
+        scenarios = self.root / "tests/scenarios"
+        scenarios.mkdir(parents=True)
+        for name in SCENARIOS:
+            (scenarios / (name + ".json")).write_text(json.dumps({"case": name}))
+        tools = self.root / "tools"
+        tools.mkdir()
+        (tools / "package.json").write_text('{"dependencies":{}}')
+        examples = self.root / "examples/coordinate"
+        examples.mkdir(parents=True)
+        command = [sys.executable, "-B", str(Path(__file__).with_name("swift_contract.py")),
+                   "inputs", str(self.root)]
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        command.append("--require-i3")
+        source = Path(__file__).resolve().parents[2] / "examples/coordinate"
+        for name in ("execution-policy", "isolated", "worker-tools", "worker-artifacts",
+                     "worker-capabilities", "worker-snapshot", "worker-evidence"):
+            path = examples / (name + ".json")
+            path.write_bytes((source / path.name).read_bytes())
+        ok = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        for path in sorted(examples.glob("*.json")):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.unlink()
+                missing = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(missing.returncode, 1, missing.stderr)
+                self.assertIn(path.name, missing.stderr)
+                path.write_bytes(original)
+        (examples / "worker-evidence.json").write_text('{"probe":[]}')
+        invalid = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(invalid.returncode, 1, invalid.stderr)
+        self.assertIn("worker-evidence.json", invalid.stderr)
+
     def test_pinned_compiler_is_mandatory(self):
         (self.root / "package.json").write_text('{"dependencies":{"typescript":"5.9.3"}}')
         package = self.root / "node_modules/typescript/package.json"

@@ -777,3 +777,6 @@ mod worker_large;
 
 #[path = "e2e/worker_contract.rs"]
 mod worker_contract;
+
+#[path = "e2e/worker_readiness.rs"]
+mod worker_readiness;
