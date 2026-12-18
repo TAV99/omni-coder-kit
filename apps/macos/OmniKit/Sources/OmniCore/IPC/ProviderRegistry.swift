@@ -163,6 +163,9 @@ extension RustCoreClient {
             if executionPolicy.usesWorktrees {
                 guard supportsTaskWorktrees else { throw IPCError.unsupported("v1.task_workspaces") }
             }
+            // Core picks the team here, so pin coverage is checked on the returned assembly.
+            let issues = workerSupport.issues(executionPolicy)
+            guard issues.isEmpty else { throw IPCError.workerPolicy(issues.joined(separator: " ")) }
             guard executionPolicy.isValid else { throw IPCError.invalidRequest }
         }
         if workerQuestions {

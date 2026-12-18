@@ -5,6 +5,8 @@ public enum IPCError: Error, Equatable, Sendable {
     case unsafeHome, invalidRequest, invalidResponse, invalidCursor, cliOnly
     case incompatibleProtocol(Int)
     case unsupported(String)
+    /// The connection cannot accept a worker policy as reviewed. The text says why, in Vietnamese.
+    case workerPolicy(String)
     case transport(Int32)
     case remote(code: Int, message: String)
 }
@@ -130,6 +132,7 @@ extension IPCError: LocalizedError {
         case .incompatibleProtocol, .unsupported: "Phiên bản Core chưa hỗ trợ thao tác này."
         case .transport(let code): "Không kết nối được Core (\(code)). Kiểm tra omni-core health."
         case .remote(_, let message): message
+        case .workerPolicy(let reason): reason
         }
     }
 }

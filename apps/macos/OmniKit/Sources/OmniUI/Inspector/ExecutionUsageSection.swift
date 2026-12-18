@@ -12,17 +12,24 @@ struct ExecutionUsageSection: View {
     @State private var report: CoreIPC.ExecutionReport?
     @State private var loading = false
 
-    private var limitHit: Bool { model.desktop?.runErrorCode == "worker_context_limit" }
+    /// A refusal of the reviewed policy: byte limit, worker tools or task workspace. Never retried by itself.
+    private var refusal: String? {
+        guard model.desktop?.endedOnPolicyRefusal == true else { return nil }
+        return model.desktop?.runErrorCode
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Text("Mức dùng của các CLI").bold()
-            if limitHit, let text = ExecutionText.failure("worker_context_limit") {
+            if let code = refusal, let text = ExecutionText.failure(code) {
                 if explainsLimit {
-                    Label(text, systemImage: "ruler").font(.callout).foregroundStyle(Tone.attention.text)
+                    Label(text, systemImage: code == "worker_context_limit" ? "ruler" : "hand.raised")
+                        .font(.callout).foregroundStyle(Tone.attention.text)
                 }
                 if offersNewRun {
-                    Button("Run mới với giới hạn khác…") { model.requestRepeatedRun() }
+                    Button(code == "worker_context_limit" ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") {
+                        model.requestRepeatedRun()
+                    }
                 }
             }
             if let report {
@@ -70,8 +77,40 @@ struct ExecutionUsageSection: View {
             breakdown("Theo vai trò", report.byRole.sorted { $0.key < $1.key }.map { (role($0.key), $0.value) })
             breakdown("Theo CLI", report.byProvider.sorted { $0.key < $1.key }.map { (ProviderName.cli($0.key), $0.value) })
             breakdown("Theo tác vụ", report.byTask.map { ($0.task, $0.totals) })
+            compactions(report.attempts.filter { $0.compaction != nil })
+            receipts(model.desktop?.artifactReceipts ?? [])
             Text("Ước tính bằng số byte UTF-8 chia 4, làm tròn lên mỗi lượt gọi. Không phải số token tính phí, không cho biết hạn mức còn lại. Lượt bị ngắt trước khi ghi, route bị bỏ qua và checkpoint dùng lại không có số liệu.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    /// W6: which calls Core shortened. The totals above already reflect it, so nothing is added here.
+    @ViewBuilder
+    private func compactions(_ attempts: [CoreIPC.UsageAttempt]) -> some View {
+        if !attempts.isEmpty {
+            Text("Ngữ cảnh đã rút gọn").font(.callout).bold().padding(.top, Metrics.xs)
+            ForEach(attempts) { attempt in
+                if let compaction = attempt.compaction {
+                    LabeledContent([attempt.taskId, attempt.agent].compactMap(\.self).joined(separator: " · "),
+                                   value: WorkerText.compaction(compaction))
+                        .font(.callout)
+                }
+            }
+            Text("Số byte vào ở trên đã là sau khi rút gọn; phần bỏ đi không cộng thêm lần nữa.")
+                .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    /// W7: receipts only. The stored bodies stay in Core and are never read here.
+    @ViewBuilder
+    private func receipts(_ rows: [ArtifactReceiptRow]) -> some View {
+        if !rows.isEmpty {
+            Text("Artifact riêng").font(.callout).bold().padding(.top, Metrics.xs)
+            ForEach(rows) { row in
+                LabeledContent(row.taskID.map { "\($0) · \(row.agent)" } ?? "\(row.agent) · đề xuất", value: WorkerText.receipt(row.receipt))
+                    .font(.callout)
+                    .textSelection(.enabled)
+            }
         }
     }
 

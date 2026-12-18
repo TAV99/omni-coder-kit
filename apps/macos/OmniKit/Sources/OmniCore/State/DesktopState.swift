@@ -85,6 +85,10 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public var runErrorCode: String? = nil
     public var canReadExecutionReport = false
     public var canReadTaskWorkspaces = false
+    /// Why the connected Core cannot take this run's policy again unchanged. Empty when it can.
+    public var retryPolicyIssues: [String] = []
+    /// W7 receipts from `task_completed` and `proposal` events, in event order. Bodies stay in Core.
+    public var artifactReceipts: [ArtifactReceiptRow] = []
     /// Lead P4: live pending worker questions from `v1.snapshot`, private dialogue history from
     /// `v1.worker_dialogue`, and per-request uncertain answer receipts.
     public var workerQuestions: [CoreIPC.WorkerQuestionGroup] = []
@@ -108,8 +112,11 @@ public struct DesktopState: Codable, Equatable, Sendable {
     /// True for a run without a policy, which is retried without one.
     public var retryKeepsPolicy: Bool {
         guard let policy = executionPolicy else { return true }
-        return canReadExecutionReport && (!policy.usesWorktrees || canReadTaskWorkspaces)
+        return retryPolicyIssues.isEmpty && canReadExecutionReport && (!policy.usesWorktrees || canReadTaskWorkspaces)
     }
+
+    /// The run ended on a refusal of its own reviewed policy. The same request would be refused again.
+    public var endedOnPolicyRefusal: Bool { runErrorCode.map(WorkerText.policyRefusals.contains) ?? false }
     /// Subagent cards (P9). History only; controls still come from the live snapshot.
     public var agents: AgentDeck? = nil
     /// Session recovery facts for an interrupted run (P6).
@@ -143,8 +150,18 @@ public struct DesktopState: Codable, Equatable, Sendable {
     }
 }
 
+/// One private artifact receipt: which event produced it, never the artifact itself.
+public struct ArtifactReceiptRow: Codable, Equatable, Sendable, Identifiable {
+    public let seq: Int64
+    public let kind, agent: String
+    public let taskID: String?
+    public let receipt: CoreIPC.ArtifactReceipt
+    public var id: Int64 { seq }
+}
+
 struct Projection: Sendable {
     var plan: CoreIPC.Gate?
+    var receipts: [ArtifactReceiptRow] = []
     var plans: [Int: [CoreIPC.Assignment]] = [:]
     var assessment: CoreIPC.Assessment?
     var assessments: [ReviewNotes] = []
@@ -178,6 +195,10 @@ struct Projection: Sendable {
                                              reason: reason, revision: revision, retriesRemaining: retries, attempt: attempt))
             }
             struct TaskRef: Decodable { let taskId: String? }
+            if let receipt = event.artifactReceipt {
+                receipts.append(ArtifactReceiptRow(seq: event.seq, kind: event.kind, agent: event.agent,
+                                                   taskID: event.kind == "task_completed" ? event.taskID : nil, receipt: receipt))
+            }
             switch event.kind {
             case "awaiting_input":
                 let gate = try decoder.decode(CoreIPC.Gate.self, from: bytes)

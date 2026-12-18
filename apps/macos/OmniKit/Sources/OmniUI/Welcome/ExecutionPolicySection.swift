@@ -1,24 +1,40 @@
 import OmniCore
 import SwiftUI
 
-/// D/E/F controls for a new coordinated run. Off by default: an untouched draft sends no policy,
-/// and Core keeps its legacy schedule. Every value here is reviewed again at the plan gate.
+/// D/E/F and W4–W7 controls for a new coordinated run. Off by default: an untouched draft sends no
+/// policy, and Core keeps its legacy schedule. Isolation, worker tools and private artifacts are each
+/// a separate opt-in, offered only when this connection advertises them. Nothing here changes a saved
+/// policy on its own or raises a limit. Every value is reviewed again at the plan gate.
 struct ExecutionPolicySection: View {
     @Binding var policy: CoreIPC.ExecutionPolicy?
     let mode: DesktopMode
     /// CLIs used by the team's workers, in Runtime order.
     let providers: [Runtime]
-    /// Core offers private task worktrees.
-    let worktrees: Bool
+    /// What this connection accepts. Rebuilt from health on each connection.
+    let support: WorkerSupport
+    /// The team the policy will run with, when the editor knows it, for pin coverage.
+    var team: [CoreIPC.Agent]? = nil
+    /// Explicit version checks for pins. Nil where the editor cannot run one.
+    var workspace: WorkspaceModel? = nil
 
     /// Presets inside Core's 1024–262144 byte range.
     static let byteLimits = [16_384, 32_768, 65_536, 131_072, 262_144]
 
-    /// The preset sizes, plus a size a repeated run brought in that is not one of them, so the
-    /// picker never shows a blank selection for a limit Core accepted.
-    static func byteChoices(keeping current: Int?) -> [Int] {
-        guard let current, !byteLimits.contains(current) else { return byteLimits }
-        return (byteLimits + [current]).sorted()
+    /// The preset sizes inside the advertised range, plus a size a repeated run brought in that is not
+    /// one of them, so the picker never shows a blank selection for a limit Core accepted.
+    static func byteChoices(keeping current: Int?, within range: ClosedRange<Int> = CoreIPC.ExecutionPolicy.workerBytesRange) -> [Int] {
+        let offered = byteLimits.filter(range.contains)
+        guard let current, !offered.contains(current) else { return offered }
+        return (offered + [current]).sorted()
+    }
+
+    /// Workspaces this connection offers, plus the current value so a loaded policy is never rewritten.
+    static func workspaceChoices(_ support: WorkerSupport, keeping current: CoreIPC.ExecutionPolicy.Workspace?) -> [CoreIPC.ExecutionPolicy.Workspace] {
+        var choices: [CoreIPC.ExecutionPolicy.Workspace] = [.snapshot]
+        if support.taskWorktrees { choices.append(.gitWorktree) }
+        if support.isolated { choices.append(.isolated) }
+        if let current, !choices.contains(current) { choices.append(current) }
+        return choices
     }
 
     var body: some View {
@@ -35,7 +51,16 @@ struct ExecutionPolicySection: View {
                     : "Core áp dụng lịch này sau khi bạn duyệt kế hoạch. Lead không đổi được các giới hạn.")
                  : "Chỉ có ở chế độ Điều phối, khi run tương tác và có test.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
-            if mode == .coordinate, policy != nil { controls }
+            if mode == .coordinate, let current = policy {
+                controls
+                if current.isIsolated || current.workerTools != nil { toolControls(current) }
+                ForEach(support.issues(current, team: team), id: \.self) { issue in
+                    Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(Tone.error.text)
+                }
+            }
+            if mode == .coordinate, policy != nil, let note = support.note {
+                Text(note).font(.callout).foregroundStyle(Palette.secondaryText)
+            }
         } header: {
             Text("Lịch thực thi")
         }
@@ -72,26 +97,151 @@ struct ExecutionPolicySection: View {
             policy?.maxWorkerBytes
         } set: { policy?.maxWorkerBytes = $0 }) {
             Text("Không giới hạn").tag(Int?.none)
-            ForEach(Self.byteChoices(keeping: policy?.maxWorkerBytes), id: \.self) { Text(ExecutionText.bytes($0)).tag(Optional($0)) }
-        }
-        if policy?.maxWorkerBytes != nil {
-            Text("Core từ chối gửi một yêu cầu vượt giới hạn; run dừng với lỗi riêng, không phải lỗi hạn mức. Không có gì tự nâng giới hạn.")
-                .font(.callout).foregroundStyle(Palette.secondaryText)
-        }
-        if worktrees {
-            Picker("Nơi worker làm việc", selection: field(\.workspace, default: .snapshot)) {
-                ForEach(CoreIPC.ExecutionPolicy.Workspace.allCases, id: \.self) { Text(ExecutionText.workspace($0)).tag($0) }
+            ForEach(Self.byteChoices(keeping: policy?.maxWorkerBytes, within: support.workerBytesRange), id: \.self) {
+                Text(ExecutionText.bytes($0)).tag(Optional($0))
             }
-            Text(policy?.usesWorktrees == true
-                 ? "Worker vẫn nhận lời nhắc đã cố định như thường. Khi worker trả kết quả, Core đặt các thay đổi vào worktree Git tạm để kiểm, nên bạn xem được tệp và diff đề xuất của từng tác vụ. Tác vụ chỉ đọc không dùng Git. Review và giao hàng vẫn trên bản gộp."
-                 : "Các tác vụ đọc cùng một ảnh chụp dự án, như trước.")
+        }
+        Text(policy?.maxWorkerBytes != nil
+             ? "Giới hạn ngữ cảnh: Core từ chối gửi một lời nhắc vượt mức này; run dừng với lỗi riêng, không phải lỗi hạn mức. Không có gì tự nâng giới hạn."
+             : "Giới hạn ngữ cảnh: không đặt. Worker sửa tệp vẫn chịu mức nguồn mặc định \(ExecutionText.bytes(support.capabilities?.limits.defaultEditorBytes ?? 32_768)) mỗi worker.")
+            .font(.callout).foregroundStyle(Palette.secondaryText)
+        if support.taskWorktrees || policy?.usesWorktrees == true {
+            Picker("Nơi worker làm việc", selection: field(\.workspace, default: .snapshot)) {
+                ForEach(Self.workspaceChoices(support, keeping: policy?.workspace), id: \.self) {
+                    Text(ExecutionText.workspace($0)).tag($0)
+                }
+            }
+            Text(Self.workspaceHelp(policy?.effectiveWorkspace ?? .snapshot))
                 .font(.callout).foregroundStyle(Palette.secondaryText)
         }
+    }
+
+    static func workspaceHelp(_ workspace: CoreIPC.ExecutionPolicy.Workspace) -> String {
+        switch workspace {
+        case .snapshot:
+            "Các tác vụ đọc cùng một ảnh chụp dự án, như trước."
+        case .gitWorktree:
+            "Worker vẫn nhận lời nhắc đã cố định như thường. Khi worker trả kết quả, Core đặt các thay đổi vào worktree Git tạm để kiểm, nên bạn xem được tệp và diff đề xuất của từng tác vụ. Tác vụ chỉ đọc không dùng Git. Review và giao hàng vẫn trên bản gộp."
+        case .isolated:
+            "Core dựng một bản riêng của các tệp được cấp cho từng tác vụ trước khi giao việc, với một gốc Git tổng hợp tách khỏi dự án. Cần ngữ cảnh “Chỉ tệp của tác vụ”. Không cấp thêm shell hay quyền tệp mới. Review và giao hàng vẫn trên bản gộp."
+        case .unknown:
+            "Bản app này không hiểu chế độ này nên không gửi lại hay duyệt thay đổi nó. Chọn chế độ khác để tạo lịch mới."
+        }
+    }
+
+    @ViewBuilder
+    private func toolControls(_ current: CoreIPC.ExecutionPolicy) -> some View {
+        if support.workerTools || current.workerTools != nil {
+            Toggle("Cho worker dùng công cụ đọc và sửa qua CLI đã ghim phiên bản", isOn: Binding {
+                policy?.workerTools != nil
+            } set: { on in
+                if on {
+                    let calls = support.callsRange.map { min(max(4, $0.lowerBound), $0.upperBound) } ?? 4
+                    let timeout = support.timeoutRange.map { min(max(60, $0.lowerBound), $0.upperBound) } ?? 60
+                    policy?.workerTools = CoreIPC.WorkerTools(versions: [:], maxCalls: calls, timeoutSeconds: timeout)
+                } else {
+                    policy?.workerTools = nil
+                    policy?.workerArtifacts = nil
+                }
+            })
+            .disabled(!support.workerTools && current.workerTools == nil)
+            Text("Worker gửi từng thao tác đọc, tìm và vá; Core kiểm quyền tệp của tác vụ trước mỗi thao tác. Trước mỗi lần gọi, Core kiểm lại đúng phiên bản CLI đã ghim. Khớp phiên bản không có nghĩa là đã đăng nhập hay còn hạn mức.")
+                .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+        if let tools = current.workerTools {
+            pinRows(tools)
+            LabeledContent("Số lần gọi mỗi lượt") {
+                HStack(spacing: Metrics.sm) {
+                    Text("\(tools.maxCalls)").monospacedDigit()
+                    Stepper("Số lần gọi mỗi lượt", value: toolField(\.maxCalls), in: support.callsRange ?? CoreIPC.WorkerTools.callsRange)
+                        .labelsHidden()
+                }
+            }
+            LabeledContent("Thời gian mỗi lần gọi") {
+                HStack(spacing: Metrics.sm) {
+                    Text("\(tools.timeoutSeconds) giây").monospacedDigit()
+                    Stepper("Thời gian mỗi lần gọi", value: toolField(\.timeoutSeconds),
+                            in: support.timeoutRange ?? CoreIPC.WorkerTools.timeoutRange, step: 5)
+                        .labelsHidden()
+                }
+            }
+            if support.workerArtifacts || current.workerArtifacts != nil {
+                Toggle("Lưu nội dung lớn thành artifact riêng trong Core", isOn: Binding {
+                    policy?.workerArtifacts == true
+                } set: { policy?.workerArtifacts = $0 ? true : nil })
+                .disabled(!support.workerArtifacts && current.workerArtifacts != true)
+                Text(current.usesArtifacts
+                     ? "Lưu trữ: " + WorkerText.artifactStorage(support.capabilities?.limits)
+                     : "Tắt: Core giữ checkpoint trong sự kiện như trước, với giới hạn nguồn mặc định.")
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
+                Text(WorkerText.eventLimits(support.capabilities?.limits))
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pinRows(_ tools: CoreIPC.WorkerTools) -> some View {
+        let check = workspace?.currentWorkerPins
+        HStack {
+            Text("Phiên bản CLI được ghim").font(.callout).bold()
+            Spacer()
+            if let workspace {
+                Button(check == nil ? "Kiểm tra phiên bản" : "Kiểm tra lại", systemImage: "arrow.clockwise") {
+                    Task { await workspace.checkWorkerVersions() }
+                }
+                .disabled(workspace.checkingWorkerPins || !support.workerTools)
+                .help("Chạy lệnh --version của từng CLI một lần. Không đăng nhập, không gọi model.")
+            }
+        }
+        ForEach(support.pinProviders, id: \.self) { cli in
+            let saved = tools.versions[cli.rawValue]
+            let row = check?.rows.first { $0.provider == cli }
+            Toggle(isOn: Binding {
+                saved != nil
+            } set: { on in
+                var versions = policy?.workerTools?.versions ?? [:]
+                versions[cli.rawValue] = on ? row?.pin : nil
+                policy?.workerTools?.versions = versions
+            }) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cli.displayName)
+                    Text(Self.pinStatus(saved: saved, row: row, checked: check != nil,
+                                        confirmed: saved.map { check?.confirms(cli.rawValue, $0) == true } ?? false))
+                        .font(.caption).foregroundStyle(Palette.secondaryText)
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(saved == nil && row?.pin == nil)
+            .accessibilityLabel("Ghim phiên bản \(cli.displayName)")
+        }
+        // A saved pin for a CLI the connection does not list stays visible, so it is never dropped silently.
+        ForEach(tools.versions.keys.filter { key in !support.pinProviders.contains { $0.rawValue == key } }.sorted(), id: \.self) { key in
+            Label("\(key): “\(tools.versions[key] ?? "")”", systemImage: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(Tone.error.text)
+        }
+    }
+
+    /// One line per CLI. A saved pin is always shown verbatim; the check only says whether it still matches.
+    static func pinStatus(saved: String?, row: WorkerPinCheck.Row?, checked: Bool, confirmed: Bool) -> String {
+        if let saved {
+            let state = !checked ? "chưa kiểm lại trên kết nối này" : confirmed ? "khớp lần kiểm tra" : "không khớp lần kiểm tra; bỏ ghim rồi chọn lại"
+            return "Đã ghim “\(saved)” · \(state)"
+        }
+        guard checked else { return "Chưa kiểm tra phiên bản" }
+        guard let row else { return "Lần kiểm tra không có CLI này" }
+        if row.pin != nil { return "Có thể ghim “\(row.display)”" }
+        if !row.available { return "Không chạy được: \(row.detail)" }
+        return "Phiên bản “\(row.display)” không ghim được (bị rút gọn, nhiều dòng hoặc quá dài)"
     }
 
     /// A field with Core's default shown when unset. Choosing the default still records the choice.
     private func field<Value>(_ path: WritableKeyPath<CoreIPC.ExecutionPolicy, Value?>, default value: Value) -> Binding<Value> {
         Binding { policy?[keyPath: path] ?? value } set: { policy?[keyPath: path] = $0 }
+    }
+
+    private func toolField(_ path: WritableKeyPath<CoreIPC.WorkerTools, Int>) -> Binding<Int> {
+        Binding { policy?.workerTools?[keyPath: path] ?? 0 } set: { policy?.workerTools?[keyPath: path] = $0 }
     }
 
     private func limit(_ provider: Runtime) -> Binding<Int?> {
@@ -105,20 +255,36 @@ struct ExecutionPolicySection: View {
     }
 }
 
-/// The reviewed policy, one row per field, Core's defaults shown for absent fields.
+/// The reviewed policy, one row per field, Core's defaults shown for absent fields. Pins are shown
+/// verbatim so the person approves the exact versions Core will check.
 struct ExecutionPolicySummary: View {
     let policy: CoreIPC.ExecutionPolicy
 
     static func rows(_ policy: CoreIPC.ExecutionPolicy) -> [(String, String)] {
         let limits = Runtime.allCases.compactMap { p in policy.limit(for: p).map { "\(p.displayName) \($0)" } }
-        return [
+        var rows = [
             ("Thứ tự", ExecutionText.order(policy.effectiveOrder)),
             ("Song song tối đa", "\(policy.effectiveParallel) tác vụ"),
             ("Theo CLI", limits.isEmpty ? "theo mức chung" : limits.joined(separator: ", ")),
             ("Ngữ cảnh worker", ExecutionText.context(policy.effectiveContext)),
             ("Giới hạn đầu vào", policy.maxWorkerBytes.map(ExecutionText.bytes) ?? "không"),
-            ("Nơi làm việc", ExecutionText.workspace(policy.workspace ?? .snapshot)),
+            ("Nơi làm việc", ExecutionText.workspace(policy.effectiveWorkspace)),
         ]
+        if let tools = policy.workerTools {
+            let pins = tools.versions.keys.sorted().map { key in
+                "\(Runtime(rawValue: key)?.displayName ?? key) “\(tools.versions[key] ?? "")”"
+            }
+            rows.append(("Phiên bản CLI", pins.isEmpty ? "chưa ghim" : pins.joined(separator: ", ")))
+            rows.append(("Số lần gọi mỗi lượt", "\(tools.maxCalls)"))
+            rows.append(("Thời gian mỗi lần gọi", "\(tools.timeoutSeconds) giây"))
+        } else {
+            rows.append(("Công cụ worker", "tắt"))
+        }
+        rows.append(("Artifact riêng", policy.usesArtifacts ? "bật · lưu trong Core" : "tắt"))
+        if !policy.isRepresentable {
+            rows.append(("Không hiểu", policy.unrepresentable.joined(separator: ", ")))
+        }
+        return rows
     }
 
     var body: some View {
@@ -126,7 +292,13 @@ struct ExecutionPolicySummary: View {
             ForEach(Self.rows(policy), id: \.0) { row in
                 LabeledContent(row.0, value: row.1)
             }
+            if !policy.isRepresentable {
+                Label("Bản app này không hiểu một phần lịch thực thi nên không duyệt, chạy lại hay gửi lại lịch này.",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Tone.error.text)
+            }
         }
         .font(.callout)
+        .textSelection(.enabled)
     }
 }

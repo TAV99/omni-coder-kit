@@ -74,7 +74,7 @@ struct CoreNewRunSheet: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Tạo run") { Task { await submit() } }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(current?.problems.isEmpty != true || submitting || !workspace.model.canSendCommands)
+                    .disabled(current?.problems.isEmpty != true || submitting || !workspace.model.canSendCommands || !policyAccepted)
             }
         }
     }
@@ -106,6 +106,12 @@ struct CoreNewRunSheet: View {
             next.executionPolicy = draft.executionPolicy
         }
         draft = next
+    }
+
+    /// The connection accepts the chosen policy for this team, pins and advertised bounds included.
+    private var policyAccepted: Bool {
+        guard let draft, draft.mode == .coordinate, let policy = draft.executionPolicy else { return true }
+        return workspace.session.workerSupport.issues(policy, team: draft.team).isEmpty
     }
 
     private func submit() async {
@@ -178,7 +184,7 @@ struct CoreNewRunSheet: View {
         if workspace.session.supportsExecutionPolicy {
             ExecutionPolicySection(policy: binding(shown, \.executionPolicy), mode: draft?.mode ?? .rehearse,
                                    providers: Runtime.allCases.filter { p in shown.team.contains { $0.role == .worker && $0.provider == p } },
-                                   worktrees: workspace.session.supportsTaskWorktrees)
+                                   support: workspace.session.workerSupport, team: shown.team, workspace: workspace)
         }
         Section("Đội gửi cho Core") {
             ForEach(Array(shown.team.enumerated()), id: \.offset) { index, agent in

@@ -7,6 +7,7 @@ import SwiftUI
 struct TaskProposalSection: View {
     let runID: Int64
     let items: [CoreIPC.TaskWorkspace]
+    var receipts: [ArtifactReceiptRow] = []
     let loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome
     @State private var open: OpenFile?
 
@@ -20,16 +21,28 @@ struct TaskProposalSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             Text("Đề xuất của tác vụ").bold()
-            Text("Sau khi worker trả kết quả, Core đặt các thay đổi vào một worktree Git tạm để kiểm và tách riêng đề xuất của tác vụ. Đây chưa phải bản gộp: review và giao hàng làm trên ứng viên đã gộp.")
+            Text(items.contains { $0.isolationDigest != nil }
+                 ? "Tác vụ chạy trong không gian cô lập; Core ghi lại bằng chứng của bản riêng đó và tách đề xuất của tác vụ. Đây chưa phải bản gộp: review và giao hàng làm trên ứng viên đã gộp."
+                 : "Sau khi worker trả kết quả, Core đặt các thay đổi vào một worktree Git tạm để kiểm và tách riêng đề xuất của tác vụ. Đây chưa phải bản gộp: review và giao hàng làm trên ứng viên đã gộp.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text(header(item)).font(.callout).foregroundStyle(Palette.secondaryText)
+                    if let digest = item.isolationDigest {
+                        Text("Bằng chứng cô lập: \(digest.prefix(12))…")
+                            .font(.caption).monospaced().foregroundStyle(Palette.secondaryText)
+                            .help(digest)
+                            .accessibilityLabel("Mã băm không gian cô lập \(digest)")
+                    }
                     if item.files.isEmpty {
                         Text("Không có tệp nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                     }
                     ForEach(item.files) { file in
                         TaskProposalFileRow(file: file) { open = OpenFile(seq: item.seq, file: file, taskID: item.taskId) }
+                    }
+                    if let receipt = receipts.first(where: { $0.seq == item.seq })?.receipt {
+                        Text(WorkerText.receipt(receipt)).font(.caption).foregroundStyle(Palette.secondaryText)
+                            .textSelection(.enabled)
                     }
                 }
             }

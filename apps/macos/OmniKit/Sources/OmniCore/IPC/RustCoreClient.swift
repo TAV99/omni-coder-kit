@@ -33,7 +33,20 @@ public struct RustCoreClient: Sendable {
         return try await RPC.call(home: home, method: method, params: params)
     }
 
-    public func probe() async throws -> [CoreIPC.Provider] { try await call("v1.probe", Empty()) }
+    /// One `v1.probe` row. A row this build cannot read becomes nil instead of failing the check.
+    struct ProbeRow: Decodable, Sendable {
+        let provider: CoreIPC.Provider?
+        init(from decoder: Decoder) throws { provider = try? CoreIPC.Provider(from: decoder) }
+    }
+
+    /// Explicit version check only. A row for a CLI this build does not know is skipped, not fatal.
+    public func probe() async throws -> [CoreIPC.Provider] {
+        let rows: [ProbeRow] = try await call("v1.probe", Empty())
+        return rows.compactMap(\.provider)
+    }
+
+    /// What this connection accepts for new worker policies. Replaced with the connection.
+    public var workerSupport: WorkerSupport { WorkerSupport(health: health) }
     public func teams() async throws -> [String] { try await call("v1.teams", Empty()) }
 
     public func team(_ name: String) async throws -> [CoreIPC.Agent] {

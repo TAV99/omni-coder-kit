@@ -5,10 +5,51 @@ import Foundation
 extension CoreIPC {
     /// How Core schedules a reviewed graph. Nil fields take Core's defaults and are never sent.
     /// The whole policy is omitted unless the person opted in; an empty policy means critical path order.
+    /// Decoding keeps values this build does not know instead of failing, so stored runs stay readable.
+    /// `isRepresentable` then blocks any approval, retry or resubmission that would drop them.
     public struct ExecutionPolicy: Codable, Sendable, Equatable {
         public enum Order: String, Codable, Sendable, CaseIterable { case criticalPath = "critical_path", taskId = "task_id" }
         public enum WorkerContext: String, Codable, Sendable, CaseIterable { case full, task }
-        public enum Workspace: String, Codable, Sendable, CaseIterable { case snapshot, gitWorktree = "git_worktree" }
+
+        /// `isolated` is W4. A value from a newer Core is kept verbatim and never read as snapshot.
+        public enum Workspace: Codable, Sendable, Hashable {
+            case snapshot, gitWorktree, isolated
+            case unknown(String)
+
+            public static let allCases: [Workspace] = [.snapshot, .gitWorktree, .isolated]
+
+            public init(rawValue: String) {
+                switch rawValue {
+                case "snapshot": self = .snapshot
+                case "git_worktree": self = .gitWorktree
+                case "isolated": self = .isolated
+                default: self = .unknown(rawValue)
+                }
+            }
+
+            public var rawValue: String {
+                switch self {
+                case .snapshot: "snapshot"
+                case .gitWorktree: "git_worktree"
+                case .isolated: "isolated"
+                case .unknown(let value): value
+                }
+            }
+
+            public var isKnown: Bool {
+                if case .unknown = self { return false }
+                return true
+            }
+
+            public init(from decoder: Decoder) throws {
+                self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+            }
+
+            public func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                try container.encode(rawValue)
+            }
+        }
 
         public static let parallelRange = 1...4
         public static let workerBytesRange = 1024...262_144
@@ -21,37 +62,109 @@ extension CoreIPC {
         public var maxWorkerBytes: Int?
         /// Core omits the default snapshot mode; so does the app.
         public var workspace: Workspace?
+        /// W5: exact CLI versions and call bounds for isolated editors.
+        public var workerTools: WorkerTools?
+        /// W7: private artifacts. Only true is ever sent; false keeps inline checkpoints.
+        public var workerArtifacts: Bool?
+        /// Field names, or `name=value` for an unknown order or context, that this build cannot
+        /// represent. Kept for explanation only and never encoded.
+        public internal(set) var unrecognized: [String] = []
+
+        enum CodingKeys: String, CodingKey, CaseIterable {
+            case order, maxParallel, providerLimits, workerContext, maxWorkerBytes, workspace, workerTools, workerArtifacts
+        }
 
         public init(order: Order? = nil, maxParallel: Int? = nil, providerLimits: [String: Int]? = nil,
-                    workerContext: WorkerContext? = nil, maxWorkerBytes: Int? = nil, workspace: Workspace? = nil) {
+                    workerContext: WorkerContext? = nil, maxWorkerBytes: Int? = nil, workspace: Workspace? = nil,
+                    workerTools: WorkerTools? = nil, workerArtifacts: Bool? = nil) {
             self.order = order
             self.maxParallel = maxParallel
             self.providerLimits = providerLimits
             self.workerContext = workerContext
             self.maxWorkerBytes = maxWorkerBytes
             self.workspace = workspace
+            self.workerTools = workerTools
+            self.workerArtifacts = workerArtifacts
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            var extra = try WireKeys.unrecognized(in: decoder, known: CodingKeys.allCases.map(\.stringValue))
+            func lenient<T: RawRepresentable & Decodable>(_ key: CodingKeys, as: T.Type) -> T? where T.RawValue == String {
+                guard container.contains(key), (try? container.decodeNil(forKey: key)) == false else { return nil }
+                if let value = try? container.decode(T.self, forKey: key) { return value }
+                extra.append(key.stringValue + "=" + ((try? container.decode(String.self, forKey: key)) ?? "?"))
+                return nil
+            }
+            order = lenient(.order, as: Order.self)
+            workerContext = lenient(.workerContext, as: WorkerContext.self)
+            maxParallel = try container.decodeIfPresent(Int.self, forKey: .maxParallel)
+            providerLimits = try container.decodeIfPresent([String: Int].self, forKey: .providerLimits)
+            maxWorkerBytes = try container.decodeIfPresent(Int.self, forKey: .maxWorkerBytes)
+            workspace = try container.decodeIfPresent(Workspace.self, forKey: .workspace)
+            workerTools = try container.decodeIfPresent(WorkerTools.self, forKey: .workerTools)
+            workerArtifacts = try container.decodeIfPresent(Bool.self, forKey: .workerArtifacts)
+            unrecognized = extra.sorted()
         }
 
         public var effectiveOrder: Order { order ?? .criticalPath }
         public var effectiveParallel: Int { maxParallel ?? 4 }
         public var effectiveContext: WorkerContext { workerContext ?? .full }
-        public var usesWorktrees: Bool { workspace == .gitWorktree }
+        public var effectiveWorkspace: Workspace { workspace ?? .snapshot }
+        /// Core records per-task workspaces for Git worktrees and W4 isolation, and for any mode it may add.
+        public var usesWorktrees: Bool { effectiveWorkspace != .snapshot }
+        public var isIsolated: Bool { workspace == .isolated }
+        public var usesArtifacts: Bool { workerArtifacts == true }
 
         public func limit(for provider: Runtime) -> Int? { providerLimits?[provider.rawValue] }
 
-        /// Core's own rules. Anything else is refused, so the app never sends it.
-        public var isValid: Bool {
-            maxParallel.map(Self.parallelRange.contains) ?? true
-                && maxWorkerBytes.map(Self.workerBytesRange.contains) ?? true
-                && (providerLimits ?? [:]).allSatisfy { Runtime(rawValue: $0.key) != nil && Self.parallelRange.contains($0.value) }
+        /// What this build cannot show or resend exactly, in words. Empty when every setting is known.
+        public var unrepresentable: [String] {
+            var items = unrecognized.map { "trường \($0)" }
+            if case .unknown(let mode) = effectiveWorkspace { items.append("không gian làm việc \"\(mode)\"") }
+            if let tools = workerTools {
+                items += tools.unrecognized.map { "worker_tools.\($0)" }
+                items += tools.versions.keys.filter { Runtime(rawValue: $0) == nil }.sorted().map { "phiên bản cho CLI \"\($0)\"" }
+            }
+            return items
         }
 
-        /// The exact value sent: an empty provider map and the default snapshot mode are dropped.
+        public var isRepresentable: Bool { unrepresentable.isEmpty }
+
+        /// Core's static rules. Anything else is refused, so the app never sends it.
+        /// Advertised bounds and connection support are checked separately by `WorkerSupport`.
+        public var isValid: Bool {
+            isRepresentable
+                && maxParallel.map(Self.parallelRange.contains) ?? true
+                && maxWorkerBytes.map(Self.workerBytesRange.contains) ?? true
+                && (providerLimits ?? [:]).allSatisfy { Runtime(rawValue: $0.key) != nil && Self.parallelRange.contains($0.value) }
+                && (!isIsolated || workerContext == .task)
+                && (workerTools.map { isIsolated && $0.isValid } ?? true)
+                && (!usesArtifacts || workerTools != nil)
+        }
+
+        /// The exact value sent: an empty provider map, the default snapshot mode and a false artifact flag are dropped.
         public var submitted: ExecutionPolicy {
             var policy = self
             if policy.providerLimits?.isEmpty == true { policy.providerLimits = nil }
             if policy.workspace == .snapshot { policy.workspace = nil }
+            if policy.workerArtifacts == false { policy.workerArtifacts = nil }
             return policy
+        }
+
+        /// The form Core stores and returns: serde fills order, parallelism, provider limits and context.
+        public var normalized: ExecutionPolicy {
+            var policy = submitted
+            policy.order = effectiveOrder
+            policy.maxParallel = effectiveParallel
+            policy.providerLimits = providerLimits ?? [:]
+            policy.workerContext = effectiveContext
+            return policy
+        }
+
+        /// Whether Core's returned policy is the one the person reviewed, defaults included.
+        public func matchesReview(_ other: ExecutionPolicy?) -> Bool {
+            other.map { normalized == $0.normalized } ?? false
         }
     }
 
@@ -110,6 +223,8 @@ extension CoreIPC {
         public let inputBytes, serializedBytes: Int
         public let outputBytes: Int?
         public let removedContextBytes: Int
+        /// W6: present when Core shortened an editing call. The byte totals above already reflect it.
+        public let compaction: Compaction?
         public var id: Int64 { seq }
     }
 
@@ -160,6 +275,8 @@ extension CoreIPC {
         public let reused: Bool
         public let baseTree, resultTree: String
         public let files: [WorkspaceFile]
+        /// W4: digest of the isolated view the task ran in. Absent for Git worktrees.
+        public let isolationDigest: String?
         public var id: Int64 { seq }
     }
 
@@ -233,8 +350,8 @@ public enum ExecutionText {
         case "worker_context_limit":
             "Đầu vào của worker vượt giới hạn byte bạn đã duyệt. Core từ chối gửi, không phải lỗi hạn mức hay đăng nhập. Sửa giới hạn hoặc phạm vi rồi tạo run mới để duyệt lại; app không tự nâng giới hạn."
         case "workspace_failed":
-            "Core không xác minh được worktree riêng của một tác vụ. Kiểm tra Git của hệ thống và dung lượng thư mục tạm trước khi chạy lại."
-        default: nil
+            "Core không chuẩn bị hoặc không xác minh được không gian riêng của một tác vụ (worktree Git hoặc bản cô lập). Đây không phải lỗi hạn mức hay đăng nhập. Kiểm tra Git của hệ thống và dung lượng thư mục tạm, rồi tạo run mới để duyệt lại."
+        default: WorkerText.failure(code)
         }
     }
 
@@ -242,8 +359,8 @@ public enum ExecutionText {
     public static func reason(_ code: String) -> String? {
         switch code {
         case "worker_context_limit": "Vượt giới hạn đầu vào"
-        case "workspace_failed": "Worktree tác vụ lỗi"
-        default: nil
+        case "workspace_failed": "Không gian tác vụ lỗi"
+        default: WorkerText.reason(code)
         }
     }
 
@@ -265,6 +382,8 @@ public enum ExecutionText {
         switch workspace {
         case .snapshot: "Ảnh chụp chung"
         case .gitWorktree: "Worktree Git riêng"
+        case .isolated: "Không gian cô lập"
+        case .unknown(let mode): "Chế độ lạ \"\(mode)\" (bản app này không hiểu)"
         }
     }
 

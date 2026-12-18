@@ -595,6 +595,13 @@ public final class DiscoverySession {
         }
         guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return nil }
         guard let snapshot, let id = threadID else { return nil }
+        if let assembly = snapshot.assembly, assembly.digest == assemblyDigest, let policy = assembly.executionPolicy {
+            let issues = client.workerSupport.issues(policy, team: assembly.team)
+            guard issues.isEmpty else {
+                problem = issues.joined(separator: " ")
+                return nil
+            }
+        }
         lastStartedRunID = nil
         let request = DiscoveryOutstanding(
             project: project, thread: id, version: snapshot.version,

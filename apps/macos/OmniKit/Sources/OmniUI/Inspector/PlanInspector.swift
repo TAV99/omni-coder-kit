@@ -72,8 +72,13 @@ struct PlanInspector: View {
             }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(hasReviewer == false || model.canSendCommands == false)
+                .disabled(hasReviewer == false || model.canSendCommands == false || !policyReviewable)
         }
+    }
+
+    /// A gate policy with settings this build cannot show must not be approved from here.
+    private var policyReviewable: Bool {
+        (model.desktop?.plan?.executionPolicy ?? model.desktop?.executionPolicy)?.isRepresentable ?? true
     }
 
     private var accounts: String {

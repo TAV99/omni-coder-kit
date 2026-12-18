@@ -259,6 +259,8 @@ public actor RustSession: OmniCore {
         state.runErrorCode = snapshot?.run.errorCode
         state.canReadExecutionReport = client.supportsExecutionPolicy
         state.canReadTaskWorkspaces = client.supportsTaskWorktrees && snapshot?.run.executionPolicy?.usesWorktrees == true
+        state.retryPolicyIssues = snapshot.flatMap { s in s.run.executionPolicy.map { client.workerSupport.issues($0, team: s.run.team) } } ?? []
+        state.artifactReceipts = projection.receipts
         state.workerQuestions = snapshot?.workerQuestions ?? []
         state.workerDialogue = workerDialogue
         state.pendingWorkerAnswers = pendingWorkerAnswers.filter { $0.value.runID == snapshot?.run.id }
@@ -927,6 +929,16 @@ public actor RustSession: OmniCore {
     /// All four P14 methods. Without them the app never offers notes or budgets.
     public nonisolated var supportsMemory: Bool { client.supportsMemory }
 
+    /// The person must be able to see every setting of the policy they approve. Requesting changes or
+    /// cancelling stays possible.
+    static func requireReviewable(_ policy: CoreIPC.ExecutionPolicy?) throws {
+        guard let policy, !policy.isRepresentable else { return }
+        throw IPCError.workerPolicy("Kế hoạch dùng lịch thực thi có thiết lập bản app này không hiểu: \(policy.unrepresentable.joined(separator: ", ")). Không duyệt được ở đây; bạn vẫn có thể yêu cầu sửa hoặc hủy run.")
+    }
+
+    /// I2: what this connection accepts for new worker policies.
+    public nonisolated var workerSupport: WorkerSupport { client.workerSupport }
+
     /// D/E: Core accepts an execution policy and reports usage.
     public nonisolated var supportsExecutionPolicy: Bool { client.supportsExecutionPolicy }
     /// F: private task worktrees and their read methods.
@@ -1290,11 +1302,9 @@ public actor RustSession: OmniCore {
         if !draft.leadNotes.isEmpty, !client.supportsMemory {
             throw CoreError.invalidState("Core này chưa hỗ trợ ghi chú dự án. Bỏ ghi chú đã chọn hoặc cập nhật Core.")
         }
-        if draft.executionPolicy != nil, draft.mode == .coordinate, !client.supportsExecutionPolicy {
-            throw CoreError.invalidState("Core này chưa hỗ trợ lịch thực thi. Tắt tuỳ chọn hoặc cập nhật Core.")
-        }
-        if draft.executionPolicy?.usesWorktrees == true, draft.mode == .coordinate, !client.supportsTaskWorktrees {
-            throw CoreError.invalidState("Core này chưa hỗ trợ worktree riêng cho tác vụ. Chọn ảnh chụp chung hoặc cập nhật Core.")
+        if let policy = draft.executionPolicy, draft.mode == .coordinate {
+            let issues = client.workerSupport.issues(policy, team: draft.team)
+            if !issues.isEmpty { throw CoreError.invalidState(issues.joined(separator: " ")) }
         }
         if draft.structuralReplans, !client.supportsStructuralReplans {
             throw CoreError.invalidState("Core này chưa hỗ trợ đổi cấu trúc đồ thị. Tắt tuỳ chọn hoặc cập nhật Core.")
@@ -1353,6 +1363,7 @@ public actor RustSession: OmniCore {
         guard s.gate?.kind == "plan", s.gate?.version == version else {
             throw CoreError.invalidState("Kế hoạch đã đổi phiên bản. Xem bản mới trước khi quyết định")
         }
+        if note == nil { try Self.requireReviewable(s.gate?.executionPolicy) }
         if let note { try await client.requestPlanChange(s.run.id, version: version, note: note) }
         else { try await client.approvePlan(s.run.id, version: version) }
     }
@@ -1364,6 +1375,7 @@ public actor RustSession: OmniCore {
     public func approvePlan(runID: String) async throws {
         let s = try current(runID)
         guard let gate = s.gate, gate.kind == "plan" else { throw IPCError.invalidRequest }
+        try Self.requireReviewable(gate.executionPolicy)
         try await client.approvePlan(s.run.id, version: gate.version)
     }
 
@@ -1410,8 +1422,7 @@ public actor RustSession: OmniCore {
         }
         if let pending, pending.parent == run.id, pending.shareHandoff == shareHandoff { return try await launch(pending) }
         let job = try Self.retryJob(for: run, key: UUID().uuidString, shareHandoff: shareHandoff,
-                                    questions: supportsQuestions, policy: client.supportsExecutionPolicy,
-                                    worktrees: client.supportsTaskWorktrees)
+                                    questions: supportsQuestions, support: client.workerSupport)
         return try await launch(job)
     }
 
@@ -1422,9 +1433,19 @@ public actor RustSession: OmniCore {
     /// note references are never carried: the person turns them on again in a new, reviewed run.
     static func retryJob(for run: CoreIPC.Run, key: String, shareHandoff: Bool, questions: Bool,
                          policy: Bool, worktrees: Bool) throws -> CoreIPC.Job {
+        try retryJob(for: run, key: key, shareHandoff: shareHandoff, questions: questions,
+                     support: WorkerSupport(executionPolicy: policy, taskWorktrees: worktrees))
+    }
+
+    /// The retry resends the stored policy unchanged, so the connection must accept every setting in it,
+    /// pins for the same team included. A policy this build cannot represent is never resent.
+    static func retryJob(for run: CoreIPC.Run, key: String, shareHandoff: Bool, questions: Bool,
+                         support: WorkerSupport) throws -> CoreIPC.Job {
         if let reviewed = run.executionPolicy {
-            guard policy else { throw IPCError.unsupported("v1.execution_report") }
-            guard !reviewed.usesWorktrees || worktrees else { throw IPCError.unsupported("v1.task_workspaces") }
+            guard support.executionPolicy else { throw IPCError.unsupported("v1.execution_report") }
+            guard !reviewed.usesWorktrees || support.taskWorktrees else { throw IPCError.unsupported("v1.task_workspaces") }
+            let issues = support.issues(reviewed, team: run.team)
+            guard issues.isEmpty else { throw IPCError.workerPolicy(issues.joined(separator: " ")) }
         }
         return try CoreIPC.Job(key: key, project: URL(filePath: run.project), goal: run.goal,
                                team: run.team, mode: run.mode, parent: run.id, shareHandoff: shareHandoff,

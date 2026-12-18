@@ -8,6 +8,30 @@ public enum CoreIPC {
         public let pid, running: Int
         public let version: String
         public let methods: [String]?
+        /// I2: static worker field support. Nil when omitted or unreadable; a bad object never fails health.
+        public let workerCapabilities: WorkerCapabilities?
+        /// Health carried a capability object that did not decode.
+        public let workerCapabilitiesMalformed: Bool
+
+        enum CodingKeys: String, CodingKey { case `protocol`, pid, running, version, methods, workerCapabilities }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.protocol = try container.decode(Int.self, forKey: .protocol)
+            pid = try container.decode(Int.self, forKey: .pid)
+            running = try container.decode(Int.self, forKey: .running)
+            version = try container.decode(String.self, forKey: .version)
+            methods = try container.decodeIfPresent([String].self, forKey: .methods)
+            if container.contains(.workerCapabilities), (try? container.decodeNil(forKey: .workerCapabilities)) == false {
+                let capabilities = try? container.decode(WorkerCapabilities.self, forKey: .workerCapabilities)
+                workerCapabilities = capabilities
+                workerCapabilitiesMalformed = capabilities == nil
+            } else {
+                workerCapabilities = nil
+                workerCapabilitiesMalformed = false
+            }
+        }
+
         public func supports(_ method: String) -> Bool {
             self.protocol == 1 && methods?.contains(method) == true
         }
@@ -18,6 +42,8 @@ public enum CoreIPC {
         public let version, detail: String
         /// The binary printed a version. Login, models and quota remain unknown.
         public let available: Bool
+        /// I2: `version` is the complete trimmed output and may be pinned. Missing means false.
+        public let workerPinEligible: Bool?
     }
 
     public enum Role: String, Codable, Sendable { case lead, worker, reviewer }

@@ -35,6 +35,12 @@ struct TeamReviewView: View {
         return Runtime.allCases.filter { rt in source.contains { $0.provider == rt } }
     }
 
+    /// The preset members a preview would include, for pin coverage before Core resolves the team.
+    private var selectedTeam: [CoreIPC.Agent] {
+        let names = selectedWorkers.isEmpty ? Set(availableWorkers.map(\.name)) : selectedWorkers
+        return presetTeam.filter { $0.role != .worker || names.contains($0.name) }
+    }
+
     private var orderedSelectedWorkers: [String] {
         availableWorkers.map(\.name).filter { selectedWorkers.contains($0) }
     }
@@ -50,23 +56,12 @@ struct TeamReviewView: View {
         if (assembly.workerQuestions ?? false) != workerQuestions { return true }
         let assemblyWorkers = Set(assembly.team.filter { $0.role == .worker }.map(\.name))
         if !selectedWorkers.isEmpty && assemblyWorkers != selectedWorkers { return true }
-        if executionPolicy?.submitted != assembly.executionPolicy?.submitted {
-            // Core fills defaults (`order`, `providerLimits`) on normalized policy; compare effective fields.
-            let local = executionPolicy?.submitted
-            let remote = assembly.executionPolicy
-            if (local == nil) != (remote == nil) { return true }
-            if let local, let remote {
-                if local.effectiveOrder != remote.effectiveOrder
-                    || local.effectiveParallel != remote.effectiveParallel
-                    || local.effectiveContext != remote.effectiveContext
-                    || local.maxWorkerBytes != remote.maxWorkerBytes
-                    || (local.workspace ?? .snapshot) != (remote.workspace ?? .snapshot)
-                    || (local.providerLimits ?? [:]) != (remote.providerLimits ?? [:]) {
-                    return true
-                }
-            }
+        // Core returns its normalized form (defaults filled); every field, pins included, must match.
+        switch (executionPolicy, assembly.executionPolicy) {
+        case (nil, nil): return false
+        case (let local?, let remote?): return !local.matchesReview(remote)
+        default: return true
         }
-        return false
     }
 
     private var canPropose: Bool {
@@ -75,6 +70,13 @@ struct TeamReviewView: View {
 
     private var canStartPlan: Bool {
         session.canStartPlan && canSendCommands && !isStartingPlan && !isPreviewStale && snapshot.assembly != nil
+            && assemblyPolicyIssues.isEmpty
+    }
+
+    /// Core's returned assembly, checked with its own team: pins must cover every editor and replacement.
+    private var assemblyPolicyIssues: [String] {
+        guard let assembly = snapshot.assembly, let policy = assembly.executionPolicy else { return [] }
+        return workspace.client.workerSupport.issues(policy, team: assembly.team)
     }
 
     var body: some View {
@@ -228,7 +230,9 @@ struct TeamReviewView: View {
                     policy: $executionPolicy,
                     mode: .coordinate,
                     providers: workerProviders,
-                    worktrees: workspace.client.supportsTaskWorktrees
+                    support: workspace.client.workerSupport,
+                    team: selectedTeam,
+                    workspace: workspace
                 )
             }
 
@@ -354,6 +358,9 @@ struct TeamReviewView: View {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Lịch thực thi đã xem trước").font(.callout).bold()
                     ExecutionPolicySummary(policy: policy)
+                    ForEach(assemblyPolicyIssues, id: \.self) { issue in
+                        Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(Tone.error.text)
+                    }
                 }
             }
 

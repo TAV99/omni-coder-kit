@@ -13,7 +13,10 @@ struct RunRetryInspector: View {
     @State private var confirmsRecover = false
 
     /// The worker input limit stopped the run: the same input under the same limit would stop again.
-    private var limitHit: Bool { model.desktop?.runErrorCode == "worker_context_limit" }
+    /// A refusal of the reviewed policy (byte limit, worker tools, isolation). Repeating it cannot help,
+    /// so a new reviewed run is the primary action and the plain retry loses ⌘↩.
+    private var limitHit: Bool { model.desktop?.endedOnPolicyRefusal == true }
+    private var byteLimitHit: Bool { model.desktop?.runErrorCode == "worker_context_limit" }
     private var retryKeepsPolicy: Bool { model.desktop?.retryKeepsPolicy ?? true }
 
     var body: some View {
@@ -78,24 +81,31 @@ struct RunRetryInspector: View {
                 Text("Chạy lại không bật lại tra cứu cục bộ, đổi cấu trúc đồ thị hay ghi chú cho Lead. Muốn dùng lại thì tạo run mới và chọn lại.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
-                if limitHit {
+                if byteLimitHit {
                     Label("Chạy lại giữ nguyên giới hạn đầu vào\(desktop.executionPolicy?.maxWorkerBytes.map { " " + ExecutionText.bytes($0) } ?? "") với cùng mục tiêu và đội, nên worker nhiều khả năng lại bị chặn. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới.", systemImage: "ruler")
                         .font(.callout).foregroundStyle(Tone.attention.text)
                 }
-                if !retryKeepsPolicy {
-                    Label("Core đang kết nối không còn hỗ trợ lịch thực thi của run này, nên không thể chạy lại với lịch bạn đã duyệt. Run cũ được giữ nguyên.", systemImage: "exclamationmark.triangle")
+                if limitHit, !byteLimitHit, let reason = desktop.runErrorCode.flatMap(ExecutionText.failure) {
+                    Label("\(reason) Chạy lại giữ nguyên lịch đã duyệt nên nhiều khả năng bị từ chối lần nữa.", systemImage: "hand.raised")
                         .font(.callout).foregroundStyle(Tone.attention.text)
+                }
+                if !retryKeepsPolicy {
+                    Label("Core đang kết nối không nhận lại lịch thực thi của run này, nên không thể chạy lại với lịch bạn đã duyệt. Run cũ được giữ nguyên.", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Tone.attention.text)
+                    ForEach(desktop.retryPolicyIssues, id: \.self) { issue in
+                        Text(issue).font(.callout).foregroundStyle(Palette.secondaryText)
+                    }
                 }
             }
         } actions: {
             // After a byte refusal the way out is a new reviewed run; ⌘↩ never repeats the refused input.
             if limitHit {
-                Button("Run mới với giới hạn khác…") { model.requestRepeatedRun() }
+                Button(byteLimitHit ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") { model.requestRepeatedRun() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(model.desktop == nil)
             }
-            Button(limitHit ? "Chạy lại với giới hạn cũ" : "Chạy lại run") {
+            Button(limitHit ? (byteLimitHit ? "Chạy lại với giới hạn cũ" : "Chạy lại với lịch cũ") : "Chạy lại run") {
                 if shareHandoff { confirmsShare = true } else { Task { await workspace?.retryRun(shareHandoff: false) } }
             }
             .modifier(RetryButtonStyle(primary: !limitHit))

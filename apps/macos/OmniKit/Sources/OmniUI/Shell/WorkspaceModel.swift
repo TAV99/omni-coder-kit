@@ -20,6 +20,9 @@ public final class WorkspaceModel {
     public private(set) var reportsRun: Int64?
     public private(set) var teams: [String] = []
     public private(set) var providers: [CoreIPC.Provider]?
+    /// The last explicit version check for worker pins. Only `checkWorkerVersions` sets it.
+    public private(set) var workerPinCheck: WorkerPinCheck?
+    public private(set) var checkingWorkerPins = false
     /// The last read that failed, in words for the person. Reads never start work.
     public private(set) var readError: String?
     @ObservationIgnored private var historyLoading = false
@@ -188,6 +191,27 @@ public final class WorkspaceModel {
             let page = try await client.projects(before: reset ? nil : projects.last?.lastId)
             projects = (reset ? [] : projects) + page.filter { row in reset || !projects.contains { $0.project == row.project } }
             projectsComplete = page.count < 50
+        } catch {
+            readError = AppModel.message(for: error)
+        }
+    }
+
+    /// The pin check, unless it came from another connection.
+    public var currentWorkerPins: WorkerPinCheck? {
+        workerPinCheck.flatMap { $0.isCurrent(for: client.health) ? $0 : nil }
+    }
+
+    /// Runs `v1.probe` once because the person asked. Rendering, reconnecting, the registry and routing
+    /// never call this, so pins only come from a check the person started.
+    public func checkWorkerVersions() async {
+        let support = client.workerSupport
+        guard support.workerTools, !checkingWorkerPins else { return }
+        checkingWorkerPins = true
+        defer { checkingWorkerPins = false }
+        let health = client.health
+        do {
+            let rows = try await client.probe()
+            workerPinCheck = WorkerPinCheck(pid: health.pid, providers: rows, support: support)
         } catch {
             readError = AppModel.message(for: error)
         }

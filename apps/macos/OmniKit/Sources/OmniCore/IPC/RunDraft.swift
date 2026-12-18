@@ -126,6 +126,18 @@ public struct RunDraft: Sendable, Equatable {
             if !(policy.providerLimits ?? [:]).allSatisfy({ Runtime(rawValue: $0.key) != nil && CoreIPC.ExecutionPolicy.parallelRange.contains($0.value) }) {
                 issues.append("Giới hạn theo CLI phải từ 1 đến 4 tác vụ.")
             }
+            if !policy.isRepresentable {
+                issues.append("Lịch thực thi có thiết lập bản app này không hiểu: \(policy.unrepresentable.joined(separator: ", ")).")
+            }
+            if policy.isIsolated && policy.workerContext != .task {
+                issues.append("Không gian cô lập cần ngữ cảnh worker “Chỉ tệp của tác vụ”.")
+            }
+            if let tools = policy.workerTools {
+                if !policy.isIsolated { issues.append("Công cụ worker chỉ chạy trong không gian cô lập.") }
+                if tools.versions.isEmpty { issues.append("Chưa ghim phiên bản CLI nào cho công cụ worker.") }
+                if !tools.isValid && !tools.versions.isEmpty { issues.append("Phiên bản ghim, số lần gọi hoặc thời gian mỗi lần gọi nằm ngoài phạm vi Core chấp nhận.") }
+            }
+            if policy.usesArtifacts && policy.workerTools == nil { issues.append("Artifact riêng cần bật công cụ worker.") }
         }
         if localTools && mode == .rehearse { issues.append("Diễn tập không chạy công cụ cục bộ. Tắt tuỳ chọn tra cứu hoặc chọn chế độ khác.") }
         return issues

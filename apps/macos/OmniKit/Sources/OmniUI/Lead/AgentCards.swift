@@ -32,7 +32,7 @@ struct AgentCardsGroup: View {
             }
             ForEach(deck.cards) { card in
                 AgentCardRow(card: card, expanded: expansion(card), links: links, lineage: lineage,
-                             proposals: proposals(card), dialogue: dialogue(card), runID: deck.runID,
+                             proposals: proposals(card), receipts: receipts(card), dialogue: dialogue(card), runID: deck.runID,
                              loadDiff: { [runID = deck.runID] in await model.taskDiff(runID: runID, seq: $0, path: $1) })
                     .id(card.cardId)
             }
@@ -63,6 +63,12 @@ struct AgentCardsGroup: View {
     private func proposals(_ card: CoreIPC.AgentCard) -> [CoreIPC.TaskWorkspace] {
         guard let task = card.taskId, let workspaces, workspaces.id == deck.runID, workspaces.enabled else { return [] }
         return workspaces.items.filter { $0.taskId == task }
+    }
+
+    /// W7 receipts of this card's task completions.
+    private func receipts(_ card: CoreIPC.AgentCard) -> [ArtifactReceiptRow] {
+        guard let task = card.taskId else { return [] }
+        return (model.desktop?.artifactReceipts ?? []).filter { $0.taskID == task }
     }
 
     /// Lead P4: historical private worker dialogue for this task card only (read-only).
@@ -100,6 +106,7 @@ struct AgentCardRow: View {
     let links: CardLinks
     var lineage: (String) -> Void = { _ in }
     var proposals: [CoreIPC.TaskWorkspace] = []
+    var receipts: [ArtifactReceiptRow] = []
     var dialogue: [CoreIPC.WorkerDialogueItem] = []
     var runID: Int64 = 0
     var loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome = { _, _ in .unavailable("") }
@@ -126,7 +133,13 @@ struct AgentCardRow: View {
                 if card.attempts.isEmpty {
                     Text("Chưa có lần chạy nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
-                if !proposals.isEmpty { TaskProposalSection(runID: runID, items: proposals, loadDiff: loadDiff) }
+                if !proposals.isEmpty { TaskProposalSection(runID: runID, items: proposals, receipts: receipts, loadDiff: loadDiff) }
+                // Without a readable workspace list the receipts still show, without any body.
+                if proposals.isEmpty {
+                    ForEach(receipts) { row in
+                        Text(WorkerText.receipt(row.receipt)).font(.caption).foregroundStyle(Palette.secondaryText)
+                    }
+                }
                 if !dialogue.isEmpty { WorkerDialogueHistoryView(items: dialogue) }
                 HStack(spacing: Metrics.md) {
                     if let task = card.taskId, card.status != "replaced" {

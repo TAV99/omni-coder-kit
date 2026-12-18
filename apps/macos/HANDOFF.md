@@ -1,5 +1,41 @@
 # OmniKit desktop handoff · 2026-12-18
 
+## I3 · Worker workspace integration · 2026-12-18
+
+**Worktree** `/Users/ben/.codex/worktrees/worker-ui-integration/omni-coder-kit`, branch `codex/worker-ui-integration`, HEAD `251c5231`. I1 (`5ab665a7`, 44 files) and I2 (`251c5231`, 23 files) were committed by the owner during this work, on top of W8 `2dff5b02`. I3 is the commit that adds this section: 19 modified sources and 4 new files under `apps/macos/OmniKit`, plus this handoff. Read the [I2 contract](../../native/WORKER-IPC.md) and the [I3 assignment](../../native/plans/workers/I3-desktop.md) first.
+
+### What changed
+
+- **Decoding.** Before the change, the RPC decoder rejected `v1.run` and `v1.snapshot` of `worker-snapshot.json` at `execution_policy.workspace` (reproduced first, `invalidResponse`). `ExecutionPolicy` now reads `isolated`, `worker_tools` (`versions`, `max_calls`, `timeout_seconds`) and `worker_artifacts`. An unknown workspace becomes `.unknown(raw)`, never snapshot. Unknown fields and unknown `order` or `worker_context` values are kept in `unrecognized`. The run stays readable; `isRepresentable` is false, and approval, retry and resubmission are blocked with a Vietnamese reason. Pins compare by UTF-8 bytes. `submitted` drops an empty provider map, the snapshot workspace and `worker_artifacts: false`. `normalized` and `matchesReview` compare against Core's stored form (serde fills order, parallelism, provider limits and context).
+- **Capabilities.** `Health.workerCapabilities` is optional. A malformed object never fails health; it sets `workerCapabilitiesMalformed`. `WorkerSupport` (in `WorkerPolicy.swift`) is rebuilt from each connection's health. It requires capability version 1, treats features and providers as sets, ignores unknown entries, clamps advertised bounds to Core's static ranges, and still requires the method names. Isolation needs `v1.execution_report`, `v1.task_workspaces`, `v1.task_diff` and `isolated_workspace`. Worker tools also need `worker_tools`, `v1.probe`, coherent call, timeout and version bounds, and a provider list. Artifacts also need `worker_artifacts`. Without the object, scheduling and Git worktrees keep their old method checks. `issues(policy, team:)` lists every reason in Vietnamese. With a team it also requires a pin for each editing worker's CLI and each named replacement.
+- **Checks at every write.** `createRun`, `retryJob`, `teamPropose`, `teamRoute` and `DiscoverySession.startPlan` use the same check. Routing has no team yet, so the returned assembly is checked with its own team before `v1.design_start_plan`. Plan approval is refused for a gate policy that cannot be represented; requesting changes and cancelling still work. Identical retries keep their key. Nothing is resent on reconnect.
+- **Editor.** `ExecutionPolicySection` (New Run sheet and team review) keeps everything off by default. It offers isolation, tools and artifacts only when advertised, and keeps a loaded value in its picker. Pins come only from the "Kiểm tra phiên bản" button (`WorkspaceModel.checkWorkerVersions`). The check is bound to the health pid and dropped for another connection. A pin requires `available` and `worker_pin_eligible` both true, a CLI in the provider list and a valid pin. The exact string is stored. Rendering, reconnect, the passive registry and routing never probe. The section separates the context limit, storage and rollback, and event and review limits. `ExecutionPolicySummary` shows workspace, context, pins verbatim, calls, timeout and the artifact choice before approval. The team review uses `matchesReview`, so a changed pin needs a new preview.
+- **Evidence.** `TaskWorkspace.isolationDigest`, `UsageAttempt.compaction` (shown separately, never added to totals) and `Event.artifactReceipt` (only `sha256` and `bytes` from `task_completed` and `proposal`). Receipts collect in `DesktopState.artifactReceipts` and show on task cards and in usage. Diffs are still fetched on demand and never cached.
+- **Failures.** `worker_tools_unavailable`, `worker_tool_denied`, `worker_tool_limit`, `worker_context_limit` and `workspace_failed` each say, in Vietnamese, what they are not (quota or sign-in) and ask for a new reviewed run. After any of them the retry pane makes "Run mới với lịch khác…" (or "…giới hạn khác…") primary and demotes the plain retry without ⌘↩. `retryPolicyIssues` explains why the connected Core cannot take the stored policy again.
+
+### Verification
+
+Core: release `omni-core` built offline from `251c5231` with a clean `native/`, SHA-256 `a291ed957f7060f3c50f10a697881eba3979967139215f7dcd641bd512ce31b6`, the same as the I2 record.
+
+| Check | Result |
+| --- | --- |
+| `swift build --build-tests -Xswiftc -warnings-as-errors` | 0 warnings |
+| `swift test` without Core | 325 passed (96 + 26 + 203), Rust suites skipped |
+| `CARGO_NET_OFFLINE=true bash native/test-swift-contract.sh --require-p4 apps/macos/OmniKit` | P15B 10/10 across 83 passing tests, 0 failures. Nine Lead suites: RetryPolicy 7, Execution 6, Discovery 6, DiscoveryWindow 4, DesignReview 4, TeamWindow 2, Thread 4, WorkerDialogue 4, ContinuityWindow 2. |
+| `RustWorkerPolicyTests` in that run | 4 tests, 7 cases, all passed: `healthIsPassiveAndPinsComeOnlyFromAnExplicitCheck`, `policyIsReviewedAtThePlanGateAndCancelled` × 4 policies, `retryKeepsTheReviewedPolicyAndOlderConnectionsOnlyRead`, `assemblyIsVerifiedBeforeThePlanStarts` |
+| Release `xcodebuild` (signing off) | Succeeded. Executable SHA-256 `cba286c8ac5b1a735ce98d491dc3e274083c63360cadea67584ab9822a45b8a9` |
+| `npm test` | 3437 tests: 3425 passed, 12 skipped, 0 failed |
+| `git diff --check`, `git diff --cached --check` | Clean |
+
+New offline suites: `WorkerPolicyDecodingTests` (the recorded snapshot, and all four policies as run and as snapshot, in gate, graph, assembly and report, with a snake_case round trip and underscore task IDs); `WorkerSupportTests` (published, missing, partial, wrong-version and malformed capabilities, missing methods, editor and replacement pin coverage, bounds, long, multiline, control, multibyte and NFC/NFD pins, probe eligibility, unknown CLI rows, stale pid); `WorkerPolicyCompatibilityTests` (unknown values readable but blocked, retry on old and new connections, exact submitted fields); `WorkerEvidenceTests` (the W6 and W7 samples, invalid receipts, refusal wording); `WorkerPolicyPresentationTests` (summary rows, kept choices, pin status, the editor in a 440 pt column). Missing fixtures fail through `WorkerFixtures`.
+
+### Not covered and open
+
+- No GUI launch, on-screen check, VoiceOver, live CLI or signing was done for I3. P5B on screen, VoiceOver, live qualification and distribution need separate approval.
+- Real-Core runs stop at the plan gate. No approved isolated, tool or artifact run reached `awaiting_human` from Swift, so W5 tool refusals, W6 compaction and W7 receipts are covered only by the sanitized samples. That needs a CLI double that speaks the W5 handshake, as `native/tests/e2e/worker_budget.rs` and `worker_merge.rs` use.
+- Two-window stale decisions rely on the existing gate version, assembly digest and preview comparison. No new two-window case was added for the worker fields.
+- **For Rust Core.** (1) `health.worker_capabilities` lists CLIs but not which ones Core will accept as replacement editors, so coverage of fallback workers is inferred from the team. (2) The plan gate and assembly do not say which pins Core last confirmed; the app can only show a probe the person ran. (3) `v1.probe` rows for a CLI the app does not know are skipped; a future CLI needs a desktop update. (4) Map keys under the snake_case decoder (`provider_limits`, `worker_tools.versions`, `shared_files`) would be rewritten if a key ever contained an underscore. The three CLIs do not, but a raw key form in IPC, or a list instead of a map, would remove the risk. (5) There is no RPC to read a stored artifact's metadata by task; receipts come only from event messages.
+
 ## Desktop roadmap · 2026-12-18
 
 The desktop branch is `claude/lead-roadmap-ui`. It starts from `agy/lead-execution-ui` at `269b96d` (Lead P2–P4 and the P5B fixes by Antigravity) and adds one roadmap fix. Neither `claude/lead-execution-ui` nor `agy/lead-execution-ui` changed. The user decides what is merged where.
@@ -12,7 +48,7 @@ The Core roadmap is `native/ROADMAP.md` on `codex/worker-workspace`. The table b
 | Lead P5B | 9/11 CLI rows; desktop owner checks L01 focus, accessibility and the L11 240 pt resize | Fixed in source at `269b96d` (`P5BRegressionTests`: L11 resize, L10 fork and rename popovers, L01 question validation). Screen check passed on `d8bf245` (below); VoiceOver still to do. P5C live runs need separate approval. |
 | Lead hardening A–P (`codex/lead-hardening` `4aea4e5`) | Verified offline | `IPC.md` changed in three places. Two already matched the desktop: an early `task_completed` next to pending worker questions, and `auth_required` before quota wording. The third is fixed here: a `restored` map lists checkpoints that still match, and only `task_reused` proves reuse. |
 | Worker workspaces W0–W3 (`5ea66ac`) | Verified offline as a local `omni-core worker-preview` CLI | None. Each plan says "Leave SwiftUI, IPC, live execution and storage formats unchanged". `health.methods` does not change, and coordinated runs keep the full-file protocol. |
-| W4–W8 | Planned. W4 is in progress, uncommitted, on `codex/worker-workspace` | None yet. Each plan keeps desktop work separate and reviews a contract before enabling it. Start UI work only after a committed IPC contract and its sample set. Legacy clients that omit the new fields must keep working. |
+| W4–W8 | Committed through W8 `2dff5b02`; I1 `5ab665a7` and I2 `251c5231` (contract in `native/WORKER-IPC.md`) | I3 committed in the integration worktree (see the I3 section above). |
 
 ### Verification on this branch
 
