@@ -201,6 +201,8 @@ extension CoreIPC.TimelineItem {
         case "review_rejected": return "Reviewer từ chối"
         case "needs_fix": return "Reviewer yêu cầu sửa"
         case "worker_failed": return "Worker lỗi"
+        case "worker_question", "worker_peer_checked", "worker_lead_answer", "worker_escalated", "worker_answer":
+            return WorkerDialogueText.eventSummary(kind, taskID: data["task_id"]?.string)
         case "paused": return "Run tạm dừng"
         case "resumed": return "Run chạy tiếp"
         case "cancelling": return "Đang hủy run"

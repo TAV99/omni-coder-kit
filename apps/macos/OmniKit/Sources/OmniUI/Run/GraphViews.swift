@@ -144,7 +144,8 @@ struct RecoveryStepRow: View {
         case .replan, .revised:
             [step.reason, step.retriesRemaining.map { "còn \($0) lần sửa đồ thị" }].compactMap(\.self).joined(separator: " · ")
         case .reused: "Không gọi CLI mới. Không phải bằng chứng test hay review."
-        case .workspace where !step.taskIDs.isEmpty: "Checkpoint được khôi phục: \(tasks)"
+        // Core lists checkpoints eligible for reuse here. Only task_reused proves a task skipped its CLI call.
+        case .workspace where !step.taskIDs.isEmpty: "Checkpoint còn khớp: \(tasks). Chỉ tác vụ có dòng “dùng lại checkpoint” mới bỏ qua lượt CLI."
         case .cancelled: "Tác vụ bắt buộc bị hủy: ứng viên đầy đủ không thể hoàn tất."
         default: nil
         }

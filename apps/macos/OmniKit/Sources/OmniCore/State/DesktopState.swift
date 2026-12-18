@@ -85,6 +85,31 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public var runErrorCode: String? = nil
     public var canReadExecutionReport = false
     public var canReadTaskWorkspaces = false
+    /// Lead P4: live pending worker questions from `v1.snapshot`, private dialogue history from
+    /// `v1.worker_dialogue`, and per-request uncertain answer receipts.
+    public var workerQuestions: [CoreIPC.WorkerQuestionGroup] = []
+    public var workerDialogue: [CoreIPC.WorkerDialogueItem] = []
+    public var pendingWorkerAnswers: [String: CoreIPC.WorkerAnswerOutstanding] = [:]
+    public var canUseWorkerQuestions = false
+    public var workerQuestionsEnabled = false
+
+    /// Only a pending, unpaused, non-stopping turn of a running job can accept input.
+    public func canAnswerWorkerQuestion(_ group: CoreIPC.WorkerQuestionGroup) -> Bool {
+        guard canUseWorkerQuestions, status == "running",
+              workerQuestions.contains(where: {
+                  $0.taskId == group.taskId && $0.turnId == group.turnId && $0.requestId == group.requestId
+              }) else {
+            return false
+        }
+        guard let turn = turns.first(where: { $0.taskId == group.taskId && Int64($0.turnId) == group.turnId }) else { return false }
+        return !turn.paused && !turn.stopping
+    }
+    /// An explicit retry resubmits the reviewed policy, so the connected Core must still offer it.
+    /// True for a run without a policy, which is retried without one.
+    public var retryKeepsPolicy: Bool {
+        guard let policy = executionPolicy else { return true }
+        return canReadExecutionReport && (!policy.usesWorktrees || canReadTaskWorkspaces)
+    }
     /// Subagent cards (P9). History only; controls still come from the live snapshot.
     public var agents: AgentDeck? = nil
     /// Session recovery facts for an interrupted run (P6).

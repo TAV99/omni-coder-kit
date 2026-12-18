@@ -1,0 +1,424 @@
+import Darwin
+import Foundation
+import OmniCore
+import Testing
+@testable import OmniUI
+
+/// Lead P3 window tests against real disposable Rust Core and P15 CLI doubles.
+/// Exercises competing window plan starts, dropped start reply + manual receipt recovery,
+/// zero workers before `v1.approve_plan` on the displayed plan version, late second approval
+/// rejection, no candidate acceptance by design actions, private text concealment, and New Run.
+@MainActor
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["OMNI_CONTRACT_NATIVE"] != nil))
+struct RustTeamWindowTests {
+    @Test func raceStartsDropReceiptReconnectAndApproveDisplayedPlanVersionOnce() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+
+        // Relay drops the first `v1.design_start_plan` reply AFTER Core creates and links the run.
+        let relay = try TeamDropOnceRelay(upstream: f.state.appendingPathComponent("core.sock"),
+                                          dropMethod: "v1.design_start_plan")
+        defer { relay.stop() }
+
+        let window1 = try await RustWindow.open(f.project, home: relay.home)
+        let window2 = try await RustWindow.open(f.project, home: f.state)
+        let d1 = try #require(window1.workspace.discovery)
+        let d2 = try #require(window2.workspace.discovery)
+        #expect(window1.workspace.supportsDesignReview && window1.workspace.supportsTeamAssembly)
+
+        // Save preset and run discovery -> edit -> approve -> explicit preview with execution policy.
+        try await direct.saveTeam("Pool", team: f.team)
+        await window1.workspace.reload()
+
+        let opened = try #require(await d1.openThread(provider: .codex))
+        let thread = opened.thread
+        #expect(await d1.sendText("Keep private discovery phrase out of the run and logs"))
+        _ = try await d1.waitUntilSettled()
+
+        #expect(await d1.editDesign(CoreIPC.DesignProposal(
+            goal: "Sum", approach: "Two modules", acceptance: "Sum is three"
+        )))
+        let designDigest = try #require(d1.snapshot?.design?.digest)
+        #expect(await d1.decideDesign(digest: designDigest, decision: .approve))
+        #expect(d1.snapshot?.approved == true && d1.snapshot?.assembly == nil)
+
+        let policy = CoreIPC.ExecutionPolicy(maxParallel: 2, workerContext: .task)
+        #expect(await d1.proposeTeam(
+            preset: "Pool", test: "test.js", workers: ["Frontend", "Backend"],
+            workerQuestions: false, executionPolicy: policy, key: "p3-preview"
+        ))
+        let previewSnap = try #require(d1.snapshot)
+        let assembly = try #require(previewSnap.assembly)
+        let startVersion = previewSnap.version
+
+        // Sync window 2 onto the exact same thread and assembly before racing plan start.
+        await d2.selectThread(thread)
+        #expect(d2.snapshot?.assembly?.digest == assembly.digest && d2.snapshot?.version == startVersion)
+
+        // Window 1 calls `design_start_plan` through the relay: Core accepts and links one run,
+        // then the relay drops the reply frame. Window 1 retains the exact uncertain start key.
+        let dropped = await window1.workspace.startDiscoveryPlan(assemblyDigest: assembly.digest, key: "plan-win-1")
+        #expect(dropped == nil)
+        let uncertain = try #require(d1.outstanding)
+        #expect(uncertain.key == "plan-win-1" && uncertain.version == startVersion)
+        #expect(uncertain.payload == .designStartPlan(digest: assembly.digest))
+        #expect(uncertain.problem != nil)
+
+        // Competing window 2 attempts to start with a different key at the same version: rejected!
+        let competing = await window2.workspace.startDiscoveryPlan(assemblyDigest: assembly.digest, key: "plan-win-2")
+        #expect(competing == nil)
+        #expect(d2.problem != nil)
+
+        // Reconnect window 1 directly to Core and explicitly recover the lost start receipt.
+        #expect(await window1.workspace.reconnectDiscovery(home: f.state))
+        #expect(d1.outstanding?.key == "plan-win-1")
+        let recoveredID = try #require(await window1.workspace.retryDiscoveryStartPlan())
+        #expect(d1.outstanding == nil)
+        // Discovery thread selection stays retained on the same thread after attaching the run.
+        #expect(d1.threadID == thread && d1.snapshot?.runId == recoveredID)
+        #expect(d1.snapshot?.runs?.count == 1 && d1.snapshot?.runs?.first?.id == recoveredID)
+
+        // Reopen the same run in window 2; exactly one run exists in Core history.
+        await window2.workspace.open(run: recoveredID)
+        #expect(try await direct.history().count == 1)
+
+        // Wait for the plan gate. Workers MUST stay at zero launches before `v1.approve_plan`.
+        let planGate = try await f.waitGate(direct, runID: recoveredID, kind: "plan")
+        let planVersion = planGate.version
+        #expect(planGate.executionPolicy?.maxParallel == 2)
+        #expect(planGate.executionPolicy?.workerContext == .task)
+        #expect(f.launches(".claude") + f.launches(".gemini") == 0)
+
+        // Sync window 1 onto the plan gate and confirm PlanInspector has policy & waves.
+        await window1.workspace.open(run: recoveredID)
+        let displayedPlan = try #require(window1.model.desktop?.plan)
+        #expect(displayedPlan.version == planVersion)
+        #expect(displayedPlan.executionPolicy?.maxParallel == 2)
+        #expect(!displayedPlan.waves.isEmpty)
+
+        // Wrong version (thread version instead of plan version) is rejected by Core.
+        let threadVersion = Int(d1.snapshot?.version ?? 0)
+        if threadVersion != planVersion {
+            await #expect(throws: Error.self) {
+                _ = try await direct.approvePlan(recoveredID, version: threadVersion)
+            }
+        }
+        #expect(f.launches(".claude") + f.launches(".gemini") == 0)
+
+        // Approve the displayed plan version once; a late second approval is rejected.
+        await window1.model.approvePlan(version: planVersion)
+        await #expect(throws: Error.self) {
+            _ = try await direct.approvePlan(recoveredID, version: planVersion)
+        }
+
+        // Wait for execution to pause at candidate review (`awaiting_human`): no design action
+        // accepts the candidate and project files remain untouched on disk.
+        let awaiting = try await f.waitStatus(direct, runID: recoveredID, status: "awaiting_human")
+        #expect(awaiting.run.status == "awaiting_human" && awaiting.graph != nil)
+        #expect(f.launches(".claude") > 0)
+        #expect(!awaiting.run.goal.contains("private discovery phrase"))
+        #expect(try String(contentsOf: f.project.appendingPathComponent("a.js"), encoding: .utf8) == "// BASE_A")
+        #expect(try String(contentsOf: f.project.appendingPathComponent("b.js"), encoding: .utf8) == "// BASE_B")
+
+        // Private discussion text must never appear in Activity logs or run events.
+        await window1.workspace.open(run: recoveredID)
+        #expect(!window1.model.store.log.contains {
+            $0.text.contains("private discovery phrase") || ($0.raw?.contains("private discovery phrase") ?? false)
+        })
+
+        // Replaying the original `design_start_plan` key returns the same run ID without accepting candidate.
+        let replayedStart = try await direct.designStartPlan(
+            thread: thread, version: startVersion, key: "plan-win-1", digest: assembly.digest
+        )
+        #expect(replayedStart.id == recoveredID && replayedStart.replayed)
+        #expect(try await direct.snapshot(recoveredID).run.status == "awaiting_human")
+        await f.stop()
+    }
+
+    @Test func ordinaryNewRunRemainsUsableAlongsideP3Discovery() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Direct", team: f.team)
+
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let draft = RunDraft(goal: "Direct sum", preset: "Direct", team: f.team, mode: .coordinate, test: "test.js")
+        #expect(await window.workspace.createRun(draft))
+        let runID = try #require(window.model.run.flatMap { Int64($0.id) })
+        _ = try await f.waitGate(direct, runID: runID, kind: "plan")
+        await window.model.controlRun(.cancel)
+        await f.stop()
+    }
+}
+
+/// Disposable P15 fixture with a real local Git repository (`a.js`, `b.js`, `test.js`) for P3 window tests.
+private final class WindowTeamFixture: @unchecked Sendable {
+    let root: URL, home: URL, state: URL, project: URL
+    let team: [CoreIPC.Agent]
+    private var service: Process?
+
+    static func create() async throws -> WindowTeamFixture {
+        let fixture = try WindowTeamFixture()
+        try await fixture.initGitRepo()
+        return fixture
+    }
+
+    private init() throws {
+        root = URL(filePath: ProcessInfo.processInfo.environment["OMNI_CONTRACT_NATIVE"]!)
+        home = URL(filePath: "/private/tmp").appendingPathComponent("p3-win-" + UUID().uuidString)
+        state = home.appendingPathComponent("state")
+        project = home.appendingPathComponent("project")
+        let fm = FileManager.default
+        try fm.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for sub in [".codex", ".claude", ".gemini", ".local/bin", "project", "state", "tmp"] {
+            try fm.createDirectory(at: home.appendingPathComponent(sub), withIntermediateDirectories: true,
+                                   attributes: [.posixPermissions: 0o700])
+        }
+        let files = [
+            "a.js": "// BASE_A",
+            "b.js": "// BASE_B",
+            "test.js": "require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js'),3));",
+        ]
+        for (name, content) in files {
+            try Data(content.utf8).write(to: project.appendingPathComponent(name))
+        }
+
+        let bin = home.appendingPathComponent(".local/bin")
+        let cc = Process()
+        cc.executableURL = URL(filePath: "/usr/bin/cc")
+        cc.arguments = ["-DP15", "-I", root.appendingPathComponent("tests/fixtures").path,
+                        root.appendingPathComponent("tests/fixtures/recovery.c").path,
+                        "-o", bin.appendingPathComponent("codex").path]
+        cc.standardOutput = FileHandle.nullDevice
+        try cc.run()
+        while cc.isRunning { usleep(10_000) }
+        guard cc.terminationStatus == 0 else { throw IPCError.invalidRequest }
+        for name in ["claude", "agy"] {
+            try fm.copyItem(at: bin.appendingPathComponent("codex"), to: bin.appendingPathComponent(name))
+        }
+        for name in ["codex", "claude", "agy"] {
+            try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin.appendingPathComponent(name).path)
+        }
+
+        var backend = CoreIPC.Agent(name: "Backend", role: .worker, provider: .claude, permission: .edit)
+        backend.scope = "a.js"
+        var frontend = CoreIPC.Agent(name: "Frontend", role: .worker, provider: .agy, permission: .edit)
+        frontend.scope = "b.js"
+        frontend.fallbackWorkers = ["Backend"]
+        team = [
+            CoreIPC.Agent(name: "Lead", role: .lead, provider: .codex),
+            backend,
+            frontend,
+            CoreIPC.Agent(name: "Review", role: .reviewer, provider: .codex),
+        ]
+    }
+
+    deinit {
+        if service?.isRunning == true { kill(service!.processIdentifier, SIGKILL) }
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func initGitRepo() async throws {
+        @discardableResult func git(_ args: String...) async throws -> Int32 {
+            let run = Process()
+            run.executableURL = URL(filePath: "/usr/bin/git")
+            run.arguments = ["-C", project.path] + args
+            run.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1"]
+            run.standardOutput = FileHandle.nullDevice
+            run.standardError = FileHandle.nullDevice
+            try run.run()
+            while run.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+            return run.terminationStatus
+        }
+        guard try await git("init", "-q") == 0 else { throw IPCError.invalidRequest }
+        _ = try await git("config", "user.name", "Omni Test")
+        _ = try await git("config", "user.email", "omni@example.invalid")
+        _ = try await git("add", ".")
+        guard try await git("commit", "-q", "--no-gpg-sign", "-m", "base") == 0 else { throw IPCError.invalidRequest }
+    }
+
+    func launch() async throws -> RustCoreClient {
+        let p = Process()
+        p.executableURL = root.appendingPathComponent("target/debug/omni-core")
+        p.arguments = ["serve"]
+        p.currentDirectoryURL = home
+        p.environment = ["HOME": home.path, "OMNI_NATIVE_HOME": state.path,
+                         "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
+        try p.run()
+        service = p
+        for _ in 0..<150 {
+            if let client = try? await RustCoreClient.connect(home: state),
+               client.health.pid == Int(p.processIdentifier) {
+                return client
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        return try await RustCoreClient.connect(home: state)
+    }
+
+    func stop() async {
+        guard let p = service else { return }
+        service = nil
+        kill(p.processIdentifier, SIGTERM)
+        for _ in 0..<100 where p.isRunning {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+
+    func launches(_ providerDir: String) -> Int {
+        let file = home.appendingPathComponent(providerDir).appendingPathComponent("pids")
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return 0 }
+        return text.split(separator: "\n").count
+    }
+
+    func waitGate(_ client: RustCoreClient, runID: Int64, kind: String,
+                  timeout: Duration = .seconds(20)) async throws -> CoreIPC.Gate {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let snap = try await client.snapshot(runID)
+            if let gate = snap.gate, gate.kind == kind { return gate }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let final = try await client.snapshot(runID)
+        guard let gate = final.gate, gate.kind == kind else { throw IPCError.invalidResponse }
+        return gate
+    }
+
+    func waitStatus(_ client: RustCoreClient, runID: Int64, status: String,
+                    timeout: Duration = .seconds(25)) async throws -> CoreIPC.Snapshot {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let snap = try await client.snapshot(runID)
+            if snap.run.status == status { return snap }
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        let final = try await client.snapshot(runID)
+        guard final.run.status == status else { throw IPCError.invalidResponse }
+        return final
+    }
+}
+
+/// Private Unix socket relay (`0o700`) that drops exactly one reply for `dropMethod` after Core accepts it.
+private final class TeamDropOnceRelay: @unchecked Sendable {
+    let home: URL
+    private let upstream: URL
+    private let dropMethod: String
+    private let serverFD: Int32
+    private let lock = NSLock()
+    private var dropped = false
+    private var stopped = false
+
+    init(upstream: URL, dropMethod: String) throws {
+        self.upstream = upstream
+        self.dropMethod = dropMethod
+        home = URL(filePath: "/private/tmp").appendingPathComponent("p3-relay-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw IPCError.transport(errno) }
+        var addr = sockaddr_un()
+        let sockPath = Array(home.appendingPathComponent("core.sock").path.utf8) + [0]
+        addr.sun_family = sa_family_t(AF_UNIX)
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: sockPath) }
+        let bound = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, Darwin.listen(fd, 16) == 0 else {
+            close(fd)
+            throw IPCError.transport(errno)
+        }
+        serverFD = fd
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.serve()
+        }
+    }
+
+    deinit { stop() }
+
+    func stop() {
+        lock.lock()
+        let already = stopped
+        stopped = true
+        lock.unlock()
+        guard !already else { return }
+        shutdown(serverFD, SHUT_RDWR)
+        close(serverFD)
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func isStopped() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    private func shouldDrop(_ request: Data) -> Bool {
+        guard let text = String(data: request, encoding: .utf8),
+              text.contains("\"\(dropMethod)\"") else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if dropped { return false }
+        dropped = true
+        return true
+    }
+
+    private func serve() {
+        while !isStopped() {
+            let clientFD = accept(serverFD, nil, nil)
+            if clientFD < 0 { continue }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                defer { close(clientFD) }
+                self?.forward(clientFD)
+            }
+        }
+    }
+
+    private func forward(_ clientFD: Int32) {
+        guard let request = Self.readFrame(clientFD) else { return }
+        let upFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard upFD >= 0 else { return }
+        defer { close(upFD) }
+        var addr = sockaddr_un()
+        let path = Array(upstream.path.utf8) + [0]
+        addr.sun_family = sa_family_t(AF_UNIX)
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &addr.sun_path) { $0.copyBytes(from: path) }
+        let ok = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(upFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard ok == 0, Self.writeAll(upFD, request), let reply = Self.readFrame(upFD) else { return }
+        if shouldDrop(request) { return }
+        _ = Self.writeAll(clientFD, reply)
+    }
+
+    private static func readFrame(_ fd: Int32) -> Data? {
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 16384)
+        while data.count < 4 * 1024 * 1024 {
+            let n = recv(fd, &buf, buf.count, 0)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return nil }
+            data.append(contentsOf: buf.prefix(n))
+            if buf.prefix(n).contains(10) { return data }
+        }
+        return nil
+    }
+
+    private static func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+        data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let n = send(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { return false }
+                offset += n
+            }
+            return true
+        }
+    }
+}

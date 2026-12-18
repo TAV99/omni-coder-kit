@@ -7,6 +7,8 @@ struct ExecutionUsageSection: View {
     let model: AppModel
     /// False where the run's failure is already explained above, so only the way out is kept.
     var explainsLimit = true
+    /// False where the surrounding pane already offers the new run as its main action.
+    var offersNewRun = true
     @State private var report: CoreIPC.ExecutionReport?
     @State private var loading = false
 
@@ -19,9 +21,8 @@ struct ExecutionUsageSection: View {
                 if explainsLimit {
                     Label(text, systemImage: "ruler").font(.callout).foregroundStyle(Tone.attention.text)
                 }
-                Button("Run mới với giới hạn khác…") {
-                    model.newRunSeed = model.desktop.map(RunDraft.init(repeating:))
-                    model.newRunRequested = true
+                if offersNewRun {
+                    Button("Run mới với giới hạn khác…") { model.requestRepeatedRun() }
                 }
             }
             if let report {

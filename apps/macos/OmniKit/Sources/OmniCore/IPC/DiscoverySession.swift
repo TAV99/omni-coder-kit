@@ -1,0 +1,1125 @@
+import Foundation
+import Observation
+
+/// Exact outstanding `v1.discovery_send` parameters whose receipt is unknown or in flight.
+/// Retried only by explicit user action with the identical key, version and payload.
+public struct DiscoveryOutstanding: Codable, Sendable, Equatable {
+    public enum Payload: Codable, Sendable, Equatable {
+        case text(String)
+        case answers([CoreIPC.QuestionAnswer])
+        case designPropose
+        case designEdit(CoreIPC.DesignProposal)
+        case designDecide(digest: String, decision: CoreIPC.DesignDecision)
+        case teamPropose(preset: String, test: String, workers: [String]?, workerQuestions: Bool,
+                         executionPolicy: CoreIPC.ExecutionPolicy?)
+        case teamRoute(preset: String, test: String, routing: [CoreIPC.TeamRouteRule],
+                       workerQuestions: Bool, executionPolicy: CoreIPC.ExecutionPolicy?)
+        case designStartPlan(digest: String)
+        case threadRename(title: String)
+        case threadArchive(archived: Bool)
+        case threadFork(atVersion: Int64, title: String)
+    }
+
+    public let project: String
+    public let thread: Int64
+    public let version: Int64
+    public let key: String
+    public let payload: Payload
+    /// Safe Vietnamese description when the outcome is uncertain. Never includes user text.
+    public var problem: String?
+
+    public init(project: String, thread: Int64, version: Int64, key: String,
+                payload: Payload, problem: String? = nil) {
+        self.project = project
+        self.thread = thread
+        self.version = version
+        self.key = key
+        self.payload = payload
+        self.problem = problem
+    }
+}
+
+/// Persists at most one uncertain discovery send per Core home and thread ID.
+public struct DiscoveryKeys: Sendable {
+    let store: String
+
+    public init(home: String) { store = "omni.native.discovery." + home }
+
+    private var all: [String: Data] {
+        get { UserDefaults.standard.dictionary(forKey: store) as? [String: Data] ?? [:] }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: store) }
+    }
+
+    public func pending(for thread: Int64) -> DiscoveryOutstanding? {
+        all[String(thread)].flatMap { try? JSONDecoder().decode(DiscoveryOutstanding.self, from: $0) }
+    }
+
+    public func save(_ request: DiscoveryOutstanding) {
+        if let data = try? JSONEncoder().encode(request) {
+            all[String(request.thread)] = data
+        }
+    }
+
+    public func forget(thread: Int64) {
+        all[String(thread)] = nil
+    }
+}
+
+/// Project-bound pre-run discovery conversation beside the active run session (Lead P2).
+/// Core owns pending state, receipts and version transitions; this session never silently
+/// resubmits an uncertain send, resumes an interrupted turn, or creates a run.
+@MainActor
+@Observable
+public final class DiscoverySession {
+    private struct SavedDraft {
+        var text: String = ""
+        var questionDraft = QuestionDraft()
+    }
+
+    @ObservationIgnored public private(set) var client: RustCoreClient
+    public private(set) var project: String
+    public private(set) var threads: [CoreIPC.DiscoveryThreadSummary] = []
+    public private(set) var threadsComplete = false
+    public private(set) var threadID: Int64?
+    public private(set) var snapshot: CoreIPC.DiscoverySnapshot?
+    /// Chronological entries deduplicated by server version.
+    public private(set) var entries: [CoreIPC.DiscoveryEntry] = []
+    /// Exclusive cursor for loading earlier pages (`before`). Nil when version 1 is loaded.
+    public private(set) var nextBefore: Int64?
+    public private(set) var lastReadVersion: Int64 = 0
+    /// CLI Lead selection for opening a new discovery thread.
+    public var selectedProvider: Runtime = .codex
+    public var selectedModel: String = ""
+    /// Multiline draft for the active thread. Preserved across refreshes and reconnects.
+    public var draft: String = ""
+    /// Typed answers for the active question group. Preserved across failed turns and reconnects.
+    public var questionDraft = QuestionDraft()
+    /// Exact outstanding send parameters while in flight or awaiting explicit receipt recovery.
+    public private(set) var outstanding: DiscoveryOutstanding?
+    /// Safe Vietnamese problem message. Never interpolates user text, replies or answers.
+    public var problem: String?
+    public private(set) var isOpening = false
+    public private(set) var isSending = false
+    public private(set) var isCancelling = false
+    public private(set) var isLoadingOlder = false
+    public private(set) var isLoadingThreads = false
+    /// Monotonic counter bumped when UI focus should return to the active input control.
+    public private(set) var focusRecoveryToken = 0
+    /// Run ID returned by the latest accepted `v1.design_start_plan` in this session.
+    public private(set) var lastStartedRunID: Int64?
+    /// Lead P4: child thread ID returned by the latest accepted `v1.thread_fork`.
+    public private(set) var lastForkedChildID: Int64?
+    /// Lead P4: project-scoped search filter and archive toggle for `v1.discovery_list`.
+    public var threadSearchQuery: String = ""
+    public var showArchivedThreads: Bool = false
+    /// Lead P4: pinned `v1.thread_timeline` projection for the active thread.
+    public private(set) var timeline: ThreadTimelineProjection?
+    public private(set) var isLoadingTimeline = false
+
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var savedDrafts: [Int64: SavedDraft] = [:]
+    @ObservationIgnored private var activeQuestionsSignature: [CoreIPC.Question]?
+    @ObservationIgnored private let pollInterval: Duration
+
+    public init(client: RustCoreClient, project: String, pollInterval: Duration = .milliseconds(200)) {
+        self.client = client
+        self.project = project
+        self.pollInterval = pollInterval
+    }
+
+    deinit {
+        pollTask?.cancel()
+    }
+
+    private var keys: DiscoveryKeys { DiscoveryKeys(home: client.home.standardizedFileURL.path) }
+
+    // MARK: Derived state
+
+    public var supportsDiscovery: Bool { client.supportsDiscovery }
+    public var supportsThreadLibrary: Bool { client.supportsThreadLibrary }
+    public var supportsProviderRegistry: Bool { client.supportsProviderRegistry }
+    public var supportsTeamRoute: Bool { client.supportsTeamRoute }
+    public var supportsWorkerQuestions: Bool { client.supportsWorkerQuestions }
+    public var isPending: Bool { snapshot?.pending == true }
+    public var activeQuestions: [CoreIPC.Question]? {
+        guard let q = snapshot?.questions, !q.isEmpty else { return nil }
+        return q
+    }
+
+    /// Unknown states, archived threads, revision 256+, or missing send capability are read-only.
+    public var isReadOnly: Bool {
+        guard client.supportsDiscoverySend else { return true }
+        if entries.contains(where: \.isUnknownState) { return true }
+        guard let snapshot else { return false }
+        return snapshot.isReadOnly
+    }
+
+    public var canSendText: Bool {
+        guard let snapshot, client.supportsDiscoverySend else { return false }
+        return !snapshot.pending && !snapshot.hasPendingQuestions && !isReadOnly
+            && outstanding == nil && !isSending
+    }
+
+    public var canAnswerQuestions: Bool {
+        guard let snapshot, client.supportsDiscoverySend else { return false }
+        return !snapshot.pending && snapshot.hasPendingQuestions && !isReadOnly
+            && outstanding == nil && !isSending
+    }
+
+    public var canCancelPending: Bool {
+        guard let snapshot, client.supportsDiscoveryCancel else { return false }
+        return snapshot.pending && !isCancelling
+    }
+
+    public var hasOlder: Bool { nextBefore != nil }
+
+    /// P3 handoff is available only when the thread is settled, has completed chat,
+    /// has zero pending questions, is writable and has no uncertain outstanding request.
+    public var handoffForP3: CoreIPC.DiscoveryHandoff? {
+        guard outstanding == nil, !isSending, !isReadOnly else { return nil }
+        return snapshot?.handoff
+    }
+
+    public var canProposeOrEditDesign: Bool {
+        handoffForP3 != nil && client.supportsDesignReview
+    }
+
+    public var canDecideDesign: Bool {
+        guard let snapshot, client.supportsDesignDecide else { return false }
+        return !snapshot.pending && !snapshot.approved && snapshot.design != nil
+            && !isReadOnly && outstanding == nil && !isSending
+    }
+
+    public var canAssembleTeam: Bool {
+        guard let snapshot, client.supportsTeamPropose else { return false }
+        return !snapshot.pending && snapshot.approved && snapshot.runId == nil
+            && !isReadOnly && outstanding == nil && !isSending
+    }
+
+    public var canStartPlan: Bool {
+        guard let snapshot, client.supportsDesignStartPlan else { return false }
+        return !snapshot.pending && snapshot.approved && snapshot.assembly != nil && snapshot.runId == nil
+            && !isReadOnly && outstanding == nil && !isSending
+    }
+
+    // MARK: Project, thread and reconnect lifecycle
+
+    /// Replaces the project directory. Invalidates in-flight replies for the previous project.
+    public func setProject(_ canonicalProject: String) {
+        guard canonicalProject != project else { return }
+        generation += 1
+        stopPolling()
+        project = canonicalProject
+        threads = []
+        threadsComplete = false
+        threadID = nil
+        snapshot = nil
+        entries = []
+        nextBefore = nil
+        lastReadVersion = 0
+        draft = ""
+        questionDraft = QuestionDraft()
+        activeQuestionsSignature = nil
+        savedDrafts = [:]
+        outstanding = nil
+        problem = nil
+        lastStartedRunID = nil
+        lastForkedChildID = nil
+        timeline = nil
+        isLoadingTimeline = false
+        isOpening = false
+        isSending = false
+        isCancelling = false
+        isLoadingOlder = false
+        isLoadingThreads = false
+    }
+
+    /// Reconnects to a fresh client while keeping the open thread, drafts and uncertain receipt state.
+    public func reconnect(client newClient: RustCoreClient) async {
+        client = newClient
+        problem = nil
+        if let id = threadID, outstanding == nil, let saved = keys.pending(for: id), saved.project == project {
+            var restored = saved
+            restored.problem = restored.problem ?? Self.uncertainMessage
+            outstanding = restored
+        }
+        await loadThreads(reset: true)
+        if threadID != nil {
+            _ = await refresh()
+        }
+    }
+
+    /// Lists project threads (up to 50 newest). Spends zero CLI calls.
+    public func loadThreads(reset: Bool = false, query: String? = nil, archived: Bool? = nil) async {
+        guard client.supportsDiscoveryList else { return }
+        guard !isLoadingThreads, reset || !threadsComplete else { return }
+        let started = generation
+        let expectedProject = project
+        isLoadingThreads = true
+        defer { if started == generation { isLoadingThreads = false } }
+        do {
+            let before = reset ? nil : threads.last?.thread
+            let page = try await client.discoveryList(project: expectedProject, before: before,
+                                                      query: query, archived: archived)
+            guard started == generation, project == expectedProject else { return }
+            let merged = (reset ? [] : threads) + page
+            threads = Array(Dictionary(merged.map { ($0.thread, $0) }, uniquingKeysWith: { _, new in new }).values)
+                .sorted { $0.thread > $1.thread }
+            threadsComplete = page.count < 50
+            if reset { problem = nil }
+        } catch {
+            guard started == generation, project == expectedProject else { return }
+            problem = Self.words(for: error)
+        }
+    }
+
+    /// Opens a new discovery thread for the current project and selected CLI Lead. Spends zero CLI calls.
+    @discardableResult
+    public func openThread(provider: Runtime? = nil, model: String? = nil,
+                           key: String? = nil) async -> CoreIPC.DiscoveryReceipt? {
+        guard client.supportsDiscoveryOpen else {
+            problem = "Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run."
+            return nil
+        }
+        let chosenProvider = provider ?? selectedProvider
+        let chosenModel = (model ?? selectedModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard RustCoreClient.validDiscoveryModel(chosenModel) else {
+            problem = "Tên model không hợp lệ."
+            return nil
+        }
+        let started = generation
+        let expectedProject = project
+        isOpening = true
+        problem = nil
+        defer { if started == generation { isOpening = false } }
+        let openKey = key ?? Self.newKey(prefix: "open")
+        do {
+            let receipt = try await client.discoveryOpen(
+                project: expectedProject,
+                provider: chosenProvider,
+                model: chosenModel.isEmpty ? nil : chosenModel,
+                key: openKey
+            )
+            guard started == generation, project == expectedProject else { return nil }
+            selectedProvider = chosenProvider
+            selectedModel = chosenModel
+            await selectThread(receipt.thread)
+            await loadThreads(reset: true)
+            return receipt
+        } catch {
+            guard started == generation, project == expectedProject else { return nil }
+            problem = Self.words(for: error)
+            return nil
+        }
+    }
+
+    /// Selects an existing thread of the current project and loads its latest page.
+    public func selectThread(_ id: Int64) async {
+        if let current = threadID, current != id {
+            savedDrafts[current] = SavedDraft(text: draft, questionDraft: questionDraft)
+        }
+        generation += 1
+        stopPolling()
+        threadID = id
+        snapshot = nil
+        entries = []
+        nextBefore = nil
+        lastReadVersion = 0
+        let restoredDraft = savedDrafts[id] ?? SavedDraft()
+        draft = restoredDraft.text
+        questionDraft = restoredDraft.questionDraft
+        activeQuestionsSignature = nil
+        if let saved = keys.pending(for: id), saved.project == project {
+            var pending = saved
+            pending.problem = pending.problem ?? Self.uncertainMessage
+            outstanding = pending
+        } else {
+            outstanding = nil
+        }
+        problem = nil
+        lastStartedRunID = nil
+        lastForkedChildID = nil
+        timeline = ThreadTimelineProjection(thread: id)
+        isLoadingTimeline = false
+        isSending = false
+        isCancelling = false
+        isLoadingOlder = false
+        _ = await refresh()
+    }
+
+    // MARK: Reading and paging
+
+    /// Reads the latest snapshot and newest page (limit 1–10). Updates pending entries in place
+    /// even when the server version stays unchanged. Ignores late replies for another project/thread.
+    @discardableResult
+    public func refresh(limit: Int = CoreIPC.discoveryPageLimit) async -> CoreIPC.DiscoverySnapshot? {
+        guard client.supportsDiscoveryRead, let id = threadID else { return nil }
+        let started = generation
+        let expectedProject = project
+        do {
+            let fresh = try await client.discoveryRead(thread: id, limit: limit)
+            guard started == generation, project == expectedProject, threadID == id,
+                  fresh.project == expectedProject else { return nil }
+            applyLatest(fresh)
+            return fresh
+        } catch {
+            guard started == generation, project == expectedProject, threadID == id else { return nil }
+            problem = Self.words(for: error)
+            return nil
+        }
+    }
+
+    /// Reads an earlier page strictly before `nextBefore` with `limit` in 1–10.
+    @discardableResult
+    public func loadOlder(limit: Int = CoreIPC.discoveryPageLimit) async -> Bool {
+        guard client.supportsDiscoveryRead, let id = threadID, let before = nextBefore,
+              !isLoadingOlder, (1...CoreIPC.discoveryPageLimit).contains(limit) else { return false }
+        let started = generation
+        let expectedProject = project
+        isLoadingOlder = true
+        defer { if started == generation { isLoadingOlder = false } }
+        do {
+            let page = try await client.discoveryRead(thread: id, before: before, limit: limit)
+            guard started == generation, project == expectedProject, threadID == id,
+                  page.project == expectedProject else { return false }
+            mergeEntries(page.entries)
+            nextBefore = page.nextBefore
+            return true
+        } catch {
+            guard started == generation, project == expectedProject, threadID == id else { return false }
+            problem = Self.words(for: error)
+            return false
+        }
+    }
+
+    // MARK: Sending text, answering questions, receipt recovery and cancellation
+
+    /// Sends one free-text message using the current server version. Runs one CLI Lead turn.
+    @discardableResult
+    public func sendText(_ explicitText: String? = nil, key: String? = nil) async -> Bool {
+        guard client.supportsDiscoverySend else {
+            problem = "Core đang kết nối chưa hỗ trợ gửi tin trao đổi."
+            return false
+        }
+        if outstanding != nil {
+            problem = "Đang có một lượt gửi chưa rõ kết quả. Hãy làm mới, gửi lại đúng nội dung cũ hoặc bỏ yêu cầu đó trước."
+            return false
+        }
+        guard let snapshot, let id = threadID, snapshot.thread == id else {
+            problem = "Mở một hội thoại với Lead trước khi gửi tin."
+            return false
+        }
+        guard !snapshot.isReadOnly else {
+            problem = "Hội thoại đang ở chế độ chỉ đọc."
+            return false
+        }
+        guard !snapshot.pending else {
+            problem = "Lead đang xử lý lượt trước. Chờ xong hoặc hủy lượt hiện tại."
+            return false
+        }
+        guard !snapshot.hasPendingQuestions else {
+            problem = "Trả lời nhóm câu hỏi phía trên trước khi gửi tin nhắn thường."
+            return false
+        }
+        let message = explicitText ?? draft
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            problem = "Nhập nội dung cần trao đổi với Lead."
+            return false
+        }
+        guard !message.contains("\0") else {
+            problem = "Nội dung chứa ký tự không hợp lệ."
+            return false
+        }
+        guard message.utf8.count <= CoreIPC.maxDiscoveryTextBytes else {
+            problem = "Tin nhắn vượt giới hạn \(CoreIPC.maxDiscoveryTextBytes) byte UTF-8 (\(message.utf8.count) byte)."
+            return false
+        }
+        let request = DiscoveryOutstanding(
+            project: project,
+            thread: id,
+            version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "send"),
+            payload: .text(message)
+        )
+        return await execute(request, clearTextDraftOnAccept: explicitText == nil || explicitText == draft)
+    }
+
+    /// Sends validated typed answers for the active question group. Runs one CLI Lead turn.
+    @discardableResult
+    public func sendAnswers(_ explicitAnswers: [CoreIPC.QuestionAnswer]? = nil, key: String? = nil) async -> Bool {
+        guard client.supportsDiscoverySend else {
+            problem = "Core đang kết nối chưa hỗ trợ gửi câu trả lời."
+            return false
+        }
+        if outstanding != nil {
+            problem = "Đang có một lượt gửi chưa rõ kết quả. Hãy làm mới, gửi lại đúng nội dung cũ hoặc bỏ yêu cầu đó trước."
+            return false
+        }
+        guard let snapshot, let id = threadID, snapshot.thread == id else {
+            problem = "Mở một hội thoại với Lead trước khi trả lời."
+            return false
+        }
+        guard !snapshot.isReadOnly else {
+            problem = "Hội thoại đang ở chế độ chỉ đọc."
+            return false
+        }
+        guard !snapshot.pending else {
+            problem = "Lead đang xử lý lượt trước."
+            return false
+        }
+        guard let questions = snapshot.questions, !questions.isEmpty else {
+            problem = "Hiện không có nhóm câu hỏi nào đang chờ trả lời."
+            return false
+        }
+        let rawAnswers: [CoreIPC.QuestionAnswer]
+        if let explicitAnswers {
+            rawAnswers = CoreIPC.QuestionAnswer.normalized(explicitAnswers, for: questions)
+        } else {
+            let issues = questionDraft.problems(for: questions)
+            if let first = issues.first {
+                problem = first
+                return false
+            }
+            rawAnswers = questionDraft.answers(for: questions)
+        }
+        let request = DiscoveryOutstanding(
+            project: project,
+            thread: id,
+            version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "answer"),
+            payload: .answers(rawAnswers)
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Explicit receipt recovery: resends ONLY the exact saved key, version and payload.
+    @discardableResult
+    public func retryOutstanding() async -> Bool {
+        guard let saved = outstanding else { return false }
+        guard saved.project == project, saved.thread == threadID else {
+            problem = "Yêu cầu chưa rõ không thuộc hội thoại hiện tại."
+            return false
+        }
+        var request = saved
+        request.problem = nil
+        let clearDraft: Bool = if case .text(let text) = request.payload { draft == text } else { false }
+        return await execute(request, clearTextDraftOnAccept: clearDraft)
+    }
+
+    // MARK: Lead P3 · Design review, team assembly and atomic plan start
+
+    /// Requests an asynchronous Lead design draft (consumes 1 CLI Lead turn).
+    @discardableResult
+    public func proposeDesign(key: String? = nil) async -> Bool {
+        guard client.supportsDesignPropose else {
+            problem = "Core đang kết nối chưa hỗ trợ đề xuất thiết kế."
+            return false
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "design"), payload: .designPropose
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Saves a local design revision without spending a CLI turn. Produces a new digest.
+    @discardableResult
+    public func editDesign(_ proposal: CoreIPC.DesignProposal, key: String? = nil) async -> Bool {
+        guard client.supportsDesignEdit else {
+            problem = "Core đang kết nối chưa hỗ trợ sửa thiết kế cục bộ."
+            return false
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        guard proposal.isNonBlank else {
+            problem = "Điền đủ Mục tiêu, Cách tiếp cận và Tiêu chí nghiệm thu (không chứa ký tự NUL)."
+            return false
+        }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "edit"), payload: .designEdit(proposal)
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Explicitly approves or rejects the exact design digest. Approving starts no run.
+    @discardableResult
+    public func decideDesign(digest: String, decision: CoreIPC.DesignDecision,
+                             key: String? = nil) async -> Bool {
+        guard client.supportsDesignDecide else {
+            problem = "Core đang kết nối chưa hỗ trợ duyệt thiết kế."
+            return false
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: decision == .approve ? "approve" : "reject"),
+            payload: .designDecide(digest: digest, decision: decision)
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Requests either a Lead recommendation (`workers == nil`, 1 CLI turn) or a local explicit
+    /// roster preview (`workers` nonempty, 0 CLI turns). Never called automatically on approval.
+    @discardableResult
+    public func proposeTeam(preset: String, test: String, workers: [String]? = nil,
+                            workerQuestions: Bool = false,
+                            executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                            key: String? = nil) async -> Bool {
+        guard client.supportsTeamPropose else {
+            problem = "Core đang kết nối chưa hỗ trợ xem trước đội."
+            return false
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: workers == nil ? "recommend" : "select"),
+            payload: .teamPropose(preset: preset, test: test, workers: workers,
+                                  workerQuestions: workerQuestions, executionPolicy: executionPolicy)
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Starts one linked interactive coordinate run for the exact reviewed assembly digest.
+    /// Never calls `v1.start`. Returns the run ID on success, or nil on refusal/uncertain reply.
+    @discardableResult
+    public func startPlan(assemblyDigest: String, key: String? = nil) async -> Int64? {
+        guard client.supportsDesignStartPlan else {
+            problem = "Core đang kết nối chưa hỗ trợ tạo kế hoạch từ thiết kế."
+            return nil
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return nil }
+        guard let snapshot, let id = threadID else { return nil }
+        lastStartedRunID = nil
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "plan"),
+            payload: .designStartPlan(digest: assemblyDigest)
+        )
+        guard await execute(request, clearTextDraftOnAccept: false) else { return nil }
+        return lastStartedRunID ?? self.snapshot?.runId
+    }
+
+    /// Explicit receipt recovery for an uncertain `v1.design_start_plan`. Returns the linked run ID.
+    @discardableResult
+    public func retryStartPlan() async -> Int64? {
+        guard case .designStartPlan = outstanding?.payload else { return nil }
+        lastStartedRunID = nil
+        guard await retryOutstanding() else { return nil }
+        return lastStartedRunID ?? snapshot?.runId
+    }
+
+    // MARK: Lead P4 · Thread continuity, passive registry & preference routing
+
+    /// Local mutation: renames the active thread (1–200 UTF-8 bytes, no control characters).
+    @discardableResult
+    public func renameThread(title: String, key: String? = nil) async -> Bool {
+        guard client.supportsThreadRename else {
+            problem = "Core đang kết nối chưa hỗ trợ đổi tên hội thoại."
+            return false
+        }
+        guard RustCoreClient.validThreadTitle(title) else {
+            problem = "Tên hội thoại không hợp lệ (1–200 byte UTF-8, không chứa ký tự điều khiển)."
+            return false
+        }
+        guard checkMutationReady(requireChat: false, allowOpenQuestions: true) else { return false }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "rename"),
+            payload: .threadRename(title: title)
+        )
+        let ok = await execute(request, clearTextDraftOnAccept: false)
+        if ok { await loadThreads(reset: true, query: activeSearchQuery, archived: showArchivedThreads ? true : nil) }
+        return ok
+    }
+
+    /// Local mutation: archives or restores the active thread. Blocks archiving active linked work.
+    @discardableResult
+    public func archiveThread(_ archived: Bool, key: String? = nil) async -> Bool {
+        guard client.supportsThreadArchive else {
+            problem = "Core đang kết nối chưa hỗ trợ lưu trữ hội thoại."
+            return false
+        }
+        if outstanding != nil {
+            problem = "Đang có một yêu cầu chưa rõ kết quả. Hãy làm mới, gửi lại đúng nội dung cũ hoặc bỏ yêu cầu đó trước."
+            return false
+        }
+        guard let snapshot, let id = threadID, snapshot.thread == id else {
+            problem = "Mở một hội thoại trước."
+            return false
+        }
+        if archived && snapshot.hasActiveLinkedRun {
+            problem = "Không thể lưu trữ khi hội thoại còn run đang hoạt động."
+            return false
+        }
+        if snapshot.pending {
+            problem = "Đang có lượt Lead chạy. Chờ xong hoặc hủy trước."
+            return false
+        }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: archived ? "archive" : "restore"),
+            payload: .threadArchive(archived: archived)
+        )
+        let ok = await execute(request, clearTextDraftOnAccept: false)
+        if ok { await loadThreads(reset: true, query: activeSearchQuery, archived: showArchivedThreads ? true : nil) }
+        return ok
+    }
+
+    /// Forks the active thread at `atVersion` and optionally selects the returned child thread.
+    @discardableResult
+    public func forkThread(atVersion: Int64? = nil, title: String, switchToChild: Bool = true,
+                           key: String? = nil) async -> Int64? {
+        guard client.supportsThreadFork else {
+            problem = "Core đang kết nối chưa hỗ trợ tách nhánh hội thoại."
+            return nil
+        }
+        guard RustCoreClient.validThreadTitle(title) else {
+            problem = "Tên nhánh hội thoại không hợp lệ (1–200 byte UTF-8, không chứa ký tự điều khiển)."
+            return nil
+        }
+        guard checkMutationReady(requireChat: false, allowOpenQuestions: true) else { return nil }
+        guard let snapshot, let id = threadID else { return nil }
+        let forkAt = atVersion ?? snapshot.version
+        lastForkedChildID = nil
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "fork"),
+            payload: .threadFork(atVersion: forkAt, title: title)
+        )
+        guard await execute(request, clearTextDraftOnAccept: false), let child = lastForkedChildID else {
+            return nil
+        }
+        await loadThreads(reset: true, query: activeSearchQuery, archived: showArchivedThreads ? true : nil)
+        if switchToChild {
+            await selectThread(child)
+        }
+        return child
+    }
+
+    /// Passive local provider inventory for a saved preset. Spends zero CLI calls.
+    public func loadProviderRegistry(preset: String) async throws -> CoreIPC.ProviderRegistry {
+        guard client.supportsProviderRegistry else { throw IPCError.unsupported("v1.provider_registry") }
+        guard let id = threadID else { throw IPCError.invalidRequest }
+        return try await client.providerRegistry(thread: id, preset: preset)
+    }
+
+    /// Deterministic local preference routing over a saved preset (`v1.team_route`).
+    @discardableResult
+    public func routeTeam(preset: String, test: String, routing: [CoreIPC.TeamRouteRule],
+                          workerQuestions: Bool = false,
+                          executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                          key: String? = nil) async -> Bool {
+        guard client.supportsTeamRoute else {
+            problem = "Core đang kết nối chưa hỗ trợ định tuyến đội theo ưu tiên."
+            return false
+        }
+        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        guard let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(
+            project: project, thread: id, version: snapshot.version,
+            key: key ?? Self.newKey(prefix: "route"),
+            payload: .teamRoute(preset: preset, test: test, routing: routing,
+                                workerQuestions: workerQuestions, executionPolicy: executionPolicy)
+        )
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Fetches the next pinned page (if `hasMore == true`) or polls the live tail without `through`.
+    @discardableResult
+    public func loadTimelinePage(limit: Int = CoreIPC.defaultThreadTimelineLimit) async -> CoreIPC.ThreadTimelinePage? {
+        guard client.supportsThreadTimeline, let id = threadID, !isLoadingTimeline else { return nil }
+        let started = generation
+        let expectedProject = project
+        isLoadingTimeline = true
+        defer { if started == generation { isLoadingTimeline = false } }
+        var projection = timeline ?? ThreadTimelineProjection(thread: id)
+        if projection.thread != id { projection = ThreadTimelineProjection(thread: id) }
+        let query = projection.nextQuery
+        do {
+            let page = try await client.threadTimeline(
+                thread: id, after: query.after, through: query.through, limit: limit
+            )
+            guard started == generation, project == expectedProject, threadID == id else { return nil }
+            _ = try projection.apply(page)
+            timeline = projection
+            return page
+        } catch {
+            guard started == generation, project == expectedProject, threadID == id else { return nil }
+            problem = Self.words(for: error)
+            return nil
+        }
+    }
+
+    private var activeSearchQuery: String? {
+        let trimmed = threadSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public func searchThreads() async {
+        await loadThreads(reset: true, query: activeSearchQuery, archived: showArchivedThreads ? true : nil)
+    }
+
+    private func checkMutationReady(requireChat: Bool, allowOpenQuestions: Bool) -> Bool {
+        if outstanding != nil {
+            problem = "Đang có một yêu cầu chưa rõ kết quả. Hãy làm mới, gửi lại đúng nội dung cũ hoặc bỏ yêu cầu đó trước."
+            return false
+        }
+        guard let snapshot, let id = threadID, snapshot.thread == id else {
+            problem = "Mở một hội thoại với Lead trước."
+            return false
+        }
+        guard !isReadOnly else {
+            problem = "Hội thoại đang ở chế độ chỉ đọc."
+            return false
+        }
+        guard !snapshot.pending else {
+            problem = "Lead đang xử lý lượt trước. Chờ xong hoặc hủy lượt hiện tại."
+            return false
+        }
+        if requireChat && !snapshot.hasChat {
+            problem = "Cần ít nhất một lượt trao đổi hoàn tất với Lead trước."
+            return false
+        }
+        if !allowOpenQuestions && snapshot.hasPendingQuestions {
+            problem = "Trả lời hết câu hỏi hiện tại trước khi tiếp tục."
+            return false
+        }
+        return true
+    }
+
+    /// Discards the uncertain send state without sending anything to Core.
+    public func discardOutstanding() {
+        if let id = outstanding?.thread ?? threadID {
+            keys.forget(thread: id)
+        }
+        outstanding = nil
+        problem = nil
+        focusRecoveryToken += 1
+    }
+
+    /// Cooperatively cancels the pending Lead turn at the current server version, then re-reads.
+    @discardableResult
+    public func cancelPending() async -> Bool {
+        guard client.supportsDiscoveryCancel else {
+            problem = "Core đang kết nối chưa hỗ trợ hủy lượt."
+            return false
+        }
+        guard let snapshot, let id = threadID, snapshot.thread == id, snapshot.pending, !isCancelling else {
+            return false
+        }
+        let started = generation
+        let expectedProject = project
+        isCancelling = true
+        defer { if started == generation { isCancelling = false } }
+        do {
+            _ = try await client.discoveryCancel(thread: id, version: snapshot.version)
+            guard started == generation, project == expectedProject, threadID == id else { return false }
+            problem = nil
+            _ = await refresh()
+            focusRecoveryToken += 1
+            return true
+        } catch IPCError.remote(_, let message) {
+            guard started == generation, project == expectedProject, threadID == id else { return false }
+            // Re-read after refusal (for example if the turn already settled) without retrying.
+            _ = await refresh()
+            problem = Self.remoteMessage(message)
+            focusRecoveryToken += 1
+            return false
+        } catch {
+            guard started == generation, project == expectedProject, threadID == id else { return false }
+            problem = Self.words(for: error)
+            return false
+        }
+    }
+
+    // MARK: Polling and settlement
+
+    public func startPolling() {
+        guard pollTask == nil, snapshot?.pending == true, threadID != nil else { return }
+        let started = generation
+        let expectedProject = project
+        let expectedThread = threadID
+        let interval = pollInterval
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self else { return }
+                guard self.generation == started, self.project == expectedProject,
+                      self.threadID == expectedThread else { return }
+                let latest = await self.refresh()
+                if latest?.pending == false { return }
+            }
+        }
+    }
+
+    public func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    /// Refreshes until the active thread is no longer pending, even when version stays the same.
+    public func waitUntilSettled(timeout: Duration = .seconds(20)) async throws -> CoreIPC.DiscoverySnapshot {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if let fresh = await refresh(), !fresh.pending {
+                return fresh
+            }
+            try await Task.sleep(for: pollInterval)
+        }
+        if let latest = await refresh(), !latest.pending {
+            return latest
+        }
+        throw IPCError.invalidResponse
+    }
+
+    // MARK: Internals
+
+    private func execute(_ request: DiscoveryOutstanding, clearTextDraftOnAccept: Bool) async -> Bool {
+        guard !isSending else { return false }
+        let started = generation
+        let expectedProject = project
+        let expectedThread = request.thread
+        keys.save(request)
+        outstanding = request
+        isSending = true
+        problem = nil
+
+        do {
+            var startedRun: Int64?
+            var forkedChild: Int64?
+            switch request.payload {
+            case .text(let text):
+                _ = try await client.discoverySend(
+                    thread: request.thread, version: request.version, key: request.key, text: text
+                )
+            case .answers(let answers):
+                _ = try await client.discoveryAnswer(
+                    thread: request.thread, version: request.version, key: request.key, answers: answers
+                )
+            case .designPropose:
+                _ = try await client.designPropose(
+                    thread: request.thread, version: request.version, key: request.key
+                )
+            case .designEdit(let proposal):
+                _ = try await client.designEdit(
+                    thread: request.thread, version: request.version, key: request.key, design: proposal
+                )
+            case .designDecide(let digest, let decision):
+                _ = try await client.designDecide(
+                    thread: request.thread, version: request.version, key: request.key,
+                    digest: digest, decision: decision
+                )
+            case .teamPropose(let preset, let test, let workers, let workerQuestions, let policy):
+                _ = try await client.teamPropose(
+                    thread: request.thread, version: request.version, key: request.key,
+                    preset: preset, test: test, workers: workers,
+                    workerQuestions: workerQuestions, executionPolicy: policy
+                )
+            case .teamRoute(let preset, let test, let routing, let workerQuestions, let policy):
+                _ = try await client.teamRoute(
+                    thread: request.thread, version: request.version, key: request.key,
+                    preset: preset, test: test, routing: routing,
+                    workerQuestions: workerQuestions, executionPolicy: policy
+                )
+            case .designStartPlan(let digest):
+                let started = try await client.designStartPlan(
+                    thread: request.thread, version: request.version, key: request.key, digest: digest
+                )
+                startedRun = started.id
+            case .threadRename(let title):
+                _ = try await client.threadRename(
+                    thread: request.thread, version: request.version, key: request.key, title: title
+                )
+            case .threadArchive(let archived):
+                _ = try await client.threadArchive(
+                    thread: request.thread, version: request.version, key: request.key, archived: archived
+                )
+            case .threadFork(let atVersion, let title):
+                let forked = try await client.threadFork(
+                    thread: request.thread, version: request.version, key: request.key,
+                    atVersion: atVersion, title: title
+                )
+                forkedChild = forked.child
+            }
+            keys.forget(thread: expectedThread)
+            guard started == generation, project == expectedProject, threadID == expectedThread else {
+                return false
+            }
+            outstanding = nil
+            isSending = false
+            problem = nil
+            if let startedRun { lastStartedRunID = startedRun }
+            if let forkedChild { lastForkedChildID = forkedChild }
+            if clearTextDraftOnAccept { draft = "" }
+            _ = await refresh()
+            return true
+        } catch IPCError.remote(_, let message) {
+            // Core explicitly rejected the request: clear outstanding, refresh without resubmitting,
+            // and keep the user's draft / question answers intact.
+            keys.forget(thread: expectedThread)
+            guard started == generation, project == expectedProject, threadID == expectedThread else {
+                return false
+            }
+            outstanding = nil
+            isSending = false
+            _ = await refresh()
+            problem = Self.remoteMessage(message)
+            focusRecoveryToken += 1
+            return false
+        } catch IPCError.unsupported(let method) {
+            keys.forget(thread: expectedThread)
+            guard started == generation, project == expectedProject, threadID == expectedThread else {
+                return false
+            }
+            outstanding = nil
+            isSending = false
+            problem = "Core không hỗ trợ \(method)."
+            return false
+        } catch IPCError.invalidRequest {
+            keys.forget(thread: expectedThread)
+            guard started == generation, project == expectedProject, threadID == expectedThread else {
+                return false
+            }
+            outstanding = nil
+            isSending = false
+            problem = "Yêu cầu không hợp lệ. Kiểm tra độ dài (tối đa 8.192 byte UTF-8) hoặc lựa chọn câu trả lời."
+            return false
+        } catch {
+            // Transport or response framing error: Core may have accepted the send. Keep the exact
+            // key, version and payload, block conflicting sends, and perform a read-only refresh.
+            var uncertain = request
+            uncertain.problem = Self.uncertainMessage
+            keys.save(uncertain)
+            guard started == generation, project == expectedProject, threadID == expectedThread else {
+                return false
+            }
+            outstanding = uncertain
+            isSending = false
+            _ = await refresh()
+            focusRecoveryToken += 1
+            return false
+        }
+    }
+
+    private func applyLatest(_ fresh: CoreIPC.DiscoverySnapshot) {
+        let wasPending = snapshot?.pending == true
+        let hadEntries = !entries.isEmpty
+        mergeEntries(fresh.entries)
+
+        // Maintain `nextBefore` without discarding earlier pages that were already loaded.
+        if !hadEntries {
+            nextBefore = fresh.nextBefore
+        } else if fresh.nextBefore == nil {
+            nextBefore = nil
+        } else if !hasContiguousPrefixFromVersionOne() {
+            let lowest = entries.first?.version ?? fresh.nextBefore ?? 1
+            if let pageFirst = fresh.entries.first?.version, hasGapBelow(pageFirst) {
+                nextBefore = pageFirst
+            } else {
+                nextBefore = lowest > 1 ? lowest : nil
+            }
+        } else {
+            nextBefore = nil
+        }
+
+        // Preserve typed answers across reconnects and failed answer turns; clear only when
+        // the active question group resolves or changes to a new group.
+        let newQuestions = fresh.questions?.isEmpty == true ? nil : fresh.questions
+        if newQuestions == nil {
+            questionDraft = QuestionDraft()
+            activeQuestionsSignature = nil
+        } else if activeQuestionsSignature != nil, activeQuestionsSignature != newQuestions {
+            questionDraft = QuestionDraft()
+            activeQuestionsSignature = newQuestions
+        } else {
+            activeQuestionsSignature = newQuestions
+        }
+
+        snapshot = fresh
+        lastReadVersion = fresh.version
+        if let idx = threads.firstIndex(where: { $0.thread == fresh.thread }) {
+            let existing = threads[idx]
+            threads[idx] = CoreIPC.DiscoveryThreadSummary(
+                thread: fresh.thread, version: fresh.version, provider: fresh.provider,
+                model: fresh.model, title: fresh.title ?? existing.title, archived: fresh.archived
+            )
+        }
+
+        if fresh.pending {
+            startPolling()
+        } else {
+            stopPolling()
+            if wasPending {
+                focusRecoveryToken += 1
+            }
+        }
+    }
+
+    private func mergeEntries(_ fresh: [CoreIPC.DiscoveryEntry]) {
+        var byVersion = Dictionary(uniqueKeysWithValues: entries.map { ($0.version, $0) })
+        for entry in fresh {
+            byVersion[entry.version] = entry
+        }
+        entries = byVersion.values.sorted { $0.version < $1.version }
+    }
+
+    private func hasContiguousPrefixFromVersionOne() -> Bool {
+        guard entries.first?.version == 1 else { return false }
+        return zip(entries, entries.dropFirst()).allSatisfy { $1.version == $0.version + 1 }
+    }
+
+    private func hasGapBelow(_ version: Int64) -> Bool {
+        let lower = entries.filter { $0.version < version }
+        guard let lastLower = lower.last else { return false }
+        return lastLower.version + 1 < version
+    }
+
+    public static func newKey(prefix: String) -> String {
+        "\(prefix)-\(UUID().uuidString.lowercased())"
+    }
+
+    static let uncertainMessage = "Chưa rõ Core đã nhận yêu cầu này chưa. Làm mới để kiểm tra hoặc gửi lại đúng nội dung cũ."
+
+    static func remoteMessage(_ message: String) -> String {
+        let lower = message.lowercased()
+        if lower.contains("stale design") {
+            return "Thiết kế đã thay đổi. Đã làm mới bản mới nhất; hãy rà soát và quyết định lại."
+        }
+        if lower.contains("preview or preset changed") {
+            return "Đội xem trước hoặc preset đã thay đổi. Hãy xem trước lại đội rồi mới yêu cầu lập kế hoạch."
+        }
+        if lower.contains("stale") || lower.contains("pending") {
+            return "Hội thoại đã thay đổi ở nơi khác hoặc có lượt đang chạy. Đã làm mới mà chưa gửi lại yêu cầu của bạn."
+        }
+        if lower.contains("8192") {
+            return "Nội dung vượt giới hạn 8.192 byte UTF-8."
+        }
+        if lower.contains("limit reached") {
+            return "Hội thoại đã đạt giới hạn 256 phiên bản nên chỉ còn ở chế độ đọc."
+        }
+        if lower.contains("archived") {
+            return "Hội thoại đã lưu trữ nên không nhận tin mới."
+        }
+        if lower.contains("project directory changed") {
+            return "Thư mục dự án đã đổi vị trí hoặc bị thay thế. Core từ chối gắn lại hội thoại cũ."
+        }
+        return "Core từ chối: \(message)"
+    }
+
+    static func words(for error: Error) -> String {
+        switch error {
+        case IPCError.remote(_, let message): remoteMessage(message)
+        case IPCError.unsupported(let method): "Core đang kết nối chưa hỗ trợ \(method)."
+        case IPCError.invalidRequest: "Yêu cầu không hợp lệ."
+        case IPCError.invalidResponse: "Dữ liệu trả về từ Core không hợp lệ."
+        default: "Không kết nối được Core. Kiểm tra dịch vụ rồi làm mới."
+        }
+    }
+}

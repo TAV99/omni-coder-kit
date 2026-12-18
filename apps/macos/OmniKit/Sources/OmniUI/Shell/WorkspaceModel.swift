@@ -24,6 +24,7 @@ public final class WorkspaceModel {
     public private(set) var readError: String?
     @ObservationIgnored private var historyLoading = false
     @ObservationIgnored private var memoryCache: ProjectMemory?
+    @ObservationIgnored private var discoveryCache: DiscoverySession?
 
     init(session: RustSession, model: AppModel, project: URL) {
         self.session = session
@@ -39,6 +40,71 @@ public final class WorkspaceModel {
         let current = canonicalProject
         if memoryCache?.project != current { memoryCache = ProjectMemory(client: client, project: current) }
         return memoryCache
+    }
+
+    /// Lead P2: whether the connected Core advertises all five pre-run discovery methods.
+    public var supportsDiscovery: Bool { client.supportsDiscovery }
+
+    /// Lead P3: whether the connected Core supports design review and team assembly.
+    public var supportsDesignReview: Bool { client.supportsDesignReview }
+    public var supportsTeamAssembly: Bool { client.supportsTeamAssembly }
+
+    /// Lead P3: starts one linked interactive coordinate run via `v1.design_start_plan` (never `v1.start`),
+    /// attaches the returned run ID to the run session, refreshes history, and retains the discovery thread selection.
+    @discardableResult
+    public func startDiscoveryPlan(assemblyDigest: String, key: String? = nil) async -> Int64? {
+        guard let discovery else { return nil }
+        guard let runID = await discovery.startPlan(assemblyDigest: assemblyDigest, key: key) else { return nil }
+        await attachDiscoveryRun(runID)
+        return runID
+    }
+
+    /// Lead P3: explicit receipt recovery for an uncertain `v1.design_start_plan`.
+    @discardableResult
+    public func retryDiscoveryStartPlan() async -> Int64? {
+        guard let discovery else { return nil }
+        guard let runID = await discovery.retryStartPlan() else { return nil }
+        await attachDiscoveryRun(runID)
+        return runID
+    }
+
+    private func attachDiscoveryRun(_ runID: Int64) async {
+        await open(run: runID)
+        await loadHistory(reset: true)
+        await loadProjects(reset: true)
+    }
+
+    /// Lead P2: project-bound pre-run Lead conversation beside the active run session.
+    public var discovery: DiscoverySession? {
+        guard client.supportsDiscovery else { return nil }
+        let current = canonicalProject
+        if let existing = discoveryCache {
+            if existing.project != current { existing.setProject(current) }
+            return existing
+        }
+        let created = DiscoverySession(client: client, project: current)
+        discoveryCache = created
+        return created
+    }
+
+    /// Reconnects discovery to a fresh Core client while keeping the open thread, drafts and receipt state.
+    @discardableResult
+    public func reconnectDiscovery(home: URL? = nil) async -> Bool {
+        do {
+            let fresh = try await RustCoreClient.connect(home: home)
+            if let existing = discoveryCache {
+                await existing.reconnect(client: fresh)
+            } else if fresh.supportsDiscovery {
+                let created = DiscoverySession(client: fresh, project: canonicalProject)
+                discoveryCache = created
+                await created.loadThreads(reset: true)
+            }
+            readError = nil
+            return true
+        } catch {
+            readError = AppModel.message(for: error)
+            return false
+        }
     }
 
     /// Canonical path, as Core stores it on every run.
@@ -72,6 +138,7 @@ public final class WorkspaceModel {
         await loadHistory(reset: true)
         await loadProjects(reset: true)
         do { teams = try await client.teams() } catch { readError = AppModel.message(for: error) }
+        await discovery?.loadThreads(reset: true)
     }
 
     /// Up to 50 rows per page, newest first. The cursor is exclusive.
@@ -169,15 +236,21 @@ public final class WorkspaceModel {
         project = await session.projectURL
         Self.remember(id, project: canonicalProject)
         // History is filtered by project, so another project's run brings its own list.
-        if filtersByProject, canonicalProject != before { await loadHistory(reset: true) }
+        if canonicalProject != before {
+            discoveryCache?.setProject(canonicalProject)
+            if filtersByProject { await loadHistory(reset: true) }
+            await discovery?.loadThreads(reset: true)
+        }
     }
 
     public func open(project url: URL) async {
         guard await model.perform({ _ in try await self.session.openProject(at: url) }) else { return }
         project = url
         model.reset()
+        discoveryCache?.setProject(canonicalProject)
         await loadHistory(reset: true)
         await loadProjects(reset: true)
+        await discovery?.loadThreads(reset: true)
     }
 
     public func createRun(_ draft: RunDraft) async -> Bool {

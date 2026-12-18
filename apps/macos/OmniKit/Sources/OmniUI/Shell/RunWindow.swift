@@ -1,3 +1,4 @@
+import AppKit
 import OmniCore
 import SwiftUI
 
@@ -15,6 +16,7 @@ public struct RunWindow: View {
     @State private var showsInspector = true
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var isCompact = false
+    @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var selectedTaskID: String?
     /// Lifted from Tasks so a subagent card can open the graph.
@@ -47,8 +49,20 @@ public struct RunWindow: View {
     }
 
     private func setCompact(_ compact: Bool) {
+        let wasCompact = isCompact
         isCompact = compact
-        columns = compact ? .detailOnly : .all
+        let target: NavigationSplitViewVisibility = compact ? .detailOnly : .all
+        guard columns != target else { return }
+        if let window = hostWindow {
+            SidebarCollapseFix.apply(to: window)
+            if wasCompact, !compact, !window.inLiveResize {
+                let preserved = window.contentRect(forFrameRect: window.frame).size
+                columns = target
+                SidebarCollapseFix.preserveContentSize(of: window, size: preserved)
+                return
+            }
+        }
+        columns = target
     }
 
     public var body: some View {
@@ -79,6 +93,10 @@ public struct RunWindow: View {
             Text("Core dừng các lượt đang chạy. Kết quả dở dang không được giữ làm ứng viên. Bạn có thể chạy lại run sau.")
         }
         .frame(minWidth: 1024, minHeight: 720)
+        .background(WindowBridge { window in
+            hostWindow = window
+            SidebarCollapseFix.apply(to: window)
+        })
         // Narrow windows give the run the width; the sidebar button brings the list back.
         .onGeometryChange(for: Bool.self, of: Self.isCompact, action: setCompact)
         .sheet(isPresented: $showsPalette) { PaletteView(items: paletteItems) }
@@ -128,6 +146,7 @@ public struct RunWindow: View {
 
     private var title: String {
         switch selection {
+        case .discovery: "Trao đổi với Lead"
         case .team: "Đội & preset"
         case .extensions: "Skills, MCP & plugin"
         case .memory: "Ghi chú dự án"
@@ -189,6 +208,9 @@ public struct RunWindow: View {
             })
         }
         items.append(PaletteItem(group: .commands, title: "Run mới…", shortcut: "⇧⌘N") { showsNewRun = true })
+        if workspace?.supportsDiscovery == true {
+            items.append(PaletteItem(group: .goTo, title: "Trao đổi với Lead") { selection = .discovery })
+        }
         for runTab in RunTab.allCases {
             items.append(PaletteItem(group: .goTo, title: runTab.title) {
                 selection = model.run.map { .run($0.id) }
@@ -212,6 +234,15 @@ public struct RunWindow: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case .discovery:
+            if let workspace, let discovery = workspace.discovery {
+                DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands,
+                              newRun: { showsNewRun = true },
+                              openRun: { id in selection = .run(String(id)); tab = .tasks })
+            } else {
+                ContentUnavailableView("Chưa hỗ trợ", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run. Bạn vẫn có thể tạo Run mới trực tiếp."))
+            }
         case .run:
             Group {
                 switch tab {
@@ -270,8 +301,15 @@ public struct RunWindow: View {
             ContentUnavailableView {
                 Label("Chưa có run", systemImage: "square.stack.3d.up")
             } description: {
-                Text("Tạo run mới để giao việc cho đội.")
+                Text(workspace?.supportsDiscovery == true
+                     ? "Trao đổi mục tiêu với một CLI Lead hoặc tạo run mới trực tiếp."
+                     : "Tạo run mới để giao việc cho đội.")
             } actions: {
+                if workspace?.supportsDiscovery == true {
+                    Button("Trao đổi với Lead") { selection = .discovery }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canSendCommands)
+                }
                 Button("Run mới…") { showsNewRun = true }
                     .disabled(!model.canSendCommands)
             }
@@ -291,6 +329,14 @@ public struct RunWindow: View {
     @ViewBuilder
     private var inspector: some View {
         switch (selection, tab) {
+        case (.discovery, _):
+            if let workspace, let discovery = workspace.discovery {
+                DiscoveryInspector(workspace: workspace, session: discovery,
+                                   openRun: { id in selection = .run(String(id)); tab = .tasks })
+            } else {
+                ContentUnavailableView("Trao đổi với Lead", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run."))
+            }
         case (.team, _): teamInspector
         case (.extensions, _): extensionInspector
         case (.memory, _):
@@ -397,5 +443,95 @@ public struct RunWindow: View {
         if tasks.contains(where: \.state.needsYou) { return "person.fill" }
         if tasks.contains(where: \.state.isRunning) { return "circle.dotted" }
         return "clock"
+    }
+}
+
+/// Captures the hosting `NSWindow` for AppKit split-view coordination without affecting layout.
+private struct WindowBridge: NSViewRepresentable {
+    let onWindow: @MainActor (NSWindow) -> Void
+
+    final class ProbeView: NSView {
+        var onWindow: (@MainActor (NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            let callback = onWindow
+            Task { @MainActor in callback?(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.onWindow = onWindow
+        if let window = nsView.window {
+            let callback = onWindow
+            Task { @MainActor in callback(window) }
+        }
+    }
+}
+
+/// Prevents AppKit `NSSplitViewController` from expanding the enclosing `NSWindow` by the
+/// sidebar width (+240 pt) when `NavigationSplitView` reveals the sidebar across `compactWindowWidth`.
+@MainActor
+private enum SidebarCollapseFix {
+    static func apply(to window: NSWindow) {
+        for controller in splitViewControllers(in: window) {
+            for item in controller.splitViewItems where item.behavior == .sidebar {
+                if item.collapseBehavior != .preferResizingSiblingsWithFixedSplitView {
+                    item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+                }
+            }
+        }
+    }
+
+    static func preserveContentSize(of window: NSWindow, size: NSSize) {
+        let restore: @MainActor () -> Void = { [weak window] in
+            guard let window, !window.inLiveResize else { return }
+            apply(to: window)
+            let current = window.contentRect(forFrameRect: window.frame).size
+            if abs(current.width - size.width) > 0.5 || abs(current.height - size.height) > 0.5 {
+                window.setContentSize(size)
+            }
+        }
+        DispatchQueue.main.async(execute: restore)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80), execute: restore)
+    }
+
+    private static func splitViewControllers(in window: NSWindow) -> [NSSplitViewController] {
+        var found: [NSSplitViewController] = []
+        var seen = Set<ObjectIdentifier>()
+
+        func record(_ controller: NSViewController) {
+            let id = ObjectIdentifier(controller)
+            guard seen.insert(id).inserted else { return }
+            if let split = controller as? NSSplitViewController {
+                found.append(split)
+            }
+            for child in controller.children {
+                record(child)
+            }
+        }
+
+        if let root = window.contentViewController {
+            record(root)
+        }
+        if let contentView = window.contentView {
+            func walkViews(_ view: NSView) {
+                if let controller = view.nextResponder as? NSViewController {
+                    record(controller)
+                }
+                for subview in view.subviews {
+                    walkViews(subview)
+                }
+            }
+            walkViews(contentView)
+        }
+        return found
     }
 }

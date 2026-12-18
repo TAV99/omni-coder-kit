@@ -57,6 +57,23 @@ struct DesktopProjectionTests {
         #expect(ended.lead.last?.state == .undelivered)
     }
 
+    /// After worker dialogue a retry plans afresh: a restored map can arrive without plan_restored,
+    /// and only task_reused marks a checkpoint as actually used (IPC, Coordinated development).
+    @Test func restoredCheckpointsAreNotCountedAsReuse() throws {
+        let graph = #"{"id":7,"status":"running","attempt":1,"tasks":[{"id":"a","worker":"Backend","task":"A","status":"completed","depends_on":[],"writes":["a.js"],"wave":1,"reused":true},{"id":"b","worker":"Backend","task":"B","status":"running","depends_on":[],"writes":["b.js"],"wave":1}],"shared_files":{},"workspace_digest":"d"}"#
+        var projection = Projection()
+        let snapshot = try Self.snapshot(phase: "cook", graph: graph, through: 2)
+        _ = try projection.consume([
+            Self.event(1, "workspace_opened", #"{"attempt":1,"base":{},"restored":{"a":{"executor":"Backend","digest":"x"},"b":{"executor":"Backend","digest":"y"}}}"#, phase: "cook"),
+            Self.event(2, "task_reused", #"{"id":"a","key":"k"}"#, phase: "cook"),
+        ], run: snapshot.run)
+        let state = projection.render(snapshot, manifest: nil, files: [], evidence: nil, problem: nil)
+        #expect(state.recovery.map(\.kind) == [.workspace, .reused])
+        #expect(state.recovery[0].taskIDs == ["a", "b"] && state.recovery[1].taskIDs == ["a"])
+        let nodes = try #require(state.graph).nodes
+        #expect(nodes.first { $0.id == "a" }?.reused == true && nodes.first { $0.id == "b" }?.reused == false)
+    }
+
     @Test func recoveryTimelineKeepsCountersApart() throws {
         let graph = #"{"id":7,"status":"running","attempt":2,"revision":1,"retries_remaining":1,"exhausted_providers":["agy"],"tasks":[{"id":"a","worker":"Backend","task":"A","status":"completed","depends_on":[],"writes":["a.js","s.js"],"wave":1,"task_attempt":1,"reused":true},{"id":"b","worker":"Frontend","executor":"Backend","task":"B","status":"queued","depends_on":["a","c"],"writes":["b.js","s.js"],"wave":2,"task_attempt":2,"reason":"quota"},{"id":"c","worker":"Backend","task":"C","status":"running","depends_on":[],"writes":["c.js"],"wave":1}],"shared_files":{"s.js":{"path":"s.js","first":"a","second":"b","status":"resolved","method":"three_way"}},"workspace_digest":"d"}"#
         var projection = Projection()

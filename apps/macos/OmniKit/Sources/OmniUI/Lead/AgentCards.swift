@@ -32,7 +32,7 @@ struct AgentCardsGroup: View {
             }
             ForEach(deck.cards) { card in
                 AgentCardRow(card: card, expanded: expansion(card), links: links, lineage: lineage,
-                             proposals: proposals(card), runID: deck.runID,
+                             proposals: proposals(card), dialogue: dialogue(card), runID: deck.runID,
                              loadDiff: { [runID = deck.runID] in await model.taskDiff(runID: runID, seq: $0, path: $1) })
                     .id(card.cardId)
             }
@@ -65,6 +65,12 @@ struct AgentCardsGroup: View {
         return workspaces.items.filter { $0.taskId == task }
     }
 
+    /// Lead P4: historical private worker dialogue for this task card only (read-only).
+    private func dialogue(_ card: CoreIPC.AgentCard) -> [CoreIPC.WorkerDialogueItem] {
+        guard let task = card.taskId, let items = model.desktop?.workerDialogue, !items.isEmpty else { return [] }
+        return items.filter { $0.taskId == task }
+    }
+
     private var summary: String {
         let workers = deck.cards.filter { !$0.isReviewer }
         let done = workers.filter { $0.status == "completed" }.count
@@ -94,6 +100,7 @@ struct AgentCardRow: View {
     let links: CardLinks
     var lineage: (String) -> Void = { _ in }
     var proposals: [CoreIPC.TaskWorkspace] = []
+    var dialogue: [CoreIPC.WorkerDialogueItem] = []
     var runID: Int64 = 0
     var loadDiff: (Int64, String) async -> AppModel.TaskDiffOutcome = { _, _ in .unavailable("") }
 
@@ -120,6 +127,7 @@ struct AgentCardRow: View {
                     Text("Chưa có lần chạy nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
                 if !proposals.isEmpty { TaskProposalSection(runID: runID, items: proposals, loadDiff: loadDiff) }
+                if !dialogue.isEmpty { WorkerDialogueHistoryView(items: dialogue) }
                 HStack(spacing: Metrics.md) {
                     if let task = card.taskId, card.status != "replaced" {
                         Button("Mở ở Tác vụ") { links.openTask(task) }

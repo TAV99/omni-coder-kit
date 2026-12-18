@@ -186,7 +186,14 @@ struct QuestionInput: View {
     let question: CoreIPC.Question
     @Binding var draft: QuestionDraft
     let disabled: Bool
+    var focusedQuestion: FocusState<String?>.Binding? = nil
     private static let otherTag = "\u{1}other"
+
+    private var singleTags: [String] {
+        var tags = (question.choices ?? []).map(\.id)
+        if question.allowOther == true { tags.append(Self.otherTag) }
+        return tags
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
@@ -196,44 +203,137 @@ struct QuestionInput: View {
             case "single": single
             case "multiple": multiple
             default:
-                TextField("Câu trả lời", text: text(\.text), axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel(question.label)
+                textField
             }
         }
         .disabled(disabled)
     }
 
-    private var single: some View {
-        VStack(alignment: .leading, spacing: Metrics.xs) {
-            Picker(question.label, selection: singleSelection) {
-                ForEach(question.choices ?? []) { choice in
-                    Text(Self.title(choice)).tag(choice.id)
-                }
-                if question.allowOther == true { Text("Khác").tag(Self.otherTag) }
-            }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
+    @ViewBuilder
+    private var textField: some View {
+        let base = TextField("Câu trả lời", text: text(\.text), axis: .vertical)
+            .lineLimit(1...5)
+            .textFieldStyle(.roundedBorder)
             .accessibilityLabel(question.label)
-            if question.allowOther == true, draft.other[question.id] != nil {
-                otherField
-            }
+        if let focusedQuestion {
+            base.focused(focusedQuestion, equals: question.id)
+        } else {
+            base
         }
     }
 
-    private var multiple: some View {
+    @ViewBuilder
+    private var single: some View {
+        let choices = question.choices ?? []
         VStack(alignment: .leading, spacing: Metrics.xs) {
-            ForEach(question.choices ?? []) { choice in
-                Toggle(Self.title(choice), isOn: checked(choice.id)).toggleStyle(.checkbox)
+            ForEach(Array(choices.enumerated()), id: \.element.id) { idx, choice in
+                let row = ChoiceRow(
+                    title: Self.title(choice),
+                    isRadio: true,
+                    isSelected: singleSelection.wrappedValue == choice.id,
+                    disabled: disabled,
+                    onActivate: { selectSingle(choice.id) },
+                    onStep: stepSingle(by:)
+                )
+                if idx == 0, let focusedQuestion {
+                    row.focused(focusedQuestion, equals: question.id)
+                } else {
+                    row
+                }
             }
             if question.allowOther == true {
-                Toggle("Khác", isOn: otherChecked).toggleStyle(.checkbox)
+                let otherRow = ChoiceRow(
+                    title: "Khác",
+                    isRadio: true,
+                    isSelected: singleSelection.wrappedValue == Self.otherTag,
+                    disabled: disabled,
+                    onActivate: { selectSingle(Self.otherTag) },
+                    onStep: stepSingle(by:)
+                )
+                if choices.isEmpty, let focusedQuestion {
+                    otherRow.focused(focusedQuestion, equals: question.id)
+                } else {
+                    otherRow
+                }
+                if draft.other[question.id] != nil {
+                    otherField
+                }
+            }
+            if !question.required, (draft.selected[question.id]?.isEmpty == false || draft.other[question.id] != nil) {
+                Button("Bỏ chọn") {
+                    draft.selected[question.id] = nil
+                    draft.other[question.id] = nil
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(question.label)
+    }
+
+    @ViewBuilder
+    private var multiple: some View {
+        let choices = question.choices ?? []
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { idx, choice in
+                let binding = checked(choice.id)
+                let row = ChoiceRow(
+                    title: Self.title(choice),
+                    isRadio: false,
+                    isSelected: binding.wrappedValue,
+                    disabled: disabled,
+                    onActivate: { binding.wrappedValue.toggle() }
+                )
+                if idx == 0, let focusedQuestion {
+                    row.focused(focusedQuestion, equals: question.id)
+                } else {
+                    row
+                }
+            }
+            if question.allowOther == true {
+                let otherRow = ChoiceRow(
+                    title: "Khác",
+                    isRadio: false,
+                    isSelected: otherChecked.wrappedValue,
+                    disabled: disabled,
+                    onActivate: { otherChecked.wrappedValue.toggle() }
+                )
+                if choices.isEmpty, let focusedQuestion {
+                    otherRow.focused(focusedQuestion, equals: question.id)
+                } else {
+                    otherRow
+                }
                 if draft.other[question.id] != nil { otherField }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(question.label)
+    }
+
+    private func selectSingle(_ tag: String) {
+        var updated = draft
+        if tag == Self.otherTag {
+            updated.selected[question.id] = []
+            updated.other[question.id] = updated.other[question.id] ?? ""
+        } else {
+            updated.selected[question.id] = [tag]
+            updated.other[question.id] = nil
+        }
+        draft = updated
+    }
+
+    private func stepSingle(by delta: Int) -> KeyPress.Result {
+        let tags = singleTags
+        guard !disabled, !tags.isEmpty else { return .ignored }
+        let current = singleSelection.wrappedValue
+        if let idx = tags.firstIndex(of: current) {
+            let next = (idx + delta + tags.count) % tags.count
+            selectSingle(tags[next])
+        } else {
+            selectSingle(delta >= 0 ? tags[0] : tags[tags.count - 1])
+        }
+        return .handled
     }
 
     private var otherField: some View {
@@ -280,6 +380,67 @@ struct QuestionInput: View {
     }
 }
 
+/// Unified keyboard-focusable radio/checkbox row that participates in macOS Tab navigation even
+/// when System Keyboard Navigation is off, while preserving Command+Return submission.
+private struct ChoiceRow: View {
+    let title: String
+    let isRadio: Bool
+    let isSelected: Bool
+    let disabled: Bool
+    let onActivate: () -> Void
+    var onStep: ((Int) -> KeyPress.Result)? = nil
+
+    var body: some View {
+        HStack(spacing: Metrics.sm) {
+            Image(systemName: symbol)
+                .foregroundStyle(isSelected ? Color.accentColor : Palette.secondaryText)
+            Text(title)
+                .foregroundStyle(.primary)
+        }
+        .padding(.vertical, 2)
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !disabled else { return }
+            onActivate()
+        }
+        .focusable(!disabled)
+        .onKeyPress { press in
+            guard !disabled, press.modifiers.isEmpty else { return .ignored }
+            switch press.key {
+            case .space, .return:
+                onActivate()
+                return .handled
+            case .downArrow:
+                return onStep?(1) ?? .ignored
+            case .upArrow:
+                return onStep?(-1) ?? .ignored
+            default:
+                if press.characters == " " {
+                    onActivate()
+                    return .handled
+                }
+                return .ignored
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+        .accessibilityValue(isSelected ? "Đã chọn" : "Chưa chọn")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction {
+            guard !disabled else { return }
+            onActivate()
+        }
+    }
+
+    private var symbol: String {
+        if isRadio {
+            return isSelected ? "inset.filled.circle" : "circle"
+        }
+        return isSelected ? "checkmark.square.fill" : "square"
+    }
+}
+
 /// A question from history, without inputs.
 struct QuestionSummary: View {
     let question: CoreIPC.Question
@@ -321,5 +482,283 @@ struct AnswerRow: View {
         if let text = answer.text { return text }
         let labels = (answer.selected ?? []).map { id in question.choices?.first { $0.id == id }?.label ?? id }
         return (labels + [answer.other.map { "Khác: \($0)" }].compactMap { $0 }).joined(separator: ", ")
+    }
+}
+
+/// Active P8-typed clarification group inside pre-run discovery (Lead P2).
+/// Failed answers leave the group open and keep the user's draft intact.
+struct DiscoveryQuestionGroupView: View {
+    @Bindable var session: DiscoverySession
+    let questions: [CoreIPC.Question]
+    let lead: String
+    let canSendCommands: Bool
+    @FocusState private var focusedQuestion: String?
+
+    private var editable: Bool { session.canAnswerQuestions && canSendCommands }
+    private var problems: [String] { session.questionDraft.problems(for: questions) }
+    private var focusIdentity: String {
+        "\(session.threadID ?? 0)-\(session.lastReadVersion)-\(questions.map(\.id).joined(separator: ","))-\(editable)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("\(lead) cần bạn làm rõ thêm").bold()
+                Spacer()
+                Label(
+                    session.isPending ? "Đang gửi câu trả lời…" : "Đang chờ bạn trả lời",
+                    systemImage: session.isPending ? "ellipsis.bubble" : "questionmark.bubble"
+                )
+                .font(.callout)
+                .foregroundStyle((session.isPending ? Tone.active : Tone.attention).text)
+            }
+
+            ForEach(questions) { question in
+                QuestionInput(
+                    question: question,
+                    draft: $session.questionDraft,
+                    disabled: !editable,
+                    focusedQuestion: $focusedQuestion
+                )
+            }
+
+            if let outstanding = session.outstanding, case .answers = outstanding.payload {
+                DiscoveryOutstandingBar(session: session, outstanding: outstanding, canSendCommands: canSendCommands)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
+                    if let first = problems.first {
+                        Text(first)
+                    } else {
+                        Text("Gửi câu trả lời chạy 1 lượt gọi CLI Lead. Dùng Tab, ↑/↓, Space để chọn và ⌘↩ để gửi.")
+                    }
+                    Spacer()
+                    Button(session.isSending ? "Đang gửi…" : "Gửi câu trả lời") {
+                        Task { _ = await session.sendAnswers() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!editable || !problems.isEmpty)
+                    .help("Gửi câu trả lời tới CLI Lead (⌘↩ · 1 lượt gọi CLI).")
+                }
+                .font(.callout)
+                .foregroundStyle(Palette.secondaryText)
+            }
+        }
+        .padding(Metrics.lg)
+        .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
+        .background(Palette.secondaryText.opacity(0.08), in: .rect(cornerRadius: Metrics.rowRadius))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Nhóm câu hỏi của \(lead) trong trao đổi trước khi tạo run")
+        .task(id: focusIdentity) {
+            guard editable, let firstID = questions.first?.id else { return }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled, editable, focusedQuestion == nil else { return }
+            focusedQuestion = firstID
+        }
+    }
+}
+
+/// Historical typed answers saved in a discovery entry.
+struct DiscoveryAnswerSummaryView: View {
+    let answers: [CoreIPC.QuestionAnswer]
+    let previousQuestions: [CoreIPC.Question]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            if previousQuestions.isEmpty {
+                ForEach(answers, id: \.id) { answer in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(answer.id).font(.callout).foregroundStyle(Palette.secondaryText)
+                        Text(Self.rawValue(answer)).textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } else {
+                ForEach(previousQuestions) { question in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(question.label).font(.callout).foregroundStyle(Palette.secondaryText)
+                        Text(AnswerRow.value(question, answers.first { $0.id == question.id }))
+                            .textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private static func rawValue(_ answer: CoreIPC.QuestionAnswer) -> String {
+        if let text = answer.text { return text }
+        let parts = (answer.selected ?? []) + [answer.other.map { "Khác: \($0)" }].compactMap { $0 }
+        return parts.isEmpty ? "Bỏ qua" : parts.joined(separator: ", ")
+    }
+}
+
+/// Lead P4: inline task-bound worker question card inside the Lead conversation.
+/// Identifies task, executor and turn before sending, scopes draft/key strictly per `(run, task, turn, request)`,
+/// retires input when the turn stops or pauses, and keeps sibling tasks visible.
+struct WorkerQuestionGroupView: View {
+    let model: AppModel
+    let runID: Int64
+    let group: CoreIPC.WorkerQuestionGroup
+    let openTask: (String) -> Void
+    @State private var sending = false
+    @State private var validationError: String?
+
+    private var draftKey: String { AppModel.workerDraftKey(run: runID, group: group) }
+    private var live: Bool { model.desktop?.canAnswerWorkerQuestion(group) == true }
+    private var outstanding: CoreIPC.WorkerAnswerOutstanding? {
+        model.desktop?.pendingWorkerAnswers[group.id]
+    }
+    private var draft: Binding<QuestionDraft> {
+        Binding(
+            get: { model.workerQuestionDrafts[draftKey] ?? QuestionDraft() },
+            set: { model.workerQuestionDrafts[draftKey] = $0 }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+                Label("Worker \(group.executor) hỏi ở tác vụ \(group.taskId)", systemImage: "questionmark.bubble.fill")
+                    .font(.headline)
+                    .foregroundStyle(live ? Tone.attention.text : Palette.secondaryText)
+                Spacer()
+                Text("Lượt #\(group.turnId) · \(group.requestId)")
+                    .font(.caption)
+                    .monospaced()
+                    .foregroundStyle(Palette.secondaryText)
+                Button("Mở thẻ tác vụ") { openTask(group.taskId) }
+                    .buttonStyle(.link)
+                    .font(.callout)
+            }
+
+            Text("Câu trả lời chỉ gửi cho \(group.executor) ở tác vụ \(group.taskId) (lượt #\(group.turnId)). Các tác vụ khác trong cùng đợt vẫn chạy độc lập và không đổi quyền tệp.")
+                .font(.callout)
+                .foregroundStyle(Palette.secondaryText)
+
+            if let outstanding {
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+                    Label(outstanding.problem ?? "Đang gửi câu trả lời cho worker…",
+                          systemImage: outstanding.problem == nil ? "arrow.up.circle" : "exclamationmark.triangle")
+                        .foregroundStyle((outstanding.problem == nil ? Tone.active : Tone.attention).text)
+                    Spacer()
+                    if outstanding.problem != nil {
+                        Button("Bỏ") {
+                            Task { await model.discardWorkerAnswer(storageKey: group.id) }
+                        }
+                        Button("Gửi lại đúng câu trả lời cũ") {
+                            Task {
+                                sending = true
+                                defer { sending = false }
+                                _ = await model.retryWorkerAnswer(storageKey: group.id)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(sending || !model.canSendCommands)
+                    }
+                }
+                .font(.callout)
+                .padding(Metrics.sm)
+                .background(Tone.attention.mark.opacity(0.08), in: .rect(cornerRadius: Metrics.rowRadius))
+            }
+
+            ForEach(group.questions) { question in
+                QuestionInput(
+                    question: question,
+                    draft: draft,
+                    disabled: !live || sending || outstanding != nil || !model.canSendCommands
+                )
+            }
+
+            if let validationError {
+                Text(validationError)
+                    .font(.callout)
+                    .foregroundStyle(Tone.error.text)
+            }
+
+            HStack(spacing: Metrics.md) {
+                if live {
+                    Button(sending ? "Đang gửi…" : "Gửi câu trả lời cho \(group.executor) (\(group.taskId))") {
+                        submit()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(sending || outstanding != nil || !model.canSendCommands)
+                } else {
+                    Label("Lượt đang tạm dừng hoặc đã kết thúc — không thể gửi câu trả lời cho yêu cầu này.",
+                          systemImage: "pause.circle")
+                        .font(.callout)
+                        .foregroundStyle(Palette.secondaryText)
+                }
+            }
+        }
+        .padding(Metrics.lg)
+        .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
+        .background(Tone.attention.mark.opacity(0.06), in: .rect(cornerRadius: Metrics.rowRadius))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Câu hỏi của worker \(group.executor) cho tác vụ \(group.taskId)")
+    }
+
+    private func submit() {
+        let current = model.workerQuestionDrafts[draftKey] ?? QuestionDraft()
+        let issues = current.problems(for: group.questions)
+        if let first = issues.first {
+            validationError = first
+            return
+        }
+        validationError = nil
+        let answers = current.answers(for: group.questions)
+        Task {
+            sending = true
+            defer { sending = false }
+            _ = await model.answerWorkerQuestion(group, answers: answers)
+        }
+    }
+}
+
+/// Lead P4: read-only historical worker dialogue for one task (nested inside its task card).
+/// History alone never reopens input; shows questions, Lead evidence, peer confirmation/veto, and answers.
+struct WorkerDialogueHistoryView: View {
+    let items: [CoreIPC.WorkerDialogueItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            Text("Trao đổi làm rõ của worker (chỉ đọc)").font(.callout).bold()
+            ForEach(items) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Metrics.xs) {
+                        Text(label(for: item)).bold()
+                        Text("lượt #\(item.turnId)").monospaced().foregroundStyle(Palette.secondaryText)
+                    }
+                    if let questions = item.questions {
+                        ForEach(questions) { q in
+                            QuestionSummary(question: q)
+                        }
+                    }
+                    if let answers = item.answers {
+                        ForEach(answers, id: \.id) { ans in
+                            let summary = ans.text ?? (ans.selected ?? []).joined(separator: ", ")
+                            if !summary.isEmpty {
+                                Text("→ \(summary)").textSelection(.enabled)
+                            }
+                        }
+                    }
+                }
+                .font(.callout)
+                .padding(.leading, Metrics.sm)
+            }
+        }
+    }
+
+    private func label(for item: CoreIPC.WorkerDialogueItem) -> String {
+        switch item.kind {
+        case "worker_question": return "\(item.agent) hỏi làm rõ"
+        case "worker_peer_checked":
+            let peer = item.peer ?? item.agent
+            return item.confirmed == true ? "Đồng đội \(peer) xác nhận dẫn chứng" : "Đồng đội \(peer) phủ quyết dẫn chứng"
+        case "worker_lead_answer": return "Lead (\(item.agent)) trả lời bằng dẫn chứng mục tiêu"
+        case "worker_escalated": return "Chuyển cho bạn trả lời (\(item.executor ?? item.agent))"
+        case "worker_answer": return "Bạn đã trả lời"
+        default: return item.kind
+        }
     }
 }

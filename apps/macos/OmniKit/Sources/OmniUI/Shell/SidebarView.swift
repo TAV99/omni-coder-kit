@@ -41,11 +41,17 @@ struct SidebarView: View {
         let groups = workspace.groups
         if groups.first?.project != workspace.canonicalProject {
             Section(workspace.projectName) {
+                if workspace.supportsDiscovery {
+                    discoverySidebarRows(workspace)
+                }
                 Text("Chưa có run nào.").foregroundStyle(Palette.secondaryText)
             }
         }
         ForEach(groups, id: \.project) { group in
             Section(URL(filePath: group.project).lastPathComponent) {
+                if group.project == workspace.canonicalProject, workspace.supportsDiscovery {
+                    discoverySidebarRows(workspace)
+                }
                 ForEach(group.runs) { summary in
                     row(summary).tag(SidebarItem.run(String(summary.id)))
                 }
@@ -69,6 +75,46 @@ struct SidebarView: View {
         }
         if let error = workspace.readError {
             Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.error.text).font(.callout)
+        }
+    }
+
+    /// Lead P4: project-scoped discovery entry with thread search, archive toggle and quick thread selection.
+    @ViewBuilder
+    private func discoverySidebarRows(_ workspace: WorkspaceModel) -> some View {
+        let activeCount = workspace.discovery?.threads.count ?? 0
+        Label("Trao đổi với Lead", systemImage: "bubble.left.and.bubble.right")
+            .badge(activeCount)
+            .tag(SidebarItem.discovery)
+        if let discovery = workspace.discovery, discovery.supportsThreadLibrary {
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                HStack(spacing: Metrics.xs) {
+                    TextField("Tìm hội thoại dự án…", text: Binding(
+                        get: { discovery.threadSearchQuery },
+                        set: { discovery.threadSearchQuery = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                    .onSubmit { Task { await discovery.searchThreads() } }
+                    .accessibilityLabel("Tìm kiếm hội thoại trong dự án hiện tại")
+                    Button {
+                        Task { await discovery.searchThreads() }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Tìm kiếm theo tên hoặc nội dung hội thoại của dự án hiện tại.")
+                }
+                Toggle("Hiện đã lưu trữ", isOn: Binding(
+                    get: { discovery.showArchivedThreads },
+                    set: { value in
+                        discovery.showArchivedThreads = value
+                        Task { await discovery.searchThreads() }
+                    }
+                ))
+                .font(.caption)
+                .toggleStyle(.checkbox)
+            }
+            .padding(.vertical, 2)
         }
     }
 

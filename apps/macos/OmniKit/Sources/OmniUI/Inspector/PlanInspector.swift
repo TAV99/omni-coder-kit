@@ -26,6 +26,24 @@ struct PlanInspector: View {
             fact("Lệnh gọi có thể tính phí", model.store.desktop != nil ? "Chỉ dùng CLI. Core có thể chuyển tác vụ sang worker được phép." : "Không có. API trả phí đang tắt. Nếu một model không khả dụng, run dừng việc đó và hỏi bạn.")
             fact("Hạn mức còn lại", "Không rõ. Các CLI không báo hạn mức cho Omni.")
             QuotaSection(model: model)
+            if let policy = model.desktop?.plan?.executionPolicy ?? model.desktop?.executionPolicy {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Text("Lịch thực thi").bold()
+                    ExecutionPolicySummary(policy: policy)
+                }
+            }
+            if let waves = model.desktop?.plan?.waves, !waves.isEmpty {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Text("Các đợt dự kiến (\(waves.count))").bold()
+                    ForEach(Array(waves.enumerated()), id: \.offset) { idx, wave in
+                        let names = wave.map { "\($0.id) (\($0.worker))" }.joined(separator: ", ")
+                        Text("Đợt \(idx + 1): \(names)")
+                            .font(.callout)
+                            .foregroundStyle(Palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
             LocalToolsSection(model: model)
             ContextBudgetSection(budget: model.desktop?.contextBudget, selected: model.desktop?.leadNotes ?? [],
                                  newRun: { model.newRunRequested = true })

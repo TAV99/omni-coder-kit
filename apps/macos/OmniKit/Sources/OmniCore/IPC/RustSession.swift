@@ -71,6 +71,10 @@ public actor RustSession: OmniCore {
     private var pendingReplanDecision: PendingReplanCommand?
     /// P14: the latest Lead budget of the displayed run.
     private var budget: CoreIPC.ContextBudget?
+    /// Lead P4: private worker dialogue history bounded by snapshot `throughSeq`.
+    private var workerDialogue: [CoreIPC.WorkerDialogueItem] = []
+    /// Lead P4: uncertain `v1.worker_answer` payloads keyed per `(taskID, turnID, requestID)`.
+    private var pendingWorkerAnswers: [String: CoreIPC.WorkerAnswerOutstanding] = [:]
     /// The timeline cursor (P1). Separate from the event cursor.
     private var timelineAfter: Int64 = 0
     private var projection = Projection()
@@ -143,7 +147,8 @@ public actor RustSession: OmniCore {
         if let old = snapshot, fresh.throughSeq == old.throughSeq, old.turns == fresh.turns,
            old.chatOpen == fresh.chatOpen, old.gate == fresh.gate,
            old.steeringTasks == fresh.steeringTasks, old.steeringBusy == fresh.steeringBusy,
-           old.canProposeReplan == fresh.canProposeReplan {
+           old.canProposeReplan == fresh.canProposeReplan,
+           old.workerQuestions == fresh.workerQuestions {
             try await recheckCandidate(started)
             // Another window may have recovered this parent: that changes no parent event or cursor.
             let shownRecovery = recovery
@@ -189,6 +194,8 @@ public actor RustSession: OmniCore {
         try await loadGit(fresh, generation: started)
         guard started == generation else { return }
         try await loadConversation(fresh, generation: started)
+        guard started == generation else { return }
+        try await loadWorkerDialogue(fresh, generation: started)
         guard started == generation else { return }
         _ = try await loadPreviews(fresh, generation: started)
         guard started == generation else { return }
@@ -252,6 +259,11 @@ public actor RustSession: OmniCore {
         state.runErrorCode = snapshot?.run.errorCode
         state.canReadExecutionReport = client.supportsExecutionPolicy
         state.canReadTaskWorkspaces = client.supportsTaskWorktrees && snapshot?.run.executionPolicy?.usesWorktrees == true
+        state.workerQuestions = snapshot?.workerQuestions ?? []
+        state.workerDialogue = workerDialogue
+        state.pendingWorkerAnswers = pendingWorkerAnswers.filter { $0.value.runID == snapshot?.run.id }
+        state.canUseWorkerQuestions = client.supportsWorkerQuestions
+        state.workerQuestionsEnabled = snapshot?.run.workerQuestions == true || !(snapshot?.workerQuestions ?? []).isEmpty || !workerDialogue.isEmpty
         state.canProposeReplan = client.supportsStructuralReplans && snapshot?.canProposeReplan == true
             && snapshot?.run.status == "running" && state.pendingReplanProposal == nil
         state.draft = draft.flatMap { $0.digest == ship?.digest && ship?.state == "ready" ? $0 : nil }
@@ -718,6 +730,118 @@ public actor RustSession: OmniCore {
         return receipt
     }
 
+    /// Lead P4: private worker dialogue history bounded by snapshot `throughSeq`.
+    private func loadWorkerDialogue(_ fresh: CoreIPC.Snapshot, generation started: Int) async throws {
+        guard client.supportsWorkerDialogue else { workerDialogue = []; return }
+        let enabled = fresh.run.workerQuestions == true || !(fresh.workerQuestions ?? []).isEmpty
+        guard enabled else { workerDialogue = []; return }
+        do {
+            let page = try await client.workerDialogue(runID: fresh.run.id, through: fresh.throughSeq)
+            guard started == generation, page.id == fresh.run.id else { return }
+            workerDialogue = page.items
+        } catch IPCError.remote {
+            guard started == generation else { return }
+            if snapshot?.run.id != fresh.run.id { workerDialogue = [] }
+        }
+    }
+
+    private var workerAnswerKeys: WorkerAnswerKeys {
+        WorkerAnswerKeys(home: client.home.standardizedFileURL.path)
+    }
+
+    /// Lead P4: submits validated human answers bound to one exact `(task_id, turn_id, request_id)`.
+    /// Never carries a key across attempts; saves uncertain payload for explicit receipt recovery.
+    @discardableResult
+    public func answerWorkerQuestion(runID: String, taskID: String, turnID: Int64, requestID: String,
+                                     answers: [CoreIPC.QuestionAnswer],
+                                     explicitKey: String? = nil) async throws -> CoreIPC.WorkerAnswerReceipt {
+        let s = try current(runID)
+        guard client.supportsWorkerAnswer else { throw IPCError.unsupported("v1.worker_answer") }
+        let storageKey = CoreIPC.WorkerQuestionGroup.storageKey(taskID: taskID, turnID: turnID, requestID: requestID)
+        let liveGroup = (s.workerQuestions ?? []).first {
+            $0.taskId == taskID && $0.turnId == turnID && $0.requestId == requestID
+        }
+        let declared = liveGroup?.questions ?? []
+        let normalized = declared.isEmpty ? answers : CoreIPC.QuestionAnswer.normalized(answers, for: declared)
+
+        let key: String
+        if let saved = pendingWorkerAnswers[storageKey], saved.runID == s.run.id {
+            guard saved.answers == normalized else {
+                throw CoreError.invalidState("Còn một câu trả lời chưa rõ kết quả cho lượt này. Hãy gửi lại đúng nội dung cũ hoặc bỏ yêu cầu đó trước.")
+            }
+            key = saved.key
+        } else {
+            guard liveGroup != nil else {
+                throw CoreError.invalidState("Câu hỏi của worker này không còn hiệu lực.")
+            }
+            guard s.run.status == "running" else {
+                throw CoreError.invalidState("Run đang tạm dừng hoặc đã dừng. Tiếp tục run trước khi trả lời worker.")
+            }
+            guard let turn = (s.turns ?? []).first(where: { $0.taskId == taskID && $0.turnId == turnID }),
+                  !turn.paused && !turn.stopping else {
+                throw CoreError.invalidState("Lượt worker đang tạm dừng hoặc đang dừng nên chưa nhận câu trả lời.")
+            }
+            key = explicitKey ?? "wanswer-\(s.run.id)-\(turnID)-" + UUID().uuidString.lowercased()
+            let record = CoreIPC.WorkerAnswerOutstanding(
+                runID: s.run.id, taskID: taskID, turnID: turnID, requestID: requestID,
+                key: key, answers: normalized
+            )
+            pendingWorkerAnswers[storageKey] = record
+            workerAnswerKeys.save(record)
+        }
+        pendingWorkerAnswers[storageKey]?.problem = nil
+        emit(.desktop(state: render(), entries: []))
+        let started = generation
+        do {
+            let receipt = try await client.workerAnswer(
+                runID: s.run.id, taskID: taskID, turnID: turnID, requestID: requestID,
+                key: key, answers: normalized
+            )
+            if pendingWorkerAnswers[storageKey]?.key == key {
+                pendingWorkerAnswers[storageKey] = nil
+                workerAnswerKeys.forget(runID: s.run.id, storageKey: storageKey)
+            }
+            await reread(generation: started)
+            return receipt
+        } catch IPCError.remote(let code, let message) {
+            if pendingWorkerAnswers[storageKey]?.key == key {
+                pendingWorkerAnswers[storageKey] = nil
+                workerAnswerKeys.forget(runID: s.run.id, storageKey: storageKey)
+            }
+            await reread(generation: started)
+            throw IPCError.remote(code: code, message: message)
+        } catch {
+            if var uncertain = pendingWorkerAnswers[storageKey], uncertain.key == key {
+                uncertain.problem = "Chưa rõ Core đã lưu câu trả lời của bạn cho worker chưa. Gửi lại dùng đúng khoá và nội dung cũ."
+                pendingWorkerAnswers[storageKey] = uncertain
+                workerAnswerKeys.save(uncertain)
+                if started == generation { emit(.desktop(state: render(), entries: [])) }
+            }
+            throw error
+        }
+    }
+
+    /// Lead P4: explicit receipt recovery for one saved uncertain `v1.worker_answer`.
+    @discardableResult
+    public func retryWorkerAnswer(runID: String, storageKey: String) async throws -> CoreIPC.WorkerAnswerReceipt {
+        let s = try current(runID)
+        guard let saved = pendingWorkerAnswers[storageKey], saved.runID == s.run.id else {
+            throw CoreError.invalidState("Không còn yêu cầu trả lời worker nào chưa rõ kết quả.")
+        }
+        return try await answerWorkerQuestion(
+            runID: runID, taskID: saved.taskID, turnID: saved.turnID, requestID: saved.requestID,
+            answers: saved.answers, explicitKey: saved.key
+        )
+    }
+
+    /// Lead P4: discards an uncertain worker answer without sending anything to Core.
+    public func discardWorkerAnswer(runID: String, storageKey: String) {
+        guard let id = Int64(runID) else { return }
+        pendingWorkerAnswers[storageKey] = nil
+        workerAnswerKeys.forget(runID: id, storageKey: storageKey)
+        if snapshot?.run.id == id { emit(.desktop(state: render(), entries: [])) }
+    }
+
     /// All three P12 methods. Without them the app never offers local tools.
     public nonisolated var supportsLocalTools: Bool { client.supportsLocalTools }
 
@@ -1117,6 +1241,7 @@ public actor RustSession: OmniCore {
         runID = id
         project = URL(filePath: run.project)
         reset()
+        pendingWorkerAnswers = workerAnswerKeys.pending(for: id)
         if !busy { try await refresh() }
     }
 
@@ -1137,6 +1262,8 @@ public actor RustSession: OmniCore {
         (replans, replanSeqs, replanAuthors) = ([:], [:], [:])
         (pendingProposal, pendingReplanDecision) = (nil, nil)
         budget = nil
+        workerDialogue = []
+        pendingWorkerAnswers = [:]
         timelineAfter = 0
         candidateCheckedAt = .distantPast
     }
@@ -1282,11 +1409,28 @@ public actor RustSession: OmniCore {
             throw CoreError.invalidState("Chỉ chạy lại run đã lỗi, bị ngắt hoặc đã hủy")
         }
         if let pending, pending.parent == run.id, pending.shareHandoff == shareHandoff { return try await launch(pending) }
-        let job = try CoreIPC.Job(key: UUID().uuidString, project: URL(filePath: run.project), goal: run.goal,
-                                  team: run.team, mode: run.mode, parent: run.id, shareHandoff: shareHandoff,
-                                  interactive: true, manualRecovery: run.manualRecovery == true,
-                                  interactiveQuestions: run.interactiveQuestions == true && supportsQuestions)
+        let job = try Self.retryJob(for: run, key: UUID().uuidString, shareHandoff: shareHandoff,
+                                    questions: supportsQuestions, policy: client.supportsExecutionPolicy,
+                                    worktrees: client.supportsTaskWorktrees)
         return try await launch(job)
+    }
+
+    /// The child job of an explicit retry: the parent's project, goal, team, mode, test and the execution
+    /// policy the person reviewed, under a new key. Core reuses checkpoints only for the same policy
+    /// (LEAD-EXECUTION.md). A Core that cannot honor that policy gets no request, so the parent stays
+    /// as it is. A run without a policy is retried without one. Local tools, structural replans and
+    /// note references are never carried: the person turns them on again in a new, reviewed run.
+    static func retryJob(for run: CoreIPC.Run, key: String, shareHandoff: Bool, questions: Bool,
+                         policy: Bool, worktrees: Bool) throws -> CoreIPC.Job {
+        if let reviewed = run.executionPolicy {
+            guard policy else { throw IPCError.unsupported("v1.execution_report") }
+            guard !reviewed.usesWorktrees || worktrees else { throw IPCError.unsupported("v1.task_workspaces") }
+        }
+        return try CoreIPC.Job(key: key, project: URL(filePath: run.project), goal: run.goal,
+                               team: run.team, mode: run.mode, parent: run.id, shareHandoff: shareHandoff,
+                               interactive: true, manualRecovery: run.manualRecovery == true,
+                               interactiveQuestions: run.interactiveQuestions == true && questions,
+                               executionPolicy: run.executionPolicy)
     }
 
     /// Bind turn controls to the turn the person saw.

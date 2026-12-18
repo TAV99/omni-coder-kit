@@ -164,6 +164,65 @@ import Testing
         #expect(diff.taskId == "api_route" && diff.diff.hasPrefix("---"))
     }
 
+    /// A stopped run as Core records it, with every opt-in the desktop may or may not carry on retry.
+    private func stoppedRun(policy: String?) throws -> CoreIPC.Run {
+        let field = policy.map { #","execution_policy":\#($0)"# } ?? ""
+        let json = #"{"id":7,"key":"k","project":"\#(project.path)","goal":"Goal","status":"failed","phase":"cook","started":1800000000,"test":"test.js","team":\#(DesktopProjectionTests.team),"rehearsal":false,"coordinated":true,"interactive":true,"manual_recovery":true,"interactive_questions":true,"local_tools":true,"structural_replans":true,"lead_notes":[{"id":3,"version":2,"digest":"d"}],"error_code":"worker_context_limit"\#(field)}"#
+        return try decoder.decode(CoreIPC.Run.self, from: Data(json.utf8))
+    }
+
+    private static let reviewed = #"{"order":"critical_path","max_parallel":2,"provider_limits":{"claude":2},"worker_context":"task","max_worker_bytes":1024,"workspace":"git_worktree"}"#
+
+    @Test func retryResubmitsTheReviewedPolicyAndNothingNewlyGranted() throws {
+        let run = try stoppedRun(policy: Self.reviewed)
+        let job = try RustSession.retryJob(for: run, key: "child", shareHandoff: true, questions: true, policy: true, worktrees: true)
+        #expect(job.parent == 7 && job.key == "child" && job.shareHandoff && job.goal == "Goal" && job.team == run.team)
+        // The same limits, order, context and workspace: no limit rises because the run stopped on one.
+        #expect(job.executionPolicy == run.executionPolicy && job.executionPolicy?.maxWorkerBytes == 1024)
+        #expect(job.manualRecovery == true && job.interactiveQuestions == true)
+        // Opt-ins that need a fresh review are never carried by a retry.
+        #expect(job.localTools == nil && job.structuralReplans == nil && job.leadNotes == nil)
+        let wire = try json(job)
+        #expect((wire["execution_policy"] as? [String: Any])?["max_worker_bytes"] as? Int == 1024)
+        #expect(wire["parent"] as? Int == 7)
+    }
+
+    @Test func retryRefusesBeforeSendingWhatCoreCannotHonor() throws {
+        let run = try stoppedRun(policy: Self.reviewed)
+        #expect(throws: IPCError.unsupported("v1.execution_report")) {
+            try RustSession.retryJob(for: run, key: "k", shareHandoff: false, questions: true, policy: false, worktrees: false)
+        }
+        #expect(throws: IPCError.unsupported("v1.task_workspaces")) {
+            try RustSession.retryJob(for: run, key: "k", shareHandoff: false, questions: true, policy: true, worktrees: false)
+        }
+        // A policy on the shared snapshot needs no worktree methods.
+        let shared = try stoppedRun(policy: #"{"max_parallel":1}"#)
+        #expect(try RustSession.retryJob(for: shared, key: "k", shareHandoff: false, questions: true, policy: true, worktrees: false)
+            .executionPolicy?.maxParallel == 1)
+    }
+
+    @Test func legacyRetryStaysPolicyFree() throws {
+        let run = try stoppedRun(policy: nil)
+        // Even a Core without D/E/F retries a run that never had a policy, and sends none.
+        let job = try RustSession.retryJob(for: run, key: "k", shareHandoff: false, questions: false, policy: false, worktrees: false)
+        #expect(job.executionPolicy == nil && job.interactiveQuestions == nil)
+        #expect(try json(job)["execution_policy"] == nil)
+    }
+
+    @Test func retryControlFollowsTheConnectedCore() throws {
+        var state = Projection().render(try DesktopProjectionTests.snapshot(status: "failed", phase: "cook"),
+                                        manifest: nil, files: [], evidence: nil, problem: nil)
+        #expect(state.retryKeepsPolicy)
+        state.executionPolicy = CoreIPC.ExecutionPolicy(maxParallel: 1)
+        #expect(!state.retryKeepsPolicy)
+        state.canReadExecutionReport = true
+        #expect(state.retryKeepsPolicy)
+        state.executionPolicy?.workspace = .gitWorktree
+        #expect(!state.retryKeepsPolicy)
+        state.canReadTaskWorkspaces = true
+        #expect(state.retryKeepsPolicy)
+    }
+
     @Test func stoppedRunSeedsANewDraftWithItsOwnChoices() throws {
         let graph = #"{"id":7,"status":"failed","attempt":1,"tasks":[],"shared_files":{}}"#
         var state = Projection().render(try DesktopProjectionTests.snapshot(status: "failed", phase: "cook", graph: graph),
@@ -189,6 +248,8 @@ import Testing
         let job = try raised.job(key: "k", project: project)
         #expect(job.goal == "Goal" && job.executionPolicy?.maxWorkerBytes == 65_536 && job.executionPolicy?.workspace == .gitWorktree)
         #expect(job.manualRecovery == nil && job.leadNotes == state.leadNotes)
+        // A changed draft is a new reviewed run, never a retry of the stopped one.
+        #expect(job.parent == nil && !job.shareHandoff)
 
         #expect(RunDraft(preset: "T", team: Self.team).repeatsRun == nil)
     }

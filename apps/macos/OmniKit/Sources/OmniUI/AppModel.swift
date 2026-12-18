@@ -13,6 +13,13 @@ public final class AppModel {
     public var newRunRequested = false
     /// What the requested New Run sheet starts from. Nil opens an empty sheet.
     public var newRunSeed: RunDraft?
+
+    /// Open New Run prefilled from the displayed run, to change what stopped it. It has no parent and
+    /// needs a fresh plan decision; nothing in it rises or is granted on its own.
+    public func requestRepeatedRun() {
+        newRunSeed = desktop.map(RunDraft.init(repeating:))
+        newRunRequested = true
+    }
     @ObservationIgnored private let core: any OmniCore
     /// The single consumer of `core.events`. An AsyncStream splits elements between
     /// consumers, so two windows each listening would each miss events.
@@ -262,8 +269,56 @@ public final class AppModel {
     /// Unsent clarification answers, by run, question ID and version. Survive tab and run switches.
     public var questionDrafts: [String: QuestionDraft] = [:]
 
+    /// Lead P4: unsent worker question answers keyed strictly by `(run, task_id, turn_id, request_id)`
+    /// so drafts never cross attempts or reassignments.
+    public var workerQuestionDrafts: [String: QuestionDraft] = [:]
+
     public static func draftKey(run: Int64, group: CoreIPC.QuestionGroup) -> String {
         "\(run)/\(group.questionId)/\(group.version)"
+    }
+
+    public static func workerDraftKey(run: Int64, group: CoreIPC.WorkerQuestionGroup) -> String {
+        "\(run)/\(group.taskId)/\(group.turnId)/\(group.requestId)"
+    }
+
+    /// Lead P4: submits validated answers bound to one live, unpaused worker question turn.
+    @discardableResult
+    public func answerWorkerQuestion(_ group: CoreIPC.WorkerQuestionGroup,
+                                     answers: [CoreIPC.QuestionAnswer],
+                                     explicitKey: String? = nil) async -> Bool {
+        guard let rust = core as? RustSession, let runID = run?.id else { return false }
+        do {
+            _ = try await rust.answerWorkerQuestion(
+                runID: runID, taskID: group.taskId, turnID: group.turnId,
+                requestID: group.requestId, answers: answers, explicitKey: explicitKey
+            )
+            if let id = Int64(runID) { workerQuestionDrafts[Self.workerDraftKey(run: id, group: group)] = nil }
+            commandError = nil
+            return true
+        } catch {
+            commandError = Self.message(for: error)
+            return false
+        }
+    }
+
+    /// Lead P4: explicit receipt recovery for one saved uncertain `v1.worker_answer`.
+    @discardableResult
+    public func retryWorkerAnswer(storageKey: String) async -> Bool {
+        guard let rust = core as? RustSession, let runID = run?.id else { return false }
+        do {
+            _ = try await rust.retryWorkerAnswer(runID: runID, storageKey: storageKey)
+            commandError = nil
+            return true
+        } catch {
+            commandError = Self.message(for: error)
+            return false
+        }
+    }
+
+    /// Lead P4: discards an uncertain worker answer without sending anything to Core.
+    public func discardWorkerAnswer(storageKey: String) async {
+        guard let rust = core as? RustSession, let runID = run?.id else { return }
+        await rust.discardWorkerAnswer(runID: runID, storageKey: storageKey)
     }
 
     /// Submits one clarification group. The draft is kept until Core saves the answers.

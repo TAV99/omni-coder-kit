@@ -12,6 +12,10 @@ struct RunRetryInspector: View {
     @State private var confirmsShare = false
     @State private var confirmsRecover = false
 
+    /// The worker input limit stopped the run: the same input under the same limit would stop again.
+    private var limitHit: Bool { model.desktop?.runErrorCode == "worker_context_limit" }
+    private var retryKeepsPolicy: Bool { model.desktop?.retryKeepsPolicy ?? true }
+
     var body: some View {
         let desktop = model.desktop
         InspectorPane(title: "Chạy lại run", subtitle: desktop.map { "#\($0.run.id) · \(RunStatus($0.status).title.lowercased())" }) {
@@ -38,7 +42,7 @@ struct RunRetryInspector: View {
                 QuotaSection(model: model)
                 // A stopped run is where a worker input limit is explained and a new reviewed run is offered.
                 if model.desktop?.canReadExecutionReport == true, model.desktop?.facts.mode != .rehearse {
-                    ExecutionUsageSection(model: model, explainsLimit: false)
+                    ExecutionUsageSection(model: model, explainsLimit: false, offersNewRun: !limitHit)
                 }
                 if let status = desktop.sessionRecovery {
                     SessionRecoverySection(status: status, problem: desktop.recoveryProblem,
@@ -68,17 +72,34 @@ struct RunRetryInspector: View {
                         }
                     }
                 }
-                Text("Run mới có khóa mới và parent #\(desktop.run.id), cùng dự án, mục tiêu, chế độ và test. Chỉ checkpoint đã hoàn tất, còn khớp đầu vào mới được dùng lại. Không tiếp tục bản nháp dang dở. Lead lập lại kế hoạch và chờ bạn duyệt.")
+                Text("Run mới có khóa mới và parent #\(desktop.run.id), cùng dự án, mục tiêu, chế độ và test\(desktop.executionPolicy == nil ? "" : ", cùng lịch thực thi bạn đã duyệt"). Chỉ checkpoint đã hoàn tất, còn khớp đầu vào mới được dùng lại. Không tiếp tục bản nháp dang dở. Lead lập lại kế hoạch và chờ bạn duyệt.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
+                Text("Chạy lại không bật lại tra cứu cục bộ, đổi cấu trúc đồ thị hay ghi chú cho Lead. Muốn dùng lại thì tạo run mới và chọn lại.")
+                    .font(.callout)
+                    .foregroundStyle(Palette.secondaryText)
+                if limitHit {
+                    Label("Chạy lại giữ nguyên giới hạn đầu vào\(desktop.executionPolicy?.maxWorkerBytes.map { " " + ExecutionText.bytes($0) } ?? "") với cùng mục tiêu và đội, nên worker nhiều khả năng lại bị chặn. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới.", systemImage: "ruler")
+                        .font(.callout).foregroundStyle(Tone.attention.text)
+                }
+                if !retryKeepsPolicy {
+                    Label("Core đang kết nối không còn hỗ trợ lịch thực thi của run này, nên không thể chạy lại với lịch bạn đã duyệt. Run cũ được giữ nguyên.", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Tone.attention.text)
+                }
             }
         } actions: {
-            Button("Chạy lại run") {
+            // After a byte refusal the way out is a new reviewed run; ⌘↩ never repeats the refused input.
+            if limitHit {
+                Button("Run mới với giới hạn khác…") { model.requestRepeatedRun() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(model.desktop == nil)
+            }
+            Button(limitHit ? "Chạy lại với giới hạn cũ" : "Chạy lại run") {
                 if shareHandoff { confirmsShare = true } else { Task { await workspace?.retryRun(shareHandoff: false) } }
             }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(workspace == nil || !model.canSendCommands || (shareHandoff && handoff == nil))
+            .modifier(RetryButtonStyle(primary: !limitHit))
+            .disabled(workspace == nil || !model.canSendCommands || (shareHandoff && handoff == nil) || !retryKeepsPolicy)
             .confirmationDialog("Chia sẻ tóm tắt này với Lead mới?", isPresented: $confirmsShare) {
                 Button("Chia sẻ và chạy lại") { Task { await workspace?.retryRun(shareHandoff: true) } }
             } message: {
@@ -92,6 +113,19 @@ struct RunRetryInspector: View {
         }
         .task(id: shareHandoff) {
             if shareHandoff, handoff == nil { handoff = await model.handoffPreview() ?? "" }
+        }
+    }
+}
+
+/// The main retry action carries ⌘↩. Demoted, it has neither, so a byte refusal is never repeated by habit.
+private struct RetryButtonStyle: ViewModifier {
+    let primary: Bool
+
+    func body(content: Content) -> some View {
+        if primary {
+            content.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
+        } else {
+            content.buttonStyle(.bordered)
         }
     }
 }

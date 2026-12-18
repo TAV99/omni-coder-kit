@@ -63,6 +63,17 @@ struct ConversationView: View {
                                 .id("tool-\(request.requestId)")
                         }
                     }
+                    if let workerQuestions = model.desktop?.workerQuestions, !workerQuestions.isEmpty {
+                        ForEach(workerQuestions) { group in
+                            WorkerQuestionGroupView(
+                                model: model,
+                                runID: thread.runID,
+                                group: group,
+                                openTask: links.openTask
+                            )
+                            .id("worker-q-\(group.id)")
+                        }
+                    }
                     if let unsent = thread.unsent {
                         UnsentRow(unsent: unsent)
                     }

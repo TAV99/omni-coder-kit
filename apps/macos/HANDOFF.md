@@ -1,0 +1,190 @@
+# OmniKit desktop handoff · 2026-12-18
+
+## Desktop roadmap · 2026-12-18
+
+The desktop branch is `claude/lead-roadmap-ui`. It starts from `agy/lead-execution-ui` at `269b96d` (Lead P2–P4 and the P5B fixes by Antigravity) and adds one roadmap fix. Neither `claude/lead-execution-ui` nor `agy/lead-execution-ui` changed. The user decides what is merged where.
+
+The Core roadmap is `native/ROADMAP.md` on `codex/worker-workspace`. The table below states what each part asks of the desktop.
+
+| Core track | Core state | Desktop work |
+| --- | --- | --- |
+| Lead P0–P4 | Verified | Done. All nine Lead suites pass against hardening Core `4aea4e5` (below). |
+| Lead P5B | 9/11 CLI rows; desktop owner checks L01 focus, accessibility and the L11 240 pt resize | Fixed in source at `269b96d` (`P5BRegressionTests`: L11 resize, L10 fork and rename popovers, L01 question validation). Screen check passed on `d8bf245` (below); VoiceOver still to do. P5C live runs need separate approval. |
+| Lead hardening A–P (`codex/lead-hardening` `4aea4e5`) | Verified offline | `IPC.md` changed in three places. Two already matched the desktop: an early `task_completed` next to pending worker questions, and `auth_required` before quota wording. The third is fixed here: a `restored` map lists checkpoints that still match, and only `task_reused` proves reuse. |
+| Worker workspaces W0–W3 (`5ea66ac`) | Verified offline as a local `omni-core worker-preview` CLI | None. Each plan says "Leave SwiftUI, IPC, live execution and storage formats unchanged". `health.methods` does not change, and coordinated runs keep the full-file protocol. |
+| W4–W8 | Planned. W4 is in progress, uncommitted, on `codex/worker-workspace` | None yet. Each plan keeps desktop work separate and reviews a contract before enabling it. Start UI work only after a committed IPC contract and its sample set. Legacy clients that omit the new fields must keep working. |
+
+### Verification on this branch
+
+- Contract runner with `--require-p4` against `codex/lead-hardening` `4aea4e5` (release Core sha256 prefix `de5a8683c91e5c22`): P15B matched 10/10 scenarios across 78 passing tests. Suites: `RustRetryPolicyTests` 7, `RustExecutionTests` 6, `RustDiscoveryTests` 6, `RustDiscoveryWindowTests` 4, `RustDesignReviewTests` 4, `RustTeamWindowTests` 2, `RustThreadTests` 4, `RustWorkerDialogueTests` 4, `RustContinuityWindowTests` 2.
+- `swift build --build-tests -Xswiftc -warnings-as-errors` has 0 warnings. `swift test` without Core passes 179 Swift Testing tests in 40 suites, and the Rust suites skip. The Xcode app builds.
+- `npm test` passes 3437 tests with 0 failures.
+- `DesktopProjectionTests.restoredCheckpointsAreNotCountedAsReuse` covers the restored map without `plan_restored`.
+- Not covered: VoiceOver itself, and live CLI runs.
+
+### Screen check · 2026-12-18
+
+Release app built from `d8bf245`. It ran as a separate test bundle (`dev.omni.native.defretest`) on an isolated `OMNI_NATIVE_HOME`, against release Core `codex/lead-hardening` `4aea4e5`. Offline CLI doubles came from `native/tests/fixtures/recovery.c -DP15`. No real CLI, credential or paid call was used. The window was driven in the background through the accessibility API. VoiceOver could not be driven; only the accessibility tree was read.
+
+| Item | Result |
+| --- | --- |
+| P0 retry pane after `worker_context_limit` (run with a 1 KiB worker limit) | Pass. The Tasks tab shows "Run mới với giới hạn khác…" as the primary action and "Chạy lại với giới hạn cũ" demoted, plus the 1 KiB warning and the no-carry text. The usage section has no second new-run button. ⌘↩ opens the New Run sheet prefilled with run #1's team, Review read scope and policy (1 KiB, longest chain first, 2 parallel, task files only, own Git worktree). The sheet was cancelled. Caveat: in an inactive window both buttons render gray, so their prominence was not judged. |
+| P0 retry of a cancelled run | Pass. Only "Chạy lại run" is shown, with no limit warning. ⌘↩ created child run #3 ("chạy lại từ #2"), which waited at plan v1. |
+| L01 discovery question focus and keyboard | Pass. Sending `p2-brief` puts focus in the first question ("Goal?"). Tab moves to the single choice and Space selects it. The hint names Tab, ↑/↓, Space and ⌘↩. ⌘↩ submits the answers as v2. After the turn settles, focus returns to the composer. "Hủy lượt" on a slow turn cancels it ("Đã hủy lượt"), and focus returns to the composer. No run or worker started. |
+| L10 rename and fork popovers | Pass. Fork opens with "P5B thread (nhánh)" and "Tạo và mở nhánh" enabled, then opens thread #2 linked to its parent. Rename on that thread opens prefilled with "Lưu tên" enabled. On an untitled thread the field is empty and "Lưu tên" is disabled until text is typed. Search took input, but its filtering was not confirmed on screen. Archive and restore were not checked. |
+| L11 resize across 1200 pt | Pass. Window widths 1024 → 1440 (Zoom) → 1201 → 1199 → 1440 → 1024 each settled exactly, with no 240 pt growth. Below 1200 pt the sidebar hides; showing it at 1024 pt keeps the window at 1024 pt. |
+
+Layout issues found at 1024 pt, fixed afterwards in `DiscoveryView.swift`:
+
+- The split view rendered about 110 pt to the left, clipping the sidebar and the inspector text. Cause: the discovery header needed more width than the detail column has (about 450 pt with sidebar and inspector open). Its thread menu did not shrink. `DiscoveryHeader` now picks the widest of three layouts that fits: every action as a button, then an "…" menu beside "Run mới…", then the "…" menu alone. Only the last layout lets the thread title shrink, and the header then needs 197 pt. A minimum width on the thread menu brought the overflow back (the detail column asked for about 578 pt), so the menu has none.
+- The same header truncated its buttons ("Đổi…", "Tá…") and wrapped the project name. The project name and path now keep one line, and share the width with the actions. The rename and fork popovers point at the thread menu in every layout.
+- Two "Hủy lượt" buttons showed while a Lead turn was pending. The pending row now shows only its progress line; the composer bar keeps the one cancel button.
+- `DiscoveryLayoutTests` checks that the start screen and a header with long titles fit in 440 pt.
+- Checked on screen with a rebuilt test app: at 1024 pt with sidebar and inspector open, the discovery view fits without shifting, using the "…" layout. With the inspector hidden it uses the "…" and "Run mới…" layout. At 1440 pt it shows every button. "Đổi tên" and "Tách nhánh" open their popovers under the thread menu, prefilled and enabled. A slow turn shows one "Hủy lượt", above the composer. The "…" menu itself was not opened, because background control cannot open menus.
+
+## Start here
+
+The desktop branch for new work is `claude/lead-roadmap-ui` (above). Earlier baselines were `claude/lead-execution-ui` at `3cd53b8` and the combined `codex/lead-design` at `8e44904`. Keep the app and Core revisions in every test report. Do not replay the previous commits. For contract runs, resolve `core` to the Core branch being integrated, currently `codex/lead-hardening`.
+
+Read [Graphify](../../GRAPHIFY.md) after the project handoff. Run `scripts/graphify check` here, then `scripts/graphify def retryRun`. The desktop graph contains client references. To find the current plans, use the combined checkout directly, including its working copy before commit.
+
+```sh
+core=$(git worktree list --porcelain | awk '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/codex/lead-design" {print p}')
+test -f "$core/native/plans/lead/README.md" && cat "$core/native/plans/lead/README.md"
+(cd "$core" && scripts/graphify explain v1.start)
+```
+
+## Continue in another tool
+
+Codex and Antigravity could not pick up this branch for four reasons:
+
+- Git allows a branch in only one worktree. `claude/lead-execution-ui` is checked out in Claude's worktree, so checking it out again fails with `already used by worktree`.
+- That worktree is under `.claude/worktrees/`, which is hidden and listed in `.gitignore`. In strict mode, Antigravity respects `.gitignore` and keeps the agent inside its workspace, so an agent opened on the main checkout cannot see it.
+- The Lead plans and the Core are in a different worktree, `$core` (`codex/lead-design`). That is outside the workspace of a tool opened on the desktop checkout.
+- `AGENTS.md`, which both tools load, pointed only to the 3.2.0 handoff.
+
+Each tool has its own worktree, outside `.claude/`, on its own branch started from this one. Open that folder itself as the workspace.
+
+| Tool | Worktree | Branch |
+| --- | --- | --- |
+| Codex | `~/Documents/omni-coder-kit-agents/lead-execution-ui-codex` | `codex/lead-execution-ui` |
+| Antigravity | `~/Documents/omni-coder-kit-agents/lead-execution-ui-agy` | `agy/lead-execution-ui` |
+
+```sh
+# From the folder above. Grant the combined checkout so the contract runner can build its Core.
+core=$(git worktree list --porcelain | awk '/^worktree / {p=substr($0,10)} $0=="branch refs/heads/codex/lead-design" {print p}')
+codex -C "$PWD" --add-dir "$core"   # Codex keeps .git read-only, so each commit asks for approval
+agy --add-dir "$core"               # Antigravity CLI; in the IDE, add $core as a second workspace folder
+```
+
+For another tool, start one more worktree from the latest commit of this branch. Never use the branch itself.
+
+```sh
+git worktree add -b <tool>/lead-execution-ui ~/Documents/omni-coder-kit-agents/lead-execution-ui-<tool> claude/lead-execution-ui
+```
+
+In a new worktree, run `scripts/graphify build` once. Each tool commits only to its own branch. The user decides whether and when it is merged into `claude/lead-execution-ui`. Before continuing, merge this branch into yours, so that no later Claude commit is missed.
+
+## Lead P0–P5 assignments
+
+The paths below are relative to `$core/native/plans/lead/`. Start with `README.md` and `$core/native/HANDOFF.md`. The existing desktop features D/E/F stay available through direct New Run.
+
+| Plan | Desktop work |
+| --- | --- |
+| `P0-retry.md` | First fix the missing execution policy in [RustSession.retryRun](OmniKit/Sources/OmniCore/IPC/RustSession.swift). Verify the child and its plan gate after byte refusal and cancellation. Keep the separate editable New Run flow. |
+| `P1-contract.md` | Core owner runs combined tests in parallel. Supply the desktop regression suite name and use the shared runner with the exact kit path. |
+| `P2-discovery.md` | Launch one Lead conversation before team selection. Preserve pending messages and typed answers across reconnects. |
+| `P3-design-team.md` | Review the exact design and roster, then request a plan. Keep plan approval separate. |
+| `P4-continuity.md` | Add thread history, passive routing and task-bound worker questions in the same chat. |
+| `P5-e2e.md` | Verify the integrated build offline. Record accessibility, privacy, replay, retry, cleanup and remaining gaps. Live runs require separate authorization. |
+
+## P3 & P4 result · 2026-12-17
+
+Lead P3 (Design review & team assembly) and Lead P4 (Thread continuity, passive provider routing & worker questions) are implemented on `agy/lead-execution-ui` (working tree on top of `0e92d057`). All five new contract suites are in place: `OmniCoreTests.RustDesignReviewTests`, `OmniUITests.RustTeamWindowTests`, `OmniCoreTests.RustThreadTests`, `OmniCoreTests.RustWorkerDialogueTests`, and `OmniUITests.RustContinuityWindowTests`.
+
+### Lead P3 — Design review, team assembly & atomic plan handoff
+
+- [DesignReview.swift](OmniKit/Sources/OmniCore/IPC/DesignReview.swift) adds capability-gated client methods for `v1.design_propose`, `v1.design_edit`, `v1.design_decide`, `v1.team_propose` (omitting `workers`, `worker_questions`, and `execution_policy` when unset; gating policy on `v1.execution_report` and worktrees on `v1.task_workspaces` + `v1.task_diff`), and `v1.design_start_plan`. `CoreIPC.DesignProposal` reproduces Core's exact shared-goal string and 8,192-byte UTF-8 bound.
+- [DiscoverySession.swift](OmniKit/Sources/OmniCore/IPC/DiscoverySession.swift) and [WorkspaceModel.swift](OmniKit/Sources/OmniUI/Shell/WorkspaceModel.swift) manage explicit receipt recovery for design/team/plan-start calls (`startDiscoveryPlan`, `retryDiscoveryStartPlan`), attach the returned run ID without ever calling `v1.start`, and retain the active discovery thread selection.
+- [DesignReviewView.swift](OmniKit/Sources/OmniUI/Lead/DesignReviewView.swift), [TeamReviewView.swift](OmniKit/Sources/OmniUI/Lead/TeamReviewView.swift), [DiscoveryView.swift](OmniKit/Sources/OmniUI/Lead/DiscoveryView.swift), and [PlanInspector.swift](OmniKit/Sources/OmniUI/Inspector/PlanInspector.swift) present editable `goal`/`approach`/`acceptance` with exact shared-goal preview and byte counter, separate Lead proposal vs local edit vs digest-bound approve/reject actions, historical decisions, preset & explicit worker selection vs Lead recommendation (never auto-triggered on approval), reused `ExecutionPolicySection`, authoritative Core assembly preview (shared goal, grants, reviewer read scope, skill pins, retained/removed fallbacks, policy summary), staleness invalidation on any change, and `PlanInspector` policy + planned waves.
+- [DesignReviewTests.swift](OmniKit/Tests/OmniCoreTests/DesignReviewTests.swift) (5 offline unit tests), [RustDesignReviewTests.swift](OmniKit/Tests/OmniCoreTests/RustDesignReviewTests.swift) (4 Core contract tests decoding all 14 `design-team.json` pairs, 8,192/8,193 byte limits, rejection + recreate new digest, slow-draft cancel & receipt replay, competing window decisions, preset drift during recommendation, shared-file dual owners, changed skill pins, policy, privacy), and [RustTeamWindowTests.swift](OmniKit/Tests/OmniUITests/RustTeamWindowTests.swift) (2 window tests racing two starts, dropping one start reply via a `0o700` Unix relay, reconnecting & recovering one run ID, verifying zero workers before `v1.approve_plan` on the displayed plan version, rejecting late second approval, and confirming unchanged direct New Run).
+
+### Lead P4 — Thread continuity, passive routing & worker questions
+
+- [ThreadLibrary.swift](OmniKit/Sources/OmniCore/IPC/ThreadLibrary.swift) implements capability-gated `v1.thread_rename`, `v1.thread_archive`, `v1.thread_fork`, `v1.thread_timeline`, and `ThreadTimelineProjection` (pinned `through` + `next_after` paging until `has_more == false`, tail polling without `through`, cursor deduplication, missing-cursor detection, in-place pending discovery settlement, and worker control task/turn references).
+- [ProviderRegistry.swift](OmniKit/Sources/OmniCore/IPC/ProviderRegistry.swift) implements passive `v1.provider_registry` (zero CLI launches, separating configured, observed and unknown states) and deterministic `v1.team_route` (no new grants, capability-gated `worker_questions` and `execution_policy`).
+- [WorkerDialogue.swift](OmniKit/Sources/OmniCore/IPC/WorkerDialogue.swift), [CoreIPC.swift](OmniKit/Sources/OmniCore/IPC/CoreIPC.swift), [DesktopState.swift](OmniKit/Sources/OmniCore/State/DesktopState.swift), [RustSession.swift](OmniKit/Sources/OmniCore/IPC/RustSession.swift), [TimelineActivity.swift](OmniKit/Sources/OmniCore/IPC/TimelineActivity.swift), and [AppModel.swift](OmniKit/Sources/OmniUI/AppModel.swift) decode live `v1.snapshot.worker_questions[]`, read `v1.worker_dialogue` bounded by `through_seq`, bind `v1.worker_answer` to exact `(id, task_id, turn_id, request_id)` with per-request receipt recovery (`WorkerAnswerKeys`) that never crosses attempts, and keep raw dialogue and answers out of Activity logs.
+- [SidebarView.swift](OmniKit/Sources/OmniUI/Shell/SidebarView.swift), [DiscoveryView.swift](OmniKit/Sources/OmniUI/Lead/DiscoveryView.swift), [TeamReviewView.swift](OmniKit/Sources/OmniUI/Lead/TeamReviewView.swift), [ConversationView.swift](OmniKit/Sources/OmniUI/Lead/ConversationView.swift), [QuestionViews.swift](OmniKit/Sources/OmniUI/Lead/QuestionViews.swift), and [AgentCards.swift](OmniKit/Sources/OmniUI/Lead/AgentCards.swift) wire project-scoped thread search, archive/restore (blocking active linked work), rename, fork (switching to child), linked run history, passive provider inventory, preference routing picker, opt-in `worker_questions` toggle, inline task-bound `WorkerQuestionGroupView` (retiring on pause/stop/reassignment), and read-only task-card `WorkerDialogueHistoryView`.
+- [RustThreadTests.swift](OmniKit/Tests/OmniCoreTests/RustThreadTests.swift) (4 tests), [RustWorkerDialogueTests.swift](OmniKit/Tests/OmniCoreTests/RustWorkerDialogueTests.swift) (4 tests), and [RustContinuityWindowTests.swift](OmniKit/Tests/OmniUITests/RustContinuityWindowTests.swift) (2 window tests covering underscore task ID `api_route`, `dialogue-transfer` reassignment + stale/crossed ID rejection + pause/resume + restart replay + changed payload under same key + unchanged completed sibling `a`, two pending workers `dialogue-both` + cancel, peer veto `dialogue-veto`, and zero private logs).
+
+### Verification & P5 handoff inputs
+
+- Shared offline contract run against `codex/lead-readiness` at `9173030c` (release Core SHA-256 `d36075f1fdd47cb6e3c58c6172881ccf692d8d50d48137b694aed9c5a2de956a`):
+  - `--require-p3`: passed 68 tests, 10/10 P15B scenarios.
+  - `--require-p4`: passed **78 tests**, **10/10 P15B scenarios**, and all 9 Lead suites (`RustRetryPolicyTests` 7, `RustExecutionTests` 6, `RustDiscoveryTests` 6, `RustDiscoveryWindowTests` 4, `RustDesignReviewTests` 4, `RustTeamWindowTests` 2, `RustThreadTests` 4, `RustWorkerDialogueTests` 4, `RustContinuityWindowTests` 2).
+- `swift build --build-tests -Xswiftc -warnings-as-errors` (0 warnings) and offline `swift test --skip-build` passed (178 tests in 40 suites; Rust suites skip cleanly without `OMNI_CONTRACT_NATIVE`).
+- `xcodebuild -project OmniNative.xcodeproj -scheme OmniNative -configuration Debug build CODE_SIGNING_ALLOWED=NO` succeeded (`** BUILD SUCCEEDED **`).
+- Private logging audit: zero `print(` / `NSLog` / `os_log` / `Logger` calls across all P3/P4 Swift sources.
+- **P5 handoff:** Two-window offline fixtures are available in [RustDiscoveryWindowTests.swift](OmniKit/Tests/OmniUITests/RustDiscoveryWindowTests.swift), [RustTeamWindowTests.swift](OmniKit/Tests/OmniUITests/RustTeamWindowTests.swift), and [RustContinuityWindowTests.swift](OmniKit/Tests/OmniUITests/RustContinuityWindowTests.swift). Capability gates checked on `health.methods`: P2 (`v1.discovery_open/list/read/send/cancel`), P3 (`v1.design_propose/edit/decide`, `v1.team_propose`, `v1.design_start_plan`, optional `v1.execution_report`, `v1.task_workspaces` + `v1.task_diff`), P4 (`v1.thread_rename/archive/fork/timeline`, `v1.provider_registry`, `v1.team_route`, `v1.worker_dialogue` + `v1.worker_answer`).
+- Not covered: live GUI / VoiceOver screen walkthrough and live provider runs (deferred to P5).
+
+## P2 result · 2026-12-16
+
+P2 Discovery chat is implemented on `agy/lead-execution-ui` (working tree on top of `3b47c51c`). Both P2 contract suites are in place: `OmniCoreTests.RustDiscoveryTests` and `OmniUITests.RustDiscoveryWindowTests`.
+
+- [Discovery.swift](OmniKit/Sources/OmniCore/IPC/Discovery.swift) adds capability-gated client methods for `v1.discovery_open`, `v1.discovery_list`, `v1.discovery_read`, `v1.discovery_send` (separate text and typed-answer payloads) and `v1.discovery_cancel`, omitting unused fields, preserving integer IDs, decoding nullable output/`next_before`/questions/state/`run_id`, and keeping unknown entry states read-only.
+- [DiscoverySession.swift](OmniKit/Sources/OmniCore/IPC/DiscoverySession.swift) tracks project identity, thread ID, last read version, chronological version-deduplicated entries, paging (`before`, `limit` 1–10), multiline drafts, typed question drafts and exact persisted outstanding parameters (`DiscoveryOutstanding`). Pending turns poll in place even when the version stays unchanged. Uncertain sends block conflicting sends, refresh without resubmitting, and offer explicit receipt recovery only with the original key and payload. Stale versions refresh without resubmitting; cancellations re-read; interrupted turns stay interrupted; late replies for another project or thread are ignored. `handoffForP3` stays nil until the thread is settled with completed chat, zero pending questions, writable state and no uncertain request.
+- [WorkspaceModel.swift](OmniKit/Sources/OmniUI/Shell/WorkspaceModel.swift), [WelcomeView.swift](OmniKit/Sources/OmniUI/Welcome/WelcomeView.swift), [DiscoveryView.swift](OmniKit/Sources/OmniUI/Lead/DiscoveryView.swift), [LeadComposer.swift](OmniKit/Sources/OmniUI/Run/LeadComposer.swift), [QuestionViews.swift](OmniKit/Sources/OmniUI/Lead/QuestionViews.swift), [SidebarItem.swift](OmniKit/Sources/OmniUI/Shell/SidebarItem.swift), [SidebarView.swift](OmniKit/Sources/OmniUI/Shell/SidebarView.swift) and [RunWindow.swift](OmniKit/Sources/OmniUI/Shell/RunWindow.swift) connect project switching, CLI Lead selection, one pre-run composer destination with 8,192 UTF-8 byte enforcement, P8 typed question controls (required, optional, single, multiple, text, `allow_other`), localized status/failure labels (pending, quota, auth_required, invalid_proposal, cancellation, interruption), focus recovery (`⌘L` + settlement/cancel recovery) and a disabled P3 placeholder. Ordinary New Run and active run conversations remain available when discovery is absent.
+- [RustDiscoveryTests](OmniKit/Tests/OmniCoreTests/RustDiscoveryTests.swift) (6 tests) decodes all 20 pairs in `native/tests/lead/discovery.json`, verifies zero CLI calls on open/list/read without any preset/worker/test, verifies missing-method fallback keeps ordinary New Run working, settles same-version pending turns, drops one `v1.discovery_send` reply after acceptance via a private Unix socket relay and recovers manually with exactly one Lead launch, enforces 8,192 vs 8,193 UTF-8 bytes, and covers cancel, `invalid_proposal` failure and interrupted restart.
+- [RustDiscoveryWindowTests](OmniKit/Tests/OmniUITests/RustDiscoveryWindowTests.swift) (4 tests) exercises competing windows and stale answers, lost-receipt manual recovery, cancellation, restart reconnect with preserved multiline drafts, project switching, directory replacement and late-reply rejection with zero worker launches, zero runs and zero private text in logs.
+- Offline unit tests in [DiscoveryTests.swift](OmniKit/Tests/OmniCoreTests/DiscoveryTests.swift) (5 tests) and [DiscoveryPresentationTests.swift](OmniKit/Tests/OmniUITests/DiscoveryPresentationTests.swift) (3 tests) run without Core.
+- Shared offline contract run against `codex/lead-readiness` at `7cf9eb8d` (release Core SHA-256 `02abe990cac39980d5a51f3844f929885348f752cdcdc830ce478d8279d8a7a3`) with `--require-p2`: matched P15B 10/10 scenarios across 62 passing tests (`RustRetryPolicyTests` 7, `RustExecutionTests` 6, `RustDiscoveryTests` 6, `RustDiscoveryWindowTests` 4).
+- Package & app checks: `swift build --build-tests -Xswiftc -warnings-as-errors` (0 warnings), `swift test` without Core passes all offline suites (161 tests in 36 suites in `OmniCoreTests` + `OmniMockTests` + `OmniUITests`; Rust suites skip cleanly), `xcodebuild -project OmniNative.xcodeproj -scheme OmniNative -configuration Debug build CODE_SIGNING_ALLOWED=NO` succeeded, and `scripts/graphify build && scripts/graphify check` succeeded (12,847 nodes, 28,330 edges). `npm test` was skipped due to absent `node_modules` in this fresh worktree (no JS files changed).
+- Not covered: live interactive GUI / VoiceOver walkthrough of `DiscoveryView` and the P0 retry pane on screen (P0 retry pane shortcut placement was verified in source in [CoreRecoveryInspectors.swift](OmniKit/Sources/OmniUI/Inspector/CoreRecoveryInspectors.swift)).
+
+## P0 result · 2026-12-16
+
+P0 is done on this branch. The P1 regression suite is `RustRetryPolicyTests`, kept apart from the six D/E/F probes in `RustExecutionTests`.
+
+- [RustSession.retryJob](OmniKit/Sources/OmniCore/IPC/RustSession.swift) builds the explicit retry. It resends the parent's reviewed `execution_policy` under a new key and parent. A run without a policy is still retried without one. A Core that lacks `v1.execution_report`, or the worktree methods for a `git_worktree` policy, gets no request and the parent stays. Local tools, structural replans and note references are never carried. The replay of a lost reply is unchanged and resends the saved job.
+- The retry pane in [CoreRecoveryInspectors.swift](OmniKit/Sources/OmniUI/Inspector/CoreRecoveryInspectors.swift) changes after a `worker_context_limit` stop. "Run mới với giới hạn khác…" becomes the main action and takes ⌘↩. The retry becomes "Chạy lại với giới hạn cũ", with no shortcut, and the pane explains why it would likely be refused again. Retry is disabled when the connected Core cannot keep the policy (`DesktopState.retryKeepsPolicy`). The prefilled New Run has no parent and raises no limit.
+- [RustRetryPolicyTests](OmniKit/Tests/OmniCoreTests/RustRetryPolicyTests.swift) has 7 tests and 9 cases. It covers the desktop retry after byte refusal and after cancellation, and the explicit-resubmission control for both. It also covers a shared handoff, `retryTask` falling back to a run retry, an interrupted parent, a replayed key giving one child, and a legacy run without a policy. Each case checks the child, its plan gate and zero worker launches before approval.
+- With the fix temporarily removed, both regression cases failed on the child and on the gate. So did the shared, task and interrupted cases. The two controls and the legacy run still passed. Core echoes an empty `provider_limits` map, so that comparison uses `submitted`.
+- `ExecutionTests` has four offline tests. They cover the retried job and its JSON, refusal per missing capability, a legacy run on an old Core, and the retry control state. A changed New Run draft has no parent.
+- Not covered: a screen check of the new retry pane, and a real lost reply in the session (only the Core replay of the same key is tested).
+
+Run the shared offline contract from this worktree after resolving `core` above.
+
+```sh
+CARGO_NET_OFFLINE=true bash "$core/native/test-swift-contract.sh" "$PWD/apps/macos/OmniKit"
+```
+
+Record all ten baseline cases and each new suite separately. A mock-only pass cannot close a phase. Do not modify the installed app, use real credentials for offline tests, accept a candidate or publish anything. Leave commits, merges and pushes to explicit user instructions.
+
+## Earlier D/E/F evidence · 2026-12-15
+
+This branch, `claude/lead-execution-ui`, carries only the SwiftUI side of D/E/F. The Rust Core changes are on `codex/lead-design`, and so is the full handoff in `native/HANDOFF.md`. Read that handoff first. Every app commit here also exists on `codex/lead-design`, so keep this history as a reference.
+
+## App commits on this branch
+
+| Commit | Change |
+| --- | --- |
+| `3b4f142`, `d3c631a` | Wire types for the execution policy, usage report and task worktrees, then the policy section, task proposals and usage in the desktop |
+| `37ee8bb`, `0d2d81c` | Proposals bound to their run, the usage off state, and a test isolated on the main actor |
+| `9100f57` | CLI usage reachable from every run stage, and the parallel stepper aligned |
+| `9cc3732` | Prefill a new run from a run stopped by `worker_context_limit` |
+| `a9789ff` | Reviewer read scope ("Phạm vi đọc") in the New Run sheet |
+
+## Verification
+
+- `swift build --build-tests -Xswiftc -warnings-as-errors` has 0 warnings, and the Xcode app builds.
+- `swift test` without Core passes 150 Swift Testing tests in 34 suites, and both Rust suites skip.
+- The shared contract runner, against `codex/lead-design` at `cc4dcba`, matched P15B 10/10 across 52 passing tests: 39 baseline, 6 D/E/F and 7 P0.
+- `npm test` passes 3437 tests with 0 failures.
+- Screen checks and three live runs (Claude Code + AGY) used the combined branch, `codex/lead-design`. The results are recorded in its `native/HANDOFF.md`.
+
+## Rules
+
+- Do not push or accept runs.
+- Never touch the user's own Omni app or its state folders.
+- Test with a renamed copy of the app, with a separate Core home and CLI doubles.

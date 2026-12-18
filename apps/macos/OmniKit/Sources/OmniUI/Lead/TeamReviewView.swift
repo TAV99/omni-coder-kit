@@ -1,0 +1,552 @@
+import OmniCore
+import SwiftUI
+
+/// Lead P3: team selection, optional execution policy, authoritative roster preview, and atomic
+/// handoff to a linked interactive coordinate run (`v1.team_propose` & `v1.design_start_plan`).
+struct TeamReviewView: View {
+    let workspace: WorkspaceModel
+    @Bindable var session: DiscoverySession
+    let snapshot: CoreIPC.DiscoverySnapshot
+    let canSendCommands: Bool
+    var onRunStarted: (Int64) -> Void = { _ in }
+
+    @State private var selectedPreset: String = ""
+    @State private var presetTeam: [CoreIPC.Agent] = []
+    @State private var loadingPreset = false
+    @State private var testPath: String = "test.js"
+    @State private var selectedWorkers: Set<String> = []
+    @State private var executionPolicy: CoreIPC.ExecutionPolicy?
+    @State private var workerQuestions = false
+    @State private var registry: CoreIPC.ProviderRegistry?
+    @State private var registryError: String?
+    @State private var loadingRegistry = false
+    @State private var routeSpecialty = "Chính"
+    @State private var routePaths = ""
+    @State private var routeOrder: [String] = []
+    @State private var isStartingPlan = false
+
+    private var availableWorkers: [CoreIPC.Agent] {
+        presetTeam.filter { $0.role == .worker }
+    }
+
+    private var workerProviders: [Runtime] {
+        let selected = availableWorkers.filter { selectedWorkers.contains($0.name) }
+        let source = selected.isEmpty ? availableWorkers : selected
+        return Runtime.allCases.filter { rt in source.contains { $0.provider == rt } }
+    }
+
+    private var orderedSelectedWorkers: [String] {
+        availableWorkers.map(\.name).filter { selectedWorkers.contains($0) }
+    }
+
+    private var trimmedTest: String {
+        testPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True if any local control differs from Core's authoritative `snapshot.assembly`.
+    private var isPreviewStale: Bool {
+        guard let assembly = snapshot.assembly else { return true }
+        if assembly.preset != selectedPreset || assembly.test != trimmedTest { return true }
+        if (assembly.workerQuestions ?? false) != workerQuestions { return true }
+        let assemblyWorkers = Set(assembly.team.filter { $0.role == .worker }.map(\.name))
+        if !selectedWorkers.isEmpty && assemblyWorkers != selectedWorkers { return true }
+        if executionPolicy?.submitted != assembly.executionPolicy?.submitted {
+            // Core fills defaults (`order`, `providerLimits`) on normalized policy; compare effective fields.
+            let local = executionPolicy?.submitted
+            let remote = assembly.executionPolicy
+            if (local == nil) != (remote == nil) { return true }
+            if let local, let remote {
+                if local.effectiveOrder != remote.effectiveOrder
+                    || local.effectiveParallel != remote.effectiveParallel
+                    || local.effectiveContext != remote.effectiveContext
+                    || local.maxWorkerBytes != remote.maxWorkerBytes
+                    || (local.workspace ?? .snapshot) != (remote.workspace ?? .snapshot)
+                    || (local.providerLimits ?? [:]) != (remote.providerLimits ?? [:]) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private var canPropose: Bool {
+        session.canAssembleTeam && canSendCommands && !selectedPreset.isEmpty && !trimmedTest.isEmpty
+    }
+
+    private var canStartPlan: Bool {
+        session.canStartPlan && canSendCommands && !isStartingPlan && !isPreviewStale && snapshot.assembly != nil
+    }
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: Metrics.md) {
+                if let runID = snapshot.runId {
+                    linkedRunBanner(runID)
+                }
+
+                if let outstanding = session.outstanding, isTeamOutstanding(outstanding.payload) {
+                    teamOutstandingBar(outstanding)
+                }
+
+                if !snapshot.approved {
+                    Text("Cần duyệt thiết kế ở bước trên trước khi chọn preset, đội worker và yêu cầu Lead lập kế hoạch.")
+                        .font(.callout)
+                        .foregroundStyle(Palette.secondaryText)
+                } else {
+                    configurationControls
+                    if let assembly = snapshot.assembly {
+                        Divider()
+                        assemblyPreview(assembly)
+                    }
+                }
+            }
+            .padding(Metrics.sm)
+        } label: {
+            Label("Chọn đội & yêu cầu lập kế hoạch", systemImage: "person.3.sequence")
+        }
+        .task(id: workspace.teams) {
+            if selectedPreset.isEmpty, let initial = snapshot.assembly?.preset ?? workspace.teams.first {
+                selectedPreset = initial
+                await loadPreset(initial)
+            }
+        }
+        .onChange(of: snapshot.assembly?.digest) { _, _ in
+            syncFromAssembly()
+        }
+        .onAppear {
+            syncFromAssembly()
+        }
+    }
+
+    private func linkedRunBanner(_ runID: Int64) -> some View {
+        HStack(spacing: Metrics.md) {
+            Label("Hội thoại này đã gắn với Run #\(runID). Worker vẫn chờ bạn duyệt kế hoạch trong run đó.",
+                  systemImage: "link.circle.fill")
+                .foregroundStyle(Tone.evidence.text)
+                .font(.callout.bold())
+            Spacer()
+            Button("Mở Run #\(runID)") {
+                Task {
+                    await workspace.open(run: runID)
+                    onRunStarted(runID)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(Metrics.sm)
+        .background(Tone.evidence.mark.opacity(0.08), in: .rect(cornerRadius: Metrics.rowRadius))
+    }
+
+    private func teamOutstandingBar(_ outstanding: DiscoveryOutstanding) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
+            Label(
+                outstanding.problem ?? "Đang gửi yêu cầu tới Core…",
+                systemImage: outstanding.problem == nil ? "arrow.up.circle" : "questionmark.circle"
+            )
+            .foregroundStyle((outstanding.problem == nil ? Tone.active : Tone.attention).text)
+            Spacer()
+            if outstanding.problem != nil {
+                Button("Làm mới") { Task { _ = await session.refresh() } }
+                    .disabled(session.isSending || !canSendCommands)
+                Button("Bỏ yêu cầu chưa rõ") { session.discardOutstanding() }
+                if case .designStartPlan = outstanding.payload {
+                    Button("Khôi phục biên nhận tạo kế hoạch") {
+                        Task {
+                            isStartingPlan = true
+                            defer { isStartingPlan = false }
+                            if let runID = await workspace.retryDiscoveryStartPlan() {
+                                onRunStarted(runID)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(session.isSending || isStartingPlan || !canSendCommands)
+                } else {
+                    Button("Gửi lại đúng nội dung cũ") { Task { _ = await session.retryOutstanding() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(session.isSending || !canSendCommands)
+                }
+            }
+        }
+        .font(.callout)
+        .padding(Metrics.sm)
+        .background(Tone.attention.mark.opacity(0.08), in: .rect(cornerRadius: Metrics.rowRadius))
+    }
+
+    private var configurationControls: some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(spacing: Metrics.md) {
+                if workspace.teams.isEmpty {
+                    Text("Chưa có preset đã lưu. Tạo preset trong mục Đội & preset trước.")
+                        .font(.callout)
+                        .foregroundStyle(Tone.attention.text)
+                } else {
+                    Picker("Preset đội", selection: $selectedPreset) {
+                        ForEach(workspace.teams, id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    .onChange(of: selectedPreset) { _, name in
+                        Task { await loadPreset(name) }
+                    }
+                }
+                Button("Tải lại preset") {
+                    Task {
+                        await workspace.reload()
+                        if !selectedPreset.isEmpty { await loadPreset(selectedPreset) }
+                    }
+                }
+                .disabled(!canSendCommands || loadingPreset)
+            }
+
+            HStack(spacing: Metrics.md) {
+                Text("Tệp test tương đối").font(.callout).bold()
+                TextField("Ví dụ: test.js", text: $testPath)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 260)
+            }
+
+            if !availableWorkers.isEmpty {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Text("Chọn worker cục bộ (1–4 worker từ preset)").font(.callout).bold()
+                    ForEach(availableWorkers, id: \.name) { worker in
+                        Toggle(isOn: workerBinding(worker.name)) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(worker.name) · \(DiscoveryText.provider(worker.provider))\(worker.model.map { $0.isEmpty ? "" : " (\($0))" } ?? "")")
+                                Text(DesignReviewText.grantsSummary(for: worker))
+                                    .font(.caption)
+                                    .foregroundStyle(Palette.secondaryText)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+            }
+
+            if workspace.client.supportsExecutionPolicy {
+                ExecutionPolicySection(
+                    policy: $executionPolicy,
+                    mode: .coordinate,
+                    providers: workerProviders,
+                    worktrees: workspace.client.supportsTaskWorktrees
+                )
+            }
+
+            if workspace.client.supportsWorkerQuestions {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Toggle("Cho phép worker hỏi làm rõ khi thực thi (tối đa 1 câu/lượt)", isOn: $workerQuestions)
+                        .toggleStyle(.checkbox)
+                    Text("Tắt mặc định. Câu hỏi làm rõ của worker được ghi vào mã băm đội và tách biệt hoàn toàn với câu hỏi lập kế hoạch (P8). Có thể tốn thêm lượt gọi CLI khi Lead/đồng đội kiểm chứng.")
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondaryText)
+                }
+            }
+
+            if session.supportsProviderRegistry, !selectedPreset.isEmpty {
+                providerRegistrySection
+            }
+
+            HStack(spacing: Metrics.sm) {
+                Button("Nhờ Lead gợi ý đội") {
+                    Task {
+                        _ = await session.proposeTeam(
+                            preset: selectedPreset,
+                            test: trimmedTest,
+                            workers: nil,
+                            workerQuestions: workerQuestions,
+                            executionPolicy: executionPolicy
+                        )
+                    }
+                }
+                .disabled(!canPropose)
+                .help("Chạy 1 lượt CLI Lead để chọn tập con worker từ preset (không tự chạy khi duyệt thiết kế).")
+
+                Button("Xem trước đội đã chọn") {
+                    Task {
+                        _ = await session.proposeTeam(
+                            preset: selectedPreset,
+                            test: trimmedTest,
+                            workers: orderedSelectedWorkers,
+                            workerQuestions: workerQuestions,
+                            executionPolicy: executionPolicy
+                        )
+                    }
+                }
+                .disabled(!canPropose || orderedSelectedWorkers.isEmpty || orderedSelectedWorkers.count > 4)
+                .help("Phân giải đội cục bộ tại Core (0 lượt gọi CLI). Yêu cầu chọn 1–4 worker.")
+
+                if session.supportsTeamRoute && !availableWorkers.isEmpty {
+                    Button("Xem trước theo định tuyến ưu tiên") {
+                        let prefer = routeOrder.isEmpty ? orderedSelectedWorkers : routeOrder
+                        let parsedPaths = routePaths
+                            .split(separator: ",")
+                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                        let rule = CoreIPC.TeamRouteRule(
+                            specialty: routeSpecialty.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Chính" : routeSpecialty,
+                            prefer: prefer.isEmpty ? availableWorkers.map(\.name) : prefer,
+                            paths: parsedPaths.isEmpty ? nil : parsedPaths
+                        )
+                        Task {
+                            _ = await session.routeTeam(
+                                preset: selectedPreset,
+                                test: trimmedTest,
+                                routing: [rule],
+                                workerQuestions: workerQuestions,
+                                executionPolicy: executionPolicy
+                            )
+                        }
+                    }
+                    .disabled(!canPropose)
+                    .help("Chọn worker cục bộ theo thứ tự ưu tiên và đường dẫn bắt buộc từ preset hiện có (0 lượt gọi CLI, không tạo quyền mới).")
+                }
+            }
+
+            Text("Đổi quyền tệp hoặc skill pin cần lưu lại preset ở mục Đội & preset rồi xem trước lại. Đổi cấu hình bất kỳ sẽ yêu cầu xem trước lại trước khi lập kế hoạch.")
+                .font(.caption)
+                .foregroundStyle(Palette.secondaryText)
+        }
+        .disabled(snapshot.runId != nil || !session.canAssembleTeam || !canSendCommands)
+    }
+
+    private func assemblyPreview(_ assembly: CoreIPC.DiscoveryAssembly) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("Bản xem trước đội từ Core (\(String(assembly.digest.prefix(10))))", systemImage: "checkmark.shield")
+                    .font(.callout.bold())
+                    .foregroundStyle(isPreviewStale ? Tone.attention.text : Tone.evidence.text)
+                Spacer()
+                Text("Preset: \(assembly.preset) · Test: \(assembly.test)")
+                    .font(.callout)
+                    .foregroundStyle(Palette.secondaryText)
+            }
+
+            if isPreviewStale {
+                Label("Cấu hình phía trên đã đổi so với bản xem trước hiện tại. Hãy xem trước lại trước khi yêu cầu lập kế hoạch.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(Tone.attention.text)
+            }
+
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                Text("Lý do chọn đội").font(.callout).bold()
+                Text(assembly.reason).font(.callout).textSelection(.enabled)
+            }
+
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                Text("Mục tiêu chung đã khóa").font(.callout).bold()
+                Text(assembly.goal)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .padding(Metrics.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.secondaryText.opacity(0.08), in: .rect(cornerRadius: Metrics.rowRadius))
+            }
+
+            VStack(alignment: .leading, spacing: Metrics.xs) {
+                Text("Thành viên trong run").font(.callout).bold()
+                ForEach(assembly.team, id: \.name) { agent in
+                    agentRow(agent)
+                }
+            }
+
+            if let policy = assembly.executionPolicy {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Text("Lịch thực thi đã xem trước").font(.callout).bold()
+                    ExecutionPolicySummary(policy: policy)
+                }
+            }
+
+            if assembly.workerQuestions == true {
+                Label("Câu hỏi làm rõ của worker: Đã bật (khóa trong mã băm đội)", systemImage: "questionmark.bubble")
+                    .font(.callout)
+                    .foregroundStyle(Tone.active.text)
+            }
+
+            if snapshot.runId == nil {
+                HStack(spacing: Metrics.md) {
+                    Button(isStartingPlan ? "Đang yêu cầu Lead lập kế hoạch…" : "Yêu cầu Lead lập kế hoạch") {
+                        Task {
+                            isStartingPlan = true
+                            defer { isStartingPlan = false }
+                            if let runID = await workspace.startDiscoveryPlan(assemblyDigest: assembly.digest) {
+                                onRunStarted(runID)
+                            }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canStartPlan)
+                    .help("Gọi v1.design_start_plan với đúng mã băm đội này để tạo 1 run tương tác. Worker vẫn chờ bạn duyệt kế hoạch.")
+
+                    Text("Tạo run gắn với hội thoại này và mở kế hoạch để bạn duyệt riêng.")
+                        .font(.callout)
+                        .foregroundStyle(Palette.secondaryText)
+                }
+            }
+        }
+    }
+
+    private func agentRow(_ agent: CoreIPC.Agent) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Metrics.sm) {
+                Text(agent.name).bold()
+                Text(roleLabel(agent.role))
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondaryText)
+                Text("\(DiscoveryText.provider(agent.provider))\(agent.model.map { $0.isEmpty ? "" : " · \($0)" } ?? "")")
+                    .font(.callout)
+            }
+            Text(DesignReviewText.grantsSummary(for: agent))
+                .font(.caption)
+                .foregroundStyle(Palette.secondaryText)
+            if let skills = agent.skills, !skills.isEmpty {
+                let pinCount = agent.skillPins?.count ?? 0
+                Text("Skills: \(skills.joined(separator: ", "))\(pinCount > 0 ? " · đã ghim \(pinCount) SHA-256" : "")")
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            if agent.role == .worker {
+                let diff = DesignReviewText.fallbackSummary(
+                    for: agent,
+                    in: presetTeam.isEmpty ? nil : presetTeam
+                )
+                if !diff.retained.isEmpty || !diff.removed.isEmpty {
+                    let retained = diff.retained.isEmpty ? "không" : diff.retained.joined(separator: ", ")
+                    let removed = diff.removed.isEmpty ? "" : " · đã bỏ ngoài đội: \(diff.removed.joined(separator: ", "))"
+                    Text("Fallback giữ lại: \(retained)\(removed)")
+                        .font(.caption)
+                        .foregroundStyle(diff.removed.isEmpty ? Palette.secondaryText : Tone.attention.text)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func roleLabel(_ role: CoreIPC.Role) -> String {
+        switch role {
+        case .lead: "AI Lead"
+        case .worker: "Worker"
+        case .reviewer: "Reviewer độc lập"
+        }
+    }
+
+    private func workerBinding(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { selectedWorkers.contains(name) },
+            set: { checked in
+                if checked { selectedWorkers.insert(name) } else { selectedWorkers.remove(name) }
+            }
+        )
+    }
+
+    private func loadPreset(_ name: String) async {
+        guard !name.isEmpty else { presetTeam = []; return }
+        loadingPreset = true
+        defer { loadingPreset = false }
+        if let loaded = await workspace.team(named: name) {
+            presetTeam = loaded
+            let workerNames = loaded.filter { $0.role == .worker }.map(\.name)
+            routeOrder = workerNames
+            let valid = Set(workerNames)
+            selectedWorkers = selectedWorkers.intersection(valid)
+            if selectedWorkers.isEmpty {
+                if let assembly = snapshot.assembly, assembly.preset == name {
+                    selectedWorkers = Set(assembly.team.filter { $0.role == .worker }.map(\.name)).intersection(valid)
+                } else {
+                    selectedWorkers = Set(loaded.filter { $0.role == .worker }.prefix(4).map(\.name))
+                }
+            }
+            if session.supportsProviderRegistry {
+                await refreshRegistry(preset: name)
+            }
+        }
+    }
+
+    private func refreshRegistry(preset: String) async {
+        guard session.supportsProviderRegistry, !preset.isEmpty else { registry = nil; return }
+        loadingRegistry = true
+        defer { loadingRegistry = false }
+        do {
+            registry = try await session.loadProviderRegistry(preset: preset)
+            registryError = nil
+        } catch {
+            registryError = "Không đọc được danh mục nhà cung cấp thụ động."
+        }
+    }
+
+    private var providerRegistrySection: some View {
+        DisclosureGroup("Danh mục CLI thụ động & định tuyến ưu tiên (0 lượt gọi CLI)") {
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                HStack {
+                    Text("Chỉ đọc tệp thực thi và tối đa \(registry?.sampleLimit ?? 512) quan sát cũ; không tự đăng nhập, không dò hạn mức còn lại.")
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondaryText)
+                    Spacer()
+                    Button(loadingRegistry ? "Đang đọc…" : "Đọc lại") {
+                        Task { await refreshRegistry(preset: selectedPreset) }
+                    }
+                    .font(.caption)
+                    .disabled(loadingRegistry)
+                }
+                if let registryError {
+                    Text(registryError).font(.caption).foregroundStyle(Tone.error.text)
+                }
+                if let registry {
+                    if !registry.leadMatches {
+                        Label("Cấu hình Lead trong preset khác với CLI Lead của hội thoại này.", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(Tone.attention.text)
+                    }
+                    ForEach(registry.profiles) { profile in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(profile.name) (\(roleLabel(profile.role))) · Đã cấu hình: \(DiscoveryText.provider(profile.primary.provider)) · \(ProviderRegistryText.configuredModel(profile.primary))")
+                                .font(.caption.bold())
+                            Text("Tệp thực thi: \(profile.primary.installed ? "có trên máy" : "không tìm thấy") · \(ProviderRegistryText.authEvidence(profile.primary))")
+                                .font(.caption)
+                                .foregroundStyle(Palette.secondaryText)
+                            Text("Đã quan sát: \(profile.primary.responses) phản hồi, \(profile.primary.failures) lỗi · \(ProviderRegistryText.quotaSummary(profile.primary))")
+                                .font(.caption)
+                                .foregroundStyle(Palette.secondaryText)
+                            if let blocked = ProviderRegistryText.blockedReason(profile.primary.blocked) {
+                                Text(blocked).font(.caption).foregroundStyle(Tone.attention.text)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                if session.supportsTeamRoute {
+                    Divider()
+                    HStack(spacing: Metrics.sm) {
+                        TextField("Chuyên môn", text: $routeSpecialty)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 140)
+                        TextField("Đường dẫn bắt buộc (phân tách bằng dấu phẩy, tùy chọn)", text: $routePaths)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    .font(.callout)
+                }
+            }
+            .padding(.top, Metrics.xs)
+        }
+        .font(.callout)
+    }
+
+    private func syncFromAssembly() {
+        guard let assembly = snapshot.assembly else { return }
+        if selectedPreset != assembly.preset {
+            selectedPreset = assembly.preset
+            Task { await loadPreset(assembly.preset) }
+        }
+        testPath = assembly.test
+        selectedWorkers = Set(assembly.team.filter { $0.role == .worker }.map(\.name))
+        executionPolicy = assembly.executionPolicy
+        workerQuestions = assembly.workerQuestions == true
+    }
+
+    private func isTeamOutstanding(_ payload: DiscoveryOutstanding.Payload) -> Bool {
+        switch payload {
+        case .teamPropose, .teamRoute, .designStartPlan: true
+        default: false
+        }
+    }
+}

@@ -1,25 +1,38 @@
 import OmniCore
 import SwiftUI
 
-/// First launch: what is ready on this Mac, and a safe way to try Omni.
+/// First launch: what is ready on this Mac, a CLI Lead picker for pre-run discovery,
+/// and a safe way to try Omni.
 public struct WelcomeView: View {
     let connection: ConnectionState
     let providers: [ProviderStatus]
     let trySample: () -> Void
     let openProject: () -> Void
+    let openDiscovery: ((Runtime) -> Void)?
+    @State private var selectedLead: Runtime
 
-    public init(connection: ConnectionState, providers: [ProviderStatus], trySample: @escaping () -> Void, openProject: @escaping () -> Void) {
+    public init(connection: ConnectionState, providers: [ProviderStatus], trySample: @escaping () -> Void,
+                openProject: @escaping () -> Void, openDiscovery: ((Runtime) -> Void)? = nil) {
         self.connection = connection
         self.providers = providers
         self.trySample = trySample
         self.openProject = openProject
+        self.openDiscovery = openDiscovery
+        _selectedLead = State(initialValue: Self.defaultLead(from: providers))
+    }
+
+    /// Picks the first authenticated CLI provider, or Codex CLI when none is verified yet.
+    public static func defaultLead(from providers: [ProviderStatus]) -> Runtime {
+        providers.first(where: { $0.installed && $0.authenticated })?.runtime
+            ?? providers.first(where: \.installed)?.runtime
+            ?? .codex
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Metrics.inspectorBlock) {
             VStack(alignment: .leading, spacing: Metrics.sm) {
                 Text("Omni").font(.largeTitle).bold()
-                Text("Giao một mục tiêu cho đội agent của bạn. Bạn duyệt kế hoạch, chấp nhận đề xuất và tự Ship.")
+                Text("Trao đổi mục tiêu với một CLI Lead, duyệt thiết kế và kế hoạch, chấp nhận đề xuất rồi tự Ship.")
                     .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -34,12 +47,34 @@ public struct WelcomeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(Metrics.sm)
             }
+            GroupBox {
+                VStack(alignment: .leading, spacing: Metrics.sm) {
+                    Picker("CLI Lead mặc định", selection: $selectedLead) {
+                        ForEach(Runtime.allCases, id: \.self) { runtime in
+                            Text(runtime.displayName).tag(runtime)
+                        }
+                    }
+                    .accessibilityLabel("Chọn CLI Lead để trao đổi trước khi tạo run")
+                    Text("Mở thư mục dự án để làm rõ mục tiêu với một CLI Lead trước khi chọn đội, preset hay test. Mở và đọc hội thoại không gọi CLI; chỉ gửi tin mới tốn lượt CLI.")
+                        .font(.callout)
+                        .foregroundStyle(Palette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Metrics.sm)
+            }
             Text("Diễn tập cục bộ không gọi model nào. Run thật chỉ gọi các CLI bạn đã xác thực, và báo trước những gì sẽ tốn.")
                 .font(.callout)
                 .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Mở dự án…", action: openProject)
+                Button("Mở dự án…") {
+                    if let openDiscovery {
+                        openDiscovery(selectedLead)
+                    } else {
+                        openProject()
+                    }
+                }
                 Spacer()
                 Button("Thử với dự án mẫu", action: trySample)
                     .buttonStyle(.borderedProminent)
@@ -48,7 +83,7 @@ public struct WelcomeView: View {
             .controlSize(.large)
         }
         .padding(28)
-        .frame(width: 480)
+        .frame(width: 500)
     }
 
     private func readiness(_ text: String, ok: Bool) -> some View {

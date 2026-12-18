@@ -109,6 +109,8 @@ public enum CoreIPC {
         public let leadNotes: [NoteRef]?
         /// D/E/F: the reviewed scheduling, context and workspace policy. Omitted unless the person opted in.
         public let executionPolicy: ExecutionPolicy?
+        /// Lead P4: lets workers ask one required clarification question during execution. Omitted when false.
+        public let workerQuestions: Bool?
         public let parent: Int64?
         public let shareHandoff: Bool
 
@@ -117,7 +119,8 @@ public enum CoreIPC {
                     interactive: Bool = false, manualRecovery: Bool = false,
                     interactiveQuestions: Bool = false, localTools: Bool = false,
                     structuralReplans: Bool = false, leadNotes: [NoteRef] = [],
-                    executionPolicy: ExecutionPolicy? = nil) throws {
+                    executionPolicy: ExecutionPolicy? = nil,
+                    workerQuestions: Bool = false) throws {
             try CoreIPC.requireCLI(team)
             guard project.isFileURL, !shareHandoff || parent != nil, !interactiveQuestions || interactive,
                   !localTools || (interactive && mode != .rehearse) else {
@@ -127,6 +130,10 @@ public enum CoreIPC {
                 guard interactive, case .coordinate = mode else { throw IPCError.invalidRequest }
             }
             self.structuralReplans = structuralReplans ? true : nil
+            if workerQuestions {
+                guard interactive, case .coordinate = mode else { throw IPCError.invalidRequest }
+            }
+            self.workerQuestions = workerQuestions ? true : nil
             // Core binds a policy only to an interactive coordinated run with a test.
             if let executionPolicy {
                 guard interactive, case .coordinate = mode, executionPolicy.isValid else { throw IPCError.invalidRequest }
@@ -200,6 +207,8 @@ public enum CoreIPC {
         public let leadNotes: [NoteRef]?
         /// D/E/F: the normalized policy Core bound to the job. Nil when the run has none.
         public let executionPolicy: ExecutionPolicy?
+        /// Lead P4: whether worker clarification questions were opted in on this run.
+        public let workerQuestions: Bool?
         /// A localizable terminal cause (IPC "Terminal error codes"). Nil when absent or unknown.
         public let errorCode: String?
 
@@ -228,6 +237,8 @@ public enum CoreIPC {
         public let steeringBusy: Bool?
         /// P13: a structural request may be submitted now. Absent unless the run opted in.
         public let canProposeReplan: Bool?
+        /// Lead P4: live pending worker questions on unpaused active turns. Absent = empty.
+        public let workerQuestions: [WorkerQuestionGroup]?
     }
 
     public struct Graph: Decodable, Sendable {
