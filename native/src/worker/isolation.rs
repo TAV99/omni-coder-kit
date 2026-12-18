@@ -89,8 +89,8 @@ impl Drop for OwnedDir {
 
 pub(crate) struct Workspace {
     dir: OwnedDir,
-    base: Snapshot,
-    targets: HashSet<String>,
+    pub(super) base: Snapshot,
+    pub(super) targets: HashSet<String>,
 }
 
 fn write(root: &Path, name: &str, text: &str) -> Result<()> {

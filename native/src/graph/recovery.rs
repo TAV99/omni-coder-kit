@@ -142,6 +142,9 @@ impl Graph {
             !failed.values().any(|s| s == "worker_context_limit"),
             crate::usage::LIMIT
         );
+        for (code, message) in crate::worker::providers::FAILURES {
+            ensure!(!failed.values().any(|v| v == code), message);
+        }
         // Another turn on a signed-out CLI fails the same way. Stop and name the CLI;
         // after sign-in, a retry reuses the completed checkpoints.
         let mut signed_out = failed

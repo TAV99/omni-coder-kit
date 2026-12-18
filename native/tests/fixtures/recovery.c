@@ -69,6 +69,7 @@ static int structural(const char *prompt,const char *exe) {
 
 #ifdef P15
 #include "p15.h"
+#include "w5.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -83,6 +84,12 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt,"Replan the unfinished") && (strstr(prompt,"w5-timeout") || strstr(prompt,"w5-partial"))) {
+        if(!strstr(prompt,strstr(prompt,"w5-partial")?"worker_error":"\"timeout\"")) return 89;
+        reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}]}",1);
+        return 0;
+    }
+    if (strstr(prompt,"W5 ") || (strstr(prompt,"w5-") && strstr(prompt,"Judge this candidate"))) return w5(prompt,argc,argv);
     // Leave the real scheduler and recovery budgets untouched. The stub fails
     // both replacement attempts, or holds a named call until cancellation.
     if (strstr(prompt,"fail-replacement") && strstr(argv[0],"claude") && strstr(prompt,"BASE_B")) {

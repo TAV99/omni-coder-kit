@@ -283,18 +283,26 @@ impl Round<'_> {
         if !compact || !self.feedback.is_empty() {
             context.push_str(&format!("\nTest/review feedback: {}", self.feedback));
         }
+        let tools = isolated.zip(
+            self.interactive
+                .and_then(|ui| ui.execution_policy.as_ref())
+                .and_then(|policy| policy.worker_tools.as_ref()),
+        );
         let mut prompt = format!(
             r#"Workflow: {}
 Goal: {}
 Task: {}
 Executor: {}. The worker in the task owns the grant.{context}
-Return ONLY JSON {{"summary":"brief contract and results for downstream workers","files":[{{"path":"exact authorized destination","content":"complete file text"}}]}}. Every path in this task's writes must appear exactly once. No other paths. For an empty writes list return files:[] and analyze in summary. Never include raw source or secrets in the summary. Honor sibling interfaces. Do not claim tests ran."#,
+"#,
             self.guidance,
             self.goal,
             json!(t),
             executor.name
         );
-        if isolated.is_some() {
+        if tools.is_none() {
+            prompt.push_str(r#"Return ONLY JSON {"summary":"brief contract and results for downstream workers","files":[{"path":"exact authorized destination","content":"complete file text"}]}. Every path in this task's writes must appear exactly once. No other paths. For an empty writes list return files:[] and analyze in summary. Never include raw source or secrets in the summary. Honor sibling interfaces. Do not claim tests ran."#);
+        }
+        if isolated.is_some() && tools.is_none() {
             prompt.push_str(r#"
 For existing files you may instead return anchored edits as {"summary":"brief","edits":[{"path":"target","offset":0,"old":"exact original","new":"replacement"}]}. Use original zero-based UTF-8 byte offsets in ascending order, with nonempty exact anchors. Cover every write. Use complete files for creations."#);
         }
@@ -302,6 +310,7 @@ For existing files you may instead return anchored edits as {"summary":"brief","
             let dispatch = crate::engine::WorkerTurn {
                 id: &t.id,
                 owner: self.agent(&t.worker),
+                tools,
                 executor,
                 snapshot,
                 removed,
@@ -333,6 +342,11 @@ fn task_failure(message: &str) -> &'static str {
         "stopped"
     } else if crate::provider::quota_error(message) {
         "quota"
+    } else if let Some((code, _)) = crate::worker::providers::FAILURES
+        .iter()
+        .find(|(_, reason)| message == *reason)
+    {
+        code
     } else if message == WORKSPACE_FAILURE {
         "workspace_failed"
     } else if message.ends_with(crate::usage::LIMIT) {

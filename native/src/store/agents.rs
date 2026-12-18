@@ -111,6 +111,12 @@ struct Cards {
     workspace: u64,
 }
 fn reason(value: &str) -> Option<String> {
+    if crate::worker::providers::FAILURES
+        .iter()
+        .any(|(code, _)| value == *code)
+    {
+        return Some(value.into());
+    }
     [
         "quota",
         "timeout",

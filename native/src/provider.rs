@@ -56,16 +56,13 @@ pub(crate) fn installed(provider: &str) -> bool {
         .is_some_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
+pub(crate) fn probe_version(provider: &str, cancel: &AtomicBool) -> Result<String> {
+    let (cmd, owner) = guard::command(provider, "", "probe")?;
+    execute_observed(cmd, "", cancel, Duration::from_secs(4), None, Some(owner))
+}
+
 fn probe_one(provider: &str) -> ProviderInfo {
-    let result = guard::command(provider, "", "probe").and_then(|(cmd, owner)| {
-        let text = execute_observed(
-            cmd,
-            "",
-            &AtomicBool::new(false),
-            Duration::from_secs(4),
-            None,
-            Some(owner),
-        )?;
+    let result = probe_version(provider, &AtomicBool::new(false)).and_then(|text| {
         let version = text
             .trim()
             .lines()
@@ -116,11 +113,31 @@ pub fn invoke(agent: &Agent, prompt: &str, cancelled: &AtomicBool) -> Result<Str
     invoke_observed(agent, prompt, cancelled, None)
 }
 type Bytes<'a> = dyn Fn(&[u8]) + Sync + 'a;
+pub(crate) fn invoke_worker(
+    agent: &Agent,
+    prompt: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+) -> Result<String> {
+    ensure!(agent.connection == "cli", "Worker tools require a CLI");
+    invoke_timed(agent, prompt, cancelled, None, Some(timeout))
+}
+
 pub(crate) fn invoke_observed(
     agent: &Agent,
     prompt: &str,
     cancelled: &AtomicBool,
     preview: Option<&Bytes<'_>>,
+) -> Result<String> {
+    invoke_timed(agent, prompt, cancelled, preview, None)
+}
+
+fn invoke_timed(
+    agent: &Agent,
+    prompt: &str,
+    cancelled: &AtomicBool,
+    preview: Option<&Bytes<'_>>,
+    worker_timeout: Option<Duration>,
 ) -> Result<String> {
     ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
     ensure!(
@@ -135,7 +152,14 @@ pub(crate) fn invoke_observed(
             let mode = if preview.is_some() { "stream" } else { "turn" };
             let (cmd, owner) = guard::command(provider, model, mode)?;
             let input = cli_input(provider, prompt);
-            let output = execute_observed(cmd, &input, cancelled, TIMEOUT, preview, Some(owner))?;
+            let output = execute_observed(
+                cmd,
+                &input,
+                cancelled,
+                worker_timeout.unwrap_or(TIMEOUT),
+                preview,
+                Some(owner),
+            )?;
             let output = if preview.is_some() && provider == "claude" {
                 output
                     .lines()
@@ -146,7 +170,7 @@ pub(crate) fn invoke_observed(
             } else {
                 output
             };
-            cli_reply(provider, &output)?
+            parse_reply(provider, &output, worker_timeout.is_some())?
         }
         "api" => {
             let name = match provider {
@@ -370,12 +394,24 @@ pub(crate) fn sign_in_rejected(v: &Value) -> bool {
             .is_some_and(|r| r.to_ascii_lowercase().contains("failed to authenticate"))
 }
 
+#[cfg(test)]
 pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
+    parse_reply(provider, text, false)
+}
+fn parse_reply(provider: &str, text: &str, worker: bool) -> Result<String> {
+    let denied = crate::worker::providers::DENIED;
+    let decode = |s: &str| -> Result<Value> {
+        if worker {
+            crate::strict_json::parse(s.as_bytes()).map_err(|_| anyhow::anyhow!(denied))
+        } else {
+            Ok(serde_json::from_str(s)?)
+        }
+    };
     if let Some(obs) = crate::quota::classify(provider, text, crate::quota::now()) {
         return Err(obs.into());
     }
     if provider == "claude" {
-        let v: Value = serde_json::from_str(text)?;
+        let v = decode(text)?;
         if v["is_error"] == true && sign_in_rejected(&v) {
             bail!("Check CLI sign-in")
         }
@@ -388,7 +424,8 @@ pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
     let mut reply = None;
     let mut completed = false;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let record: Value = serde_json::from_str(line)?;
+        ensure!(!worker || !completed, denied);
+        let record = decode(line)?;
         match provider {
             "codex" => match record["type"].as_str() {
                 Some("turn.failed" | "error") => {
@@ -402,9 +439,11 @@ pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
                     let item = &record["item"];
                     match item["type"].as_str() {
                         Some("agent_message") if record["type"] == "item.completed" => {
+                            ensure!(!worker || reply.is_none(), denied);
                             reply = Some(value_text(&item["text"])?)
                         }
                         Some("reasoning" | "agent_message") => {}
+                        _ if worker => bail!(denied),
                         _ => bail!("Codex emitted an unexpected tool or item"),
                     }
                 }
@@ -413,7 +452,11 @@ pub(crate) fn cli_reply(provider: &str, text: &str) -> Result<String> {
             "agy" => {
                 ensure!(
                     record["step_update"]["step_type"] != "tool",
-                    "AGY attempted a tool"
+                    if worker {
+                        denied
+                    } else {
+                        "AGY attempted a tool"
+                    }
                 );
                 if record["event"] == "result" {
                     let v = &record["result"];
@@ -707,6 +750,32 @@ fn execute_observed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_providers_refuse_ambiguous_or_native_operations() {
+        let message = r#"{"type":"item.completed","item":{"type":"agent_message","text":"reply"}}"#;
+        let end = r#"{"type":"turn.completed"}"#;
+        for (provider, body) in [
+            ("codex", format!("{message}\n{message}\n{end}")),
+            ("codex", format!("{message}\n{end}\n{end}")),
+            (
+                "codex",
+                format!(
+                    "{{\"type\":\"item.started\",\"item\":{{\"type\":\"command_execution\"}}}}\n{message}\n{end}"
+                ),
+            ),
+            (
+                "claude",
+                r#"{"is_error":false,"result":"a","result":"b"}"#.into(),
+            ),
+            ("agy", r#"{"step_update":{"step_type":"tool"}}"#.into()),
+        ] {
+            assert_eq!(
+                parse_reply(provider, &body, true).unwrap_err().to_string(),
+                crate::worker::providers::DENIED
+            );
+        }
+    }
 
     #[test]
     fn classify_cli_json_errors_without_echoing_private_output() {

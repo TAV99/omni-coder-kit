@@ -20,6 +20,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
 
+[W5 worker operations](WORKER-PROVIDERS.md) add optional `execution_policy.worker_tools` to W4 isolated task execution. The object requires `versions` (a nonempty map of CLI names to exact version strings), `max_calls` (2–8 per dispatch) and `timeout_seconds` (1–180 per model call). The assembly, gate, graph and recovery retain the policy. Existing RPC methods do not advertise field support. Only send it to a known compatible build. No new RPC executes worker operations.
+
 [W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The existing methods and defaults are unchanged. The method list alone does not establish enum support. Keep the desktop selection disabled pending client coordination.
 
 [Task worktrees](LEAD-WORKTREES.md#read-contract-and-desktop-handoff) add `v1.task_workspaces` with `{id}` and `v1.task_diff` with `{id, seq, path}`. Check both methods before sending `execution_policy.workspace` set to `git_worktree`. Only the diff response includes source. Each sequence refers to one completed submission before shared-file resolution. The default `snapshot` workspace leaves existing policies and events unchanged.
@@ -39,6 +41,9 @@ If neither the final write nor the interruption record can commit, health adds `
 | `service_interrupted` | `interrupted` | The service reopened an unfinished run. Review history before any explicit recovery. |
 | `settlement_failed` | `interrupted` | Saving the final result failed. The interruption itself was recorded. |
 | `quota_exhausted` | `failed` | A required CLI hit its limit or the affected task ran out of permitted executors after a quota failure. Inspect `v1.quota` for any known reset. |
+| `worker_tools_unavailable` | `failed` | Check the approved CLI version and handshake. Review the transport before starting another job. |
+| `worker_tool_denied` | `failed` | Core rejected the operation or final patch. Inspect the task grant, snapshot and required anchors. |
+| `worker_tool_limit` | `failed` | The worker consumed its approved model calls before producing a final patch. Review task size and budget. |
 | `workspace_failed` | `failed` | Core could not verify a private task worktree. Check system Git and temporary storage before retrying. |
 | `no_authorized_worker` | `failed` | No eligible executor remains for a required task. Check grants and team configuration. |
 | `recovery_exhausted` | `failed` | The worker recovery revision budget was consumed. |

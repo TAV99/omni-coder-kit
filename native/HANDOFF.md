@@ -1,5 +1,17 @@
 # Omni Native Core handoff · 2026-12-18
 
+## W5 · Native CLI worker operations
+
+**2026-12-18 · codex/worker-workspace · base 32830b6f.** W4 was committed after the normal and four-way Node suites each reported 3,425 passes, 12 skips and zero failures. These totals cover W4. The W5 changes stay on the isolated worker branch. Keep the original P5B binaries, UI worktree and service data untouched.
+
+Read the [W5 plan](plans/workers/W5-providers.md), [transport matrix](WORKER-PROVIDERS.md) and [fixture policy](examples/coordinate/worker-tools.json). Use the offline test harness. Live calls can consume quota and need separate approval. No desktop change or new method is required. A client cannot infer field support from existing method names.
+
+The first two E2E cases failed on the absent policy field. The final focused run selected and passed six cases for scoped edits across three CLI doubles, request denials, policy checks, quota wait, replacement, partial output, sign-in, timeout, cancellation, byte limits, clarification, replay and proof survival after restart. Two unit tests passed for ambiguous CLI output, native tool attempts and mixed creation and edit grants. Release Clippy with all features and targets, formatting and 20 Python support tests passed.
+
+The single-threaded offline release suite passed 315 tests including 103 E2E cases, with eight opt-in exclusions and zero failures. The Graphify regression passed. Release Core SHA-256 `bb9e853b56a5ab4b77832c1b8216888feb3e6451ee2dba795b66e7f13bce2c31` identifies the local CLI build. All 12 checksums for the frozen P5B pair matched.
+
+Next is [W6 adaptive context](plans/workers/W6-context.md). The editing loop currently sends the complete bounded history and refuses prompts over budget. The coordinated editor source ceiling is still 32 KiB. W7 owns larger persisted artifacts. No live CLI version has been qualified.
+
 ## W4 · Isolated execution workspaces
 
 **2026-12-18 · codex/worker-workspace · base 5ea66acd.** W0–W3 and the nine plans were committed after the normal and four-way Node runs each passed 3,425 tests with 12 skips. W4 is a separate change. The [W4 plan](plans/workers/W4-isolation.md), [command guide](WORKER-ISOLATION.md) and [sample policy](examples/coordinate/isolated.json) cover opt-in execution. Keep `codex/lead-readiness` and the P5B pair untouched.
@@ -10,7 +22,7 @@ Six CLI E2E cases passed, including a dirty Git project, simultaneous questions,
 
 The single-threaded release suite passed 307 tests, including 97 E2E cases, with eight opt-in exclusions. Release Clippy across all features and targets, formatting, the Graphify regression and 20 Python support tests passed. Release Core SHA-256 `5a58beb54cadacb6ab14a7bca91d0971e7ad173ae5bfa119d29c8c2febf9f2b3` identifies this CLI-only build. The 12 original P5B checksums still match. The Node totals above cover the W0–W3 commit.
 
-Next is [W5 provider execution](plans/workers/W5-providers.md). Scope provider operations to the approved task and keep native tools behind verified capabilities. W4 grants no shell or new provider filesystem access. Coordinate any desktop rollout separately. Older clients cannot infer support for the new enum from the existing method names.
+The [W5 provider execution plan](plans/workers/W5-providers.md) builds on this baseline. Scope provider operations to the approved task and keep native tools behind verified capabilities. W4 grants no shell or new provider filesystem access. Coordinate any desktop rollout separately. Older clients cannot infer support for the new enum from the existing method names.
 
 ## Worker preview
 

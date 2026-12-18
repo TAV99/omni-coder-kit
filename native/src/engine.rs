@@ -136,7 +136,7 @@ pub(crate) fn turn(
     Ok(output)
 }
 
-fn validate_output(agent: &Agent, output: &str) -> Result<()> {
+pub(crate) fn validate_output(agent: &Agent, output: &str) -> Result<()> {
     ensure!(
         !output.trim().is_empty() && output.len() <= turn_limit_kib(agent) * 1024,
         "{} returned empty or oversized output ({} KiB limit)",
@@ -175,6 +175,10 @@ fn workflow(stage: &str) -> Result<&'static str> {
 }
 
 pub(crate) struct WorkerTurn<'a> {
+    pub tools: Option<(
+        &'a crate::worker::isolation::Workspace,
+        &'a crate::worker::providers::Policy,
+    )>,
     pub id: &'a str,
     pub owner: &'a Agent,
     pub executor: &'a Agent,
@@ -221,7 +225,24 @@ impl WorkerTurn<'_> {
                     removed: self.removed,
                 }),
             };
-            let ask = |request: &str| {
+            let mut session =
+                crate::worker::providers::Session::new(ui.worker_questions && context.is_some());
+            let mut ask = |request: &str| {
+                if let Some((view, policy)) = self.tools {
+                    return session.run(view, policy, self.executor, &input, request, |p| {
+                        ui.before_worker_call(self.id, stop)?;
+                        let a = self.executor;
+                        meter.check_worker(a, p)?;
+                        policy.check(a, stop)?;
+                        ui.before_worker_call(self.id, stop)?;
+                        ui.routes
+                            .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
+                                meter.invoke(a, p, || {
+                                    crate::provider::invoke_worker(a, p, stop, policy.timeout())
+                                })
+                            })
+                    });
+                }
                 turn(
                     self.executor,
                     self.snapshot,
@@ -913,7 +934,7 @@ fn execute(
                                  Review notes: {notes}\n{mode} Stay under {} KiB.",
                                  job.task, turn_limit_kib(agent));
                             if let Some(ui) = interactive {
-                                let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, removed:0, stage };
+                                let task = WorkerTurn { id:&agent.name, owner:agent, executor:agent, snapshot, removed:0, stage, tools:None };
                                 task.run(ui, &request, emit, cancelled,None)?
                             } else {
                                 turn(agent, snapshot, &request, &|a,p|route(stage,a,p), cancelled)?

@@ -761,3 +761,6 @@ mod readiness;
 
 #[path = "e2e/worker_isolation.rs"]
 mod worker_isolation;
+
+#[path = "e2e/worker_providers.rs"]
+mod worker_providers;

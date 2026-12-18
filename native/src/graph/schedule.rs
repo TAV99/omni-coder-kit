@@ -24,6 +24,8 @@ pub(crate) struct Policy {
     workspace: Workspace,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) max_worker_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) worker_tools: Option<crate::worker::providers::Policy>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -80,6 +82,13 @@ impl Policy {
                 .is_none_or(|n| (1024..=crate::memory::CEILING).contains(&n)),
             "Worker byte limit must be 1024–262144"
         );
+        if let Some(tools) = &self.worker_tools {
+            ensure!(
+                self.isolated(),
+                "Worker tools require isolated task workspaces"
+            );
+            tools.validate()?;
+        }
         for (provider, n) in &self.provider_limits {
             ensure!(
                 matches!(provider.as_str(), "codex" | "claude" | "agy") && (1..=4).contains(n),

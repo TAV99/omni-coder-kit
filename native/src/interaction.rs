@@ -473,6 +473,15 @@ impl Interaction {
     ) -> Result<T> {
         self.worker_identified(task, cancel, |stop, _| run(stop))
     }
+    // A paused multi-call turn must not spend its next call while suspended.
+    pub(crate) fn before_worker_call(&self, task: &str, stop: &AtomicBool) -> Result<()> {
+        let mut state = self.state.lock().unwrap();
+        while state.turns[task].paused && !stop.load(Ordering::SeqCst) {
+            state = self.wake.wait(state).unwrap();
+        }
+        crate::engine::active(stop)
+    }
+
     pub fn worker_identified<T>(
         &self,
         task: &str,

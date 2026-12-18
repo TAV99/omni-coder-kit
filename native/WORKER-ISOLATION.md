@@ -28,6 +28,8 @@ omni-core task-workspaces "$id"
 omni-core task-diff "$id" "$seq" "$path"
 ```
 
+For the optional [W5 worker protocol](WORKER-PROVIDERS.md), Core mediates requests for source and accepts only a final checked patch with any declared creations. The following W4 response formats apply when `worker_tools` is omitted.
+
 ## Data flow and verification
 
 1. Core derives paths from the approved task's write set using the frozen owner inputs, including on reassignment. The provider cannot supply a new project path or permissions. Existing files and declared creates must partition that set exactly. The private directory contains the existing files and their parent directories. New destinations start absent. Skills, instructions, tests outside the grant, other workers' sources and the user's Git metadata stay outside it.

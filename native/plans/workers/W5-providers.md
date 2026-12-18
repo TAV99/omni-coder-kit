@@ -20,11 +20,11 @@ Start from [W4 isolation](../../WORKER-ISOLATION.md) and a reviewed per-provider
 
 ## Steps
 
-- [ ] Use offline doubles for all three providers. Request an unknown tool, an unauthorized read, a stale patch and an attempted network action. Verify denial before effects.
-- [ ] Run the focused command below. Confirm the missing behavior fails for the expected reason.
-- [ ] Document verified invocation modes, configuration, tool permissions and cancellation per version. Translate calls to W1–W3 operations. Enable only proven combinations. Fail closed when required capabilities are missing.
-- [ ] Exercise quota reset, sign-in failure, partial output, timeout, cancellation and worker replacement. Preserve receipts and grants across failover. Keep live calls separately authorized.
-- [ ] Repeat the focused command, check that the filter selected tests and record outcomes in the handoff.
+- [x] Use offline doubles for all three providers. Request an unknown tool, an unauthorized read, a stale patch and an attempted network action. Verify denial before effects.
+- [x] Run the focused command below. Confirm the missing behavior fails for the expected reason.
+- [x] Document verified invocation modes, configuration, tool permissions and cancellation per version. Translate calls to W1–W3 operations. Enable only proven combinations. Fail closed when required capabilities are missing.
+- [x] Exercise quota reset, sign-in failure, partial output, timeout, cancellation and worker replacement. Preserve receipts and grants across failover. Keep live calls separately authorized.
+- [x] Repeat the focused command, check that the filter selected tests and record outcomes in the handoff.
 
 ```sh
 cd native
@@ -34,3 +34,7 @@ cargo test --locked --offline --test e2e worker_providers
 ## Exit
 
 Each supported adapter completes a bounded edit under its explicit policy. Unsupported adapters return actionable errors with zero authority expansion. No silent paid fallback.
+
+## Offline evidence · 2026-12-18
+
+The initial two E2E cases failed during start because the policy rejected the unknown `worker_tools` field. The final focused run selected and passed six E2E tests. Two additional unit tests passed with `cargo test --locked --offline --lib worker_providers`. See the [verified modes and limits](../../WORKER-PROVIDERS.md) and [handoff](../../HANDOFF.md). Signed-in releases remain unqualified.

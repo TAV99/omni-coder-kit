@@ -65,7 +65,10 @@ impl Meter<'_> {
             && let Some(limit) = self
                 .ui
                 .and_then(|u| u.execution_policy.as_ref())
-                .and_then(|p| p.max_worker_bytes)
+                .and_then(|p| {
+                    p.max_worker_bytes
+                        .or_else(|| p.worker_tools.as_ref().map(|_| crate::memory::CEILING))
+                })
             && (prompt.len() > limit || cli_input(&a.provider, prompt).len() > limit)
         {
             self.record(a, &self.sample(a, prompt));

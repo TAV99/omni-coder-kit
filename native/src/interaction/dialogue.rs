@@ -146,7 +146,7 @@ impl Broker<'_> {
         }
     }
 
-    pub fn run(&self, prompt: &str, ask: impl Fn(&str) -> Result<String>) -> Result<String> {
+    pub fn run(&self, prompt: &str, mut ask: impl FnMut(&str) -> Result<String>) -> Result<String> {
         let first = ask(&format!("{prompt}\n{OFFER}"))?;
         let v = strict_json::parse(first.as_bytes()).context("Invalid worker output")?;
         if v.get("questions").is_none() {

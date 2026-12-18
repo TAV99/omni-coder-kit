@@ -114,6 +114,11 @@ fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
     if cause == crate::usage::LIMIT && failures.values().any(|v| v == "worker_context_limit") {
         return Some("worker_context_limit");
     }
+    for (code, message) in crate::worker::providers::FAILURES {
+        if cause == message && failures.values().any(|v| v == code) {
+            return Some(code);
+        }
+    }
     if cause == "Worker recovery budget exhausted" {
         return Some("recovery_exhausted");
     }

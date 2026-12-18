@@ -11,9 +11,13 @@ impl Graph {
         // A local hard limit needs a new reviewed policy, even if a
         // sibling could otherwise retry its provider after a quota reset.
         if r.interactive.is_some_and(|ui| ui.manual_recovery)
-            || failed
-                .values()
-                .any(|v| v == "worker_context_limit" || v == "workspace_failed")
+            || failed.values().any(|v| {
+                v == "worker_context_limit"
+                    || v == "workspace_failed"
+                    || crate::worker::providers::FAILURES
+                        .iter()
+                        .any(|(code, _)| v == code)
+            })
         {
             return Ok(());
         }
