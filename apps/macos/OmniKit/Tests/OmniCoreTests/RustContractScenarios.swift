@@ -384,9 +384,10 @@ final class P15Fixture: @unchecked Sendable {
         guard p.terminationStatus == 0 else { throw IPCError.invalidRequest }
     }
 
-    func launch() async throws -> RustCoreClient {
+    /// `binary` replaces the Core under test, e.g. an older release for compatibility checks.
+    func launch(binary: URL? = nil) async throws -> RustCoreClient {
         let p = Process()
-        p.executableURL = root.appendingPathComponent("target/debug/omni-core")
+        p.executableURL = binary ?? root.appendingPathComponent("target/debug/omni-core")
         p.arguments = ["serve"]
         p.currentDirectoryURL = home
         p.environment = ["HOME": home.path, "OMNI_NATIVE_HOME": state.path,

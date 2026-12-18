@@ -23,16 +23,17 @@ struct ExecutionUsageSection: View {
             Text("Mức dùng của các CLI").bold()
             if let code = refusal, let text = ExecutionText.failure(code) {
                 if explainsLimit {
-                    Label(text, systemImage: code == "worker_context_limit" ? "ruler" : "hand.raised")
+                    Label(text, systemImage: Self.symbol(code))
                         .font(.callout).foregroundStyle(Tone.attention.text)
                 }
                 if offersNewRun {
-                    Button(code == "worker_context_limit" ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") {
+                    Button(WorkerText.limitRefusals.contains(code) ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") {
                         model.requestRepeatedRun()
                     }
                 }
             }
             if let report {
+                budget(report)
                 content(report)
             } else {
                 Text("Core đếm byte vào và ra của từng lượt gọi CLI trong run này. Đọc không gọi nhà cung cấp nào.")
@@ -63,7 +64,7 @@ struct ExecutionUsageSection: View {
             LabeledContent("Lượt gọi", value: "\(t.calls)" + (t.errors > 0 ? " · \(t.errors) lỗi" : ""))
             if t.blocked > 0 {
                 LabeledContent("Bị chặn trước khi gửi", value: "\(t.blocked)")
-                    .help("Core từ chối gửi vì vượt giới hạn đầu vào worker. Không tính vào lượt gọi.")
+                    .help("Core từ chối gửi vì vượt giới hạn đầu vào worker hoặc hết lượt gọi của run. Không tính vào lượt gọi.")
             }
             LabeledContent("Ước lượng vào", value: "≈ \(t.estimatedInputTokens) token · \(ExecutionText.bytes(t.inputBytes))")
             LabeledContent("Ước lượng ra", value: "≈ \(t.estimatedOutputTokens) token · \(ExecutionText.bytes(t.outputBytes))")
@@ -82,6 +83,40 @@ struct ExecutionUsageSection: View {
             Text("Ước tính bằng số byte UTF-8 chia 4, làm tròn lên mỗi lượt gọi. Không phải số token tính phí, không cho biết hạn mức còn lại. Lượt bị ngắt trước khi ghi, route bị bỏ qua và checkpoint dùng lại không có số liệu.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
         }
+    }
+
+    static func symbol(_ code: String) -> String {
+        switch code {
+        case "worker_context_limit": "ruler"
+        case "run_call_limit", "auto_retry_limit": "number.circle"
+        default: "hand.raised"
+        }
+    }
+
+    /// Core's own reservation counters beside the reviewed limits. Never derived from calls or events.
+    @ViewBuilder
+    private func budget(_ report: CoreIPC.ExecutionReport) -> some View {
+        let limits = report.executionPolicy?.runBudget ?? model.desktop?.executionPolicy?.runBudget
+        if report.runBudget != nil || report.runBudgetMalformed || limits != nil {
+            Text(RunBudgetText.title).font(.callout).bold().padding(.top, Metrics.xs)
+            ForEach(Self.budgetRows(report, limits: limits), id: \.0) { row in
+                LabeledContent(row.0, value: row.1).font(.callout).monospacedDigit()
+            }
+            Text("Số đã giữ chỗ do Core ghi, gồm cả lượt đang chạy hoặc bị ngắt, nên có thể lớn hơn số lượt đã xong. Còn 0 là hợp lệ.")
+                .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    static func budgetRows(_ report: CoreIPC.ExecutionReport, limits: CoreIPC.RunBudget?) -> [(String, String)] {
+        guard let used = report.runBudget else {
+            let why = report.runBudgetMalformed ? "Core gửi số liệu không đọc được; chưa biết" : "chưa biết"
+            return [(RunBudgetText.callsLabel, limits.map { "giới hạn \($0.maxCalls) · \(why)" } ?? why),
+                    (RunBudgetText.retriesLabel, limits.map { "giới hạn \($0.maxAutoRetries) · \(why)" } ?? why)]
+        }
+        let calls = limits.map { " / \($0.maxCalls)" } ?? ""
+        let retries = limits.map { " / \($0.maxAutoRetries)" } ?? ""
+        return [(RunBudgetText.callsLabel, "đã giữ \(used.callsReserved)\(calls) · còn \(used.remainingCalls)"),
+                (RunBudgetText.retriesLabel, "đã dùng \(used.autoRetriesReserved)\(retries) · còn \(used.remainingAutoRetries)")]
     }
 
     /// W6: which calls Core shortened. The totals above already reflect it, so nothing is added here.

@@ -616,6 +616,12 @@ public final class DiscoverySession {
     @discardableResult
     public func retryStartPlan() async -> Int64? {
         guard case .designStartPlan = outstanding?.payload else { return nil }
+        // The replay keeps the original key and digest. A connection that lost run budget support since
+        // then gets nothing, so a budgeted assembly can never start there without its limits.
+        if let budget = snapshot?.assembly?.executionPolicy?.runBudget, !client.workerSupport.runBudget {
+            problem = RunBudgetText.unsupported + " Giới hạn đang giữ: \(budget.maxCalls) lượt gọi, \(budget.maxAutoRetries) lần tự thử lại."
+            return nil
+        }
         lastStartedRunID = nil
         guard await retryOutstanding() else { return nil }
         return lastStartedRunID ?? snapshot?.runId

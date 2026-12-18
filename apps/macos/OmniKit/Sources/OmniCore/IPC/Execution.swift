@@ -66,17 +66,20 @@ extension CoreIPC {
         public var workerTools: WorkerTools?
         /// W7: private artifacts. Only true is ever sent; false keeps inline checkpoints.
         public var workerArtifacts: Bool?
+        /// Run budget: one allowance of model calls and automatic retries for the whole run. Nil is
+        /// omitted (legacy behavior). An explicit null or malformed object is kept in `unrecognized`.
+        public var runBudget: RunBudget?
         /// Field names, or `name=value` for an unknown order or context, that this build cannot
         /// represent. Kept for explanation only and never encoded.
         public internal(set) var unrecognized: [String] = []
 
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case order, maxParallel, providerLimits, workerContext, maxWorkerBytes, workspace, workerTools, workerArtifacts
+            case order, maxParallel, providerLimits, workerContext, maxWorkerBytes, workspace, workerTools, workerArtifacts, runBudget
         }
 
         public init(order: Order? = nil, maxParallel: Int? = nil, providerLimits: [String: Int]? = nil,
                     workerContext: WorkerContext? = nil, maxWorkerBytes: Int? = nil, workspace: Workspace? = nil,
-                    workerTools: WorkerTools? = nil, workerArtifacts: Bool? = nil) {
+                    workerTools: WorkerTools? = nil, workerArtifacts: Bool? = nil, runBudget: RunBudget? = nil) {
             self.order = order
             self.maxParallel = maxParallel
             self.providerLimits = providerLimits
@@ -85,6 +88,7 @@ extension CoreIPC {
             self.workspace = workspace
             self.workerTools = workerTools
             self.workerArtifacts = workerArtifacts
+            self.runBudget = runBudget
         }
 
         public init(from decoder: Decoder) throws {
@@ -104,6 +108,16 @@ extension CoreIPC {
             workspace = try container.decodeIfPresent(Workspace.self, forKey: .workspace)
             workerTools = try container.decodeIfPresent(WorkerTools.self, forKey: .workerTools)
             workerArtifacts = try container.decodeIfPresent(Bool.self, forKey: .workerArtifacts)
+            // Strict but never fatal: the run stays readable and the raw value stays visible, while
+            // `isRepresentable` blocks every approval, retry or resubmission of it.
+            if container.contains(.runBudget) {
+                if let budget = try? container.decode(RunBudget.self, forKey: .runBudget) {
+                    runBudget = budget
+                } else {
+                    let raw = (try? container.decode(LooseJSON.self, forKey: .runBudget))?.description ?? "?"
+                    extra.append("run_budget=" + raw)
+                }
+            }
             unrecognized = extra.sorted()
         }
 
@@ -126,6 +140,7 @@ extension CoreIPC {
                 items += tools.unrecognized.map { "worker_tools.\($0)" }
                 items += tools.versions.keys.filter { Runtime(rawValue: $0) == nil }.sorted().map { "phiên bản cho CLI \"\($0)\"" }
             }
+            if let budget = runBudget { items += budget.unrecognized.map { "run_budget.\($0)" } }
             return items
         }
 
@@ -141,6 +156,7 @@ extension CoreIPC {
                 && (!isIsolated || workerContext == .task)
                 && (workerTools.map { isIsolated && $0.isValid } ?? true)
                 && (!usesArtifacts || workerTools != nil)
+                && (runBudget?.isValid ?? true)
         }
 
         /// The exact value sent: an empty provider map, the default snapshot mode and a false artifact flag are dropped.
@@ -238,9 +254,37 @@ extension CoreIPC {
         public let byRole, byProvider: [String: UsageTotals]
         public let reusedTasks: Int
         public let attempts: [UsageAttempt]
+        /// Core's reservation counters, only for a budgeted run. Nil means unknown, never zero.
+        public let runBudget: RunBudgetUsage?
+        /// The report carried budget counters this build could not read or that were inconsistent.
+        public let runBudgetMalformed: Bool
 
         enum CodingKeys: String, CodingKey {
-            case id, enabled, executionPolicy, estimator, totals, byRole, byProvider, reusedTasks, attempts
+            case id, enabled, executionPolicy, estimator, totals, byRole, byProvider, reusedTasks, attempts, runBudget
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(Int64.self, forKey: .id)
+            enabled = try c.decode(Bool.self, forKey: .enabled)
+            let policy = try c.decodeIfPresent(ExecutionPolicy.self, forKey: .executionPolicy)
+            executionPolicy = policy
+            estimator = try c.decode(String.self, forKey: .estimator)
+            totals = try c.decode(UsageTotals.self, forKey: .totals)
+            byRole = try c.decode([String: UsageTotals].self, forKey: .byRole)
+            byProvider = try c.decode([String: UsageTotals].self, forKey: .byProvider)
+            reusedTasks = try c.decode(Int.self, forKey: .reusedTasks)
+            attempts = try c.decode([UsageAttempt].self, forKey: .attempts)
+            // A bad budget object never hides the rest of the report.
+            if c.contains(.runBudget), (try? c.decodeNil(forKey: .runBudget)) == false {
+                let usage = try? c.decode(RunBudgetUsage.self, forKey: .runBudget)
+                let fits = usage.map { u in u.isCoherent && (policy?.runBudget.map(u.matches) ?? true) } ?? false
+                runBudget = fits ? usage : nil
+                runBudgetMalformed = !fits
+            } else {
+                runBudget = nil
+                runBudgetMalformed = c.contains(.runBudget)
+            }
         }
 
         /// Task totals from the attempts. The decoder's key strategy would rewrite task IDs used as
@@ -353,7 +397,7 @@ public enum ExecutionText {
             "Core đã dừng trước khi run này xong. Xem hoạt động rồi chạy lại hoặc khôi phục; app không tự chạy lại."
         case "workspace_failed":
             "Core không chuẩn bị hoặc không xác minh được không gian riêng của một tác vụ (worktree Git hoặc bản cô lập). Đây không phải lỗi hạn mức hay đăng nhập. Kiểm tra Git của hệ thống và dung lượng thư mục tạm, rồi tạo run mới để duyệt lại."
-        default: WorkerText.failure(code)
+        default: WorkerText.failure(code) ?? RunBudgetText.failure(code)
         }
     }
 
@@ -362,7 +406,7 @@ public enum ExecutionText {
         switch code {
         case "worker_context_limit": "Vượt giới hạn đầu vào"
         case "workspace_failed": "Không gian tác vụ lỗi"
-        default: WorkerText.reason(code)
+        default: WorkerText.reason(code) ?? RunBudgetText.reason(code)
         }
     }
 
