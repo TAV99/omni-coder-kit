@@ -123,6 +123,11 @@ enum RPC {
 }
 
 extension IPCError: LocalizedError {
+    /// Core's fixed English replies that a person can meet from the desktop. Other replies stay verbatim.
+    static let remoteText = [
+        "Run is not active": "Run này không còn chạy, nên không thể tạm dừng, tiếp tục hay hủy.",
+    ]
+
     public var errorDescription: String? {
         switch self {
         case .unsafeHome: "Thư mục Core không an toàn hoặc chưa tồn tại. Kiểm tra OMNI_NATIVE_HOME và chạy omni-core up."
@@ -131,7 +136,7 @@ extension IPCError: LocalizedError {
         case .cliOnly: "Ứng dụng chỉ dùng CLI."
         case .incompatibleProtocol, .unsupported: "Phiên bản Core chưa hỗ trợ thao tác này."
         case .transport(let code): "Không kết nối được Core (\(code)). Kiểm tra omni-core health."
-        case .remote(_, let message): message
+        case .remote(_, let message): Self.remoteText[message] ?? message
         case .workerPolicy(let reason): reason
         }
     }

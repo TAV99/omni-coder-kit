@@ -66,3 +66,11 @@ import Testing
         #expect(width <= DiscoveryLayoutTests.narrowDetail, "policy editor needs \(width) pt")
     }
 }
+
+/// Regression from the I4C screen check: limit pickers and pin checkboxes in one section need distinct identities.
+@Suite struct WorkerPolicyRowIdentityTests {
+    @Test func limitAndPinRowsNeverShareAnIdentity() {
+        let ids = Runtime.allCases.map(\.limitRowID) + Runtime.allCases.map(\.pinRowID)
+        #expect(Set(ids).count == ids.count)
+    }
+}

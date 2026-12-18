@@ -349,6 +349,8 @@ public enum ExecutionText {
         switch code {
         case "worker_context_limit":
             "Đầu vào của worker vượt giới hạn byte bạn đã duyệt. Core từ chối gửi, không phải lỗi hạn mức hay đăng nhập. Sửa giới hạn hoặc phạm vi rồi tạo run mới để duyệt lại; app không tự nâng giới hạn."
+        case "service_interrupted":
+            "Core đã dừng trước khi run này xong. Xem hoạt động rồi chạy lại hoặc khôi phục; app không tự chạy lại."
         case "workspace_failed":
             "Core không chuẩn bị hoặc không xác minh được không gian riêng của một tác vụ (worktree Git hoặc bản cô lập). Đây không phải lỗi hạn mức hay đăng nhập. Kiểm tra Git của hệ thống và dung lượng thư mục tạm, rồi tạo run mới để duyệt lại."
         default: WorkerText.failure(code)
