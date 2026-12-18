@@ -158,7 +158,7 @@ impl Prepared {
             let path = &change.path;
             ensure!(paths.remove(path), FAILURE);
             let before = if let Some(old) = data["source"].get(path) {
-                let original = workspace::original(&tree, path)?;
+                let original = workspace::verified_source(&tree, path)?;
                 ensure!(old == &original, FAILURE);
                 fs::remove_file(tree.join(path))?;
                 hash(original)
@@ -189,7 +189,12 @@ impl Prepared {
         for file in &files {
             let blob = format!("{result_tree}:{}", file.path);
             ensure!(
-                hash(git(&tree, &["cat-file", "blob", &blob], cancel)?) == file.after,
+                hash(workspace::verified_source(&tree, &file.path)?) == file.after
+                    && git(
+                        &tree,
+                        &["hash-object", "--no-filters", "--", &file.path],
+                        cancel
+                    )? == git(&tree, &["rev-parse", "--verify", &blob], cancel)?,
                 FAILURE
             );
         }
@@ -307,7 +312,7 @@ mod tests {
         let t = task(&["x.js", "lib/new.js"]);
         let snapshot=json!({"source":{"x.js":"unchanged","private.js":"outside"},"create_files":["lib/new.js","extra.js"]}).to_string();
         let mut out=TaskOutput::parse(&json!({"summary":"ok","files":[
-            {"path":"x.js","content":"unchanged"},{"path":"lib/new.js","content":"first\nsecond\n"}]}).to_string(),&t)?;
+            {"path":"x.js","content":"unchanged"},{"path":"lib/new.js","content":"first\nsecond\n"}]}).to_string(),&t,false)?;
         let proof = stage(&snapshot, &t, &out, false, &cancel)?;
         assert_eq!(proof.files.len(), 2);
         assert_eq!(proof.files[0].kind, "unchanged");

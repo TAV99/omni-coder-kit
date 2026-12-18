@@ -5,7 +5,7 @@ pub(crate) mod shipping;
 use crate::{
     client::private_dir,
     store::{self, Job},
-    workspace::{ABSENT, Files, absent, hash, original},
+    workspace::{ABSENT, Files, absent, hash, verified_source as original},
 };
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};

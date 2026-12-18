@@ -578,18 +578,23 @@ impl Replay {
                 }
                 let summary = value["summary"].as_str().context("Missing task handoff")?;
                 ensure!(!summary.trim().is_empty(), "Empty task handoff");
+                let artifacts = self.policy.as_ref().is_some_and(|p| p.worker_artifacts);
+                let unavailable = artifacts && value.get("artifact") == Some(&Value::Null);
                 let staged =
                     !task.writes.is_empty() && self.policy.as_ref().is_some_and(Policy::worktrees);
                 ensure!(
                     value.get("workspace").is_some() == staged
                         && value.get("workspace_digest").is_some() == staged
-                        && (!staged || value.get("checkpoint").is_some()),
+                        && (!staged || unavailable || value.get("checkpoint").is_some()),
                     WORKSPACE_FAILURE
                 );
                 if let Some(saved) = value.get("checkpoint") {
                     let checkpoint: Checkpoint = serde_json::from_value(saved.clone())?;
-                    let output =
-                        TaskOutput::parse(&serde_json::to_string(&checkpoint.output)?, task)?;
+                    let output = TaskOutput::parse(
+                        &serde_json::to_string(&checkpoint.output)?,
+                        task,
+                        artifacts,
+                    )?;
                     ensure!(
                         checkpoint.key.len() == 64
                             && output.summary == summary
@@ -640,7 +645,14 @@ impl Replay {
                     }
                     graph.checkpoints.insert(id.into(), checkpoint);
                 } else {
-                    ensure!(!self.reused.contains_key(id), "Missing reused output");
+                    ensure!(
+                        unavailable || !self.reused.contains_key(id),
+                        "Missing reused output"
+                    );
+                    if unavailable {
+                        self.restored.remove(id);
+                        self.previous.remove(id);
+                    }
                 }
                 self.handoffs.insert(id.into(), summary.into());
                 "completed"
@@ -668,7 +680,7 @@ impl Replay {
         {
             return None;
         }
-        Some(Self::reset_for_child(graph))
+        Some(Self::reset_for_child(graph, self.policy.as_ref()))
     }
 
     // A second crash can interrupt the first wave before a restored output
@@ -710,10 +722,26 @@ impl Replay {
                 graph.checkpoints.entry(id).or_insert(saved);
             }
         }
-        Some(Self::reset_for_child(graph))
+        Some(Self::reset_for_child(graph, self.policy.as_ref()))
     }
 
-    fn reset_for_child(mut graph: Graph) -> Box<Graph> {
+    fn reset_for_child(mut graph: Graph, policy: Option<&Policy>) -> Box<Graph> {
+        // Advertise only a closed set of reusable tasks. Descendants of
+        // missing receipts must not inherit handoffs from the interrupted run.
+        if policy.is_some_and(|p| p.worker_artifacts) {
+            let missing = graph
+                .tasks
+                .iter()
+                .filter(|t| !graph.checkpoints.contains_key(&t.id))
+                .map(|t| t.id.clone())
+                .collect::<Vec<_>>();
+            if !missing.is_empty() {
+                match graph.invalidated(&missing) {
+                    Ok(ids) => graph.checkpoints.retain(|id, _| !ids.contains(id)),
+                    Err(_) => graph.checkpoints.clear(),
+                }
+            }
+        }
         // An explicit retry is a new run. No quota assumptions or retry
         // counters cross the boundary. Revalidate every saved input on use.
         graph

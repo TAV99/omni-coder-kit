@@ -26,6 +26,8 @@ pub(crate) struct Policy {
     pub(crate) max_worker_bytes: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) worker_tools: Option<crate::worker::providers::Policy>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) worker_artifacts: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +83,10 @@ impl Policy {
             self.max_worker_bytes
                 .is_none_or(|n| (1024..=crate::memory::CEILING).contains(&n)),
             "Worker byte limit must be 1024–262144"
+        );
+        ensure!(
+            !self.worker_artifacts || self.worker_tools.is_some(),
+            "Private artifacts require worker tools"
         );
         if let Some(tools) = &self.worker_tools {
             ensure!(

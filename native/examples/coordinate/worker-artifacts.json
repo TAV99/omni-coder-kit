@@ -1,0 +1,16 @@
+{
+  "workspace": "isolated",
+  "worker_context": "task",
+  "max_parallel": 2,
+  "max_worker_bytes": 65536,
+  "worker_tools": {
+    "versions": {
+      "codex": "offline 1.0",
+      "claude": "offline 1.0",
+      "agy": "offline 1.0"
+    },
+    "max_calls": 4,
+    "timeout_seconds": 10
+  },
+  "worker_artifacts": true
+}

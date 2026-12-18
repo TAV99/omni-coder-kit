@@ -181,6 +181,10 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
                 .iter()
                 .map(|f| (f.path.clone(), f.content.clone()))
                 .collect();
+            if let Some(anchors) = &checkpoint.output.anchors {
+                view.verify_anchors(anchors, &files)
+                    .context(WORKSPACE_FAILURE)?;
+            }
             let digest = view.import(&files).context(WORKSPACE_FAILURE)?;
             let mut evidence = git
                 .finish(&checkpoint.output, reused, r.cancel)

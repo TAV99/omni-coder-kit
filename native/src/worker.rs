@@ -13,15 +13,16 @@ use std::{
     path::Path,
 };
 
+pub(crate) mod artifacts;
 pub(crate) mod budget;
 pub(crate) mod isolation;
 mod navigation;
-mod patch;
+pub(crate) mod patch;
 pub(crate) mod providers;
 use navigation::{Kind, Query};
 
-const FILE_BYTES: usize = 4 * 1024 * 1024;
-const TOTAL_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const FILE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const TOTAL_BYTES: usize = 16 * 1024 * 1024;
 const REQUEST_BYTES: usize = 64 * 1024;
 const RESPONSE_BYTES: usize = 128 * 1024;
 

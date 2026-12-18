@@ -70,6 +70,7 @@ static int structural(const char *prompt,const char *exe) {
 #ifdef P15
 #include "p15.h"
 #include "w5.h"
+#include "w7.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -89,6 +90,17 @@ int main(int argc, char **argv) {
         reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}]}",1);
         return 0;
     }
+    if(strstr(prompt,"w5-w7-dep") && strstr(prompt,"Design the dependency graph")){
+        reply("{\"tasks\":[{\"id\":\"a\",\"worker\":\"Backend\",\"task\":\"first\",\"depends_on\":[],\"writes\":[\"a.js\"]},"
+              "{\"id\":\"b\",\"worker\":\"Frontend\",\"task\":\"second\",\"depends_on\":[\"a\"],\"writes\":[\"b.js\"]}]}",1);
+        return 0;
+    }
+    if(strstr(prompt,"w5-w7-before") && strstr(prompt,"W5 call 2")) sleep(2);
+    if(strstr(prompt,"w5-w7-hold") || strstr(prompt,"w5-w7-dep")){
+        if(strstr(prompt,"Judge this candidate")) sleep(2);
+    }
+    if(strstr(prompt,"w7-shared") || (strstr(prompt,"w5-w7") && strstr(prompt,"Judge this candidate")))
+        return w7(prompt,strstr(argv[0],"agy")?2:strstr(argv[0],"claude")?0:1);
     if (strstr(prompt,"W5 ") || (strstr(prompt,"w5-") && strstr(prompt,"Judge this candidate"))) return w5(prompt,argc,argv);
     // Leave the real scheduler and recovery budgets untouched. The stub fails
     // both replacement attempts, or holds a named call until cancellation.

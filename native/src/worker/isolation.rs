@@ -221,6 +221,20 @@ impl Workspace {
         Ok(json!({"summary":proposal.summary,"files":files}).to_string())
     }
 
+    pub(crate) fn verify_anchors(&self, anchors: &[patch::Edit], output: &Files) -> Result<()> {
+        if self.base.files.is_empty() {
+            ensure!(anchors.is_empty(), "Unexpected creation anchor");
+            return Ok(());
+        }
+        let actual = self.base.apply(anchors)?;
+        ensure!(
+            actual.len() == self.base.files.len()
+                && actual.iter().all(|(p, t)| output.get(p) == Some(t)),
+            "Worker patch differs from submission"
+        );
+        Ok(())
+    }
+
     pub(crate) fn import(self, output: &Files) -> Result<String> {
         ensure!(
             output.len() == self.targets.len() && output.keys().all(|k| self.targets.contains(k)),

@@ -94,7 +94,7 @@ struct Proposal {
 }
 
 impl isolation::Workspace {
-    fn finish(&self, mut value: Value) -> Result<String> {
+    fn finish(&self, mut value: Value, retain: bool) -> Result<String> {
         value.as_object_mut().context(DENIED)?.remove("op");
         let p: Proposal = serde_json::from_value(value)?;
         self.base.verify(&p.snapshot)?;
@@ -118,7 +118,11 @@ impl isolation::Workspace {
             .into_iter()
             .map(|(path, content)| json!({"path":path,"content":content}))
             .collect();
-        Ok(json!({"summary":p.summary,"files":files}).to_string())
+        let mut output = json!({"summary":p.summary,"files":files});
+        if retain {
+            output["anchors"] = json!(p.edits);
+        }
+        Ok(output.to_string())
     }
 }
 
@@ -127,15 +131,17 @@ impl isolation::Workspace {
 pub(crate) struct Session {
     allow_questions: bool,
     limit: usize,
+    retain: bool,
     calls: usize,
     history: Vec<Value>,
 }
 
 impl Session {
-    pub(crate) fn new(allow_questions: bool, limit: usize) -> Self {
+    pub(crate) fn new(allow_questions: bool, limit: usize, retain: bool) -> Self {
         Self {
             limit,
             allow_questions,
+            retain,
             ..Self::default()
         }
     }
@@ -170,7 +176,7 @@ impl Session {
             if self.calls == 1 {
                 ensure!(frame == json!({"op":"list"}), UNAVAILABLE);
             } else if frame["op"] == "patch" {
-                return workspace.finish(frame).map_err(|_| fail());
+                return workspace.finish(frame, self.retain).map_err(|_| fail());
             } else if frame.get("questions").is_some() {
                 ensure!(
                     frame.as_object().is_some_and(|m| m.len() == 1) && self.allow_questions,
@@ -216,9 +222,9 @@ mod tests {
         ] {
             let mut bad = proposal.clone();
             bad["creates"] = invalid;
-            assert!(view.finish(bad).is_err());
+            assert!(view.finish(bad, false).is_err());
         }
-        let result: Value = serde_json::from_str(&view.finish(proposal).unwrap()).unwrap();
+        let result: Value = serde_json::from_str(&view.finish(proposal, false).unwrap()).unwrap();
         assert_eq!(
             result["files"],
             json!([{"path":"a.js","content":"after"},{"path":"b.js","content":"new"}])

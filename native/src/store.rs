@@ -1,5 +1,5 @@
 //! The UI never opens the database. Core serializes mutations and event appends.
-use crate::{Agent, label, validate_team, workspace};
+use crate::{Agent, label, validate_team, worker::artifacts, workspace};
 mod activity;
 mod agents;
 mod conversation;
@@ -194,13 +194,19 @@ pub(crate) fn reviewed_output(
     let mut build_digest = None;
     let mut expected_phase = "cook";
     let mut stmt =
-        tx.prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
+        tx.prepare("SELECT phase,agent,kind,message,seq FROM events WHERE run_id=?1 ORDER BY seq")?;
     let mut rows = stmt.query([id])?;
     while let Some(row) = rows.next()? {
         let phase: String = row.get(0)?;
         let agent: String = row.get(1)?;
         let kind: String = row.get(2)?;
         let message: String = row.get(3)?;
+        let message =
+            if artifacts::enabled(&job) && matches!(kind.as_str(), "proposal" | "task_completed") {
+                artifacts::load(tx, row.get(4)?, &message, false)?
+            } else {
+                message
+            };
         routes.record(&job.team, &agent, &kind, &message)?;
         if kind.starts_with("tool_")
             || job.local_tools
@@ -339,7 +345,8 @@ pub(crate) fn reviewed_output(
                             "Missing matching build evidence"
                         );
                     }
-                    changes = workspace::edits(&job.team, &proposals)?;
+                    changes =
+                        workspace::edits_for(&job.team, &proposals, artifacts::enabled(&job))?;
                     if job.coordinated {
                         graph.verify(&changes)?;
                     }
@@ -395,7 +402,12 @@ pub(crate) fn reviewed_output(
             task = effective.assignment(&name);
         }
         let text = proposals.get(&name).context("Missing worker output")?;
-        parts.push(format!("## {name} — {task}\n{text}"));
+        let result = if artifacts::enabled(&job) {
+            artifacts::receipt(text).to_string()
+        } else {
+            text.clone()
+        };
+        parts.push(format!("## {name} — {task}\n{result}"));
     }
     parts.push(format!("## Review by {reviewer}\n{notes}"));
     Ok((parts.join("\n\n"), proof, changes))
@@ -430,6 +442,7 @@ impl Store {
             memory::migrate(&tx)?;
         }
         discovery::migrate(&tx)?;
+        artifacts::migrate(&tx)?;
         tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','interrupted',?1 FROM runs WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
         tx.execute("UPDATE runs SET status='interrupted', error=?1,finished=unixepoch() WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
         if version < 3 {
@@ -677,7 +690,6 @@ impl Store {
         kind: &str,
         message: &str,
     ) -> Result<()> {
-        ensure!(message.len() <= MAX_EVENT_BYTES, "Event too large");
         let tx = self.0.transaction()?;
         ensure!(
             tx.execute(
@@ -686,10 +698,7 @@ impl Store {
             )? == 1,
             "Run no longer active"
         );
-        tx.execute(
-            "INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,?2,?3,?4,?5)",
-            (id, phase, agent, kind, message),
-        )?;
+        artifacts::publish(&tx, id, phase, agent, kind, message)?;
         tx.commit()?;
         Ok(())
     }
@@ -894,23 +903,37 @@ impl Store {
         Ok(self.replay(id, &job.team)?.view(id, &status))
     }
     fn replay(&self, id: i64, team: &[Agent]) -> Result<crate::graph::Replay> {
+        self.replay_mode(id, team, false)
+    }
+    fn replay_mode(
+        &self,
+        id: i64,
+        team: &[Agent],
+        recovering: bool,
+    ) -> Result<crate::graph::Replay> {
         let raw: String = self
             .0
             .query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))?;
         let job: Job = serde_json::from_str(&raw)?;
+        let external = artifacts::enabled(&job);
         let mut graph =
             crate::graph::Replay::for_job(id, job.structural_replans, job.execution_policy);
-        let mut stmt = self
-            .0
-            .prepare("SELECT phase,agent,kind,message FROM events WHERE run_id=?1 ORDER BY seq")?;
+        let mut stmt = self.0.prepare(
+            "SELECT phase,agent,kind,message,seq FROM events WHERE run_id=?1 ORDER BY seq",
+        )?;
         let mut rows = stmt.query([id])?;
         while let Some(row) = rows.next()? {
+            let kind: String = row.get(2)?;
+            let mut text: String = row.get(3)?;
+            if external && kind == "task_completed" {
+                text = artifacts::load(&self.0, row.get(4)?, &text, recovering)?;
+            }
             graph.record(
                 team,
                 &row.get::<_, String>(0)?,
                 &row.get::<_, String>(1)?,
-                &row.get::<_, String>(2)?,
-                &row.get::<_, String>(3)?,
+                &kind,
+                &text,
             )?;
         }
         Ok(graph)

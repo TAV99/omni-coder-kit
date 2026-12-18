@@ -10,13 +10,32 @@ pub(super) enum Format {
     Edits,
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Edit {
-    path: String,
-    offset: usize,
-    old: String,
-    new: String,
+pub(crate) struct Edit {
+    pub(crate) path: String,
+    pub(crate) offset: usize,
+    pub(crate) old: String,
+    pub(crate) new: String,
+}
+
+// The two inputs have already been checked against this same frozen base.
+pub(crate) fn combine(path: &str, base: &str, edits: &[Edit]) -> Result<String> {
+    let files = BTreeMap::from([(
+        path.to_owned(),
+        Source {
+            text: base.to_owned(),
+            digest: hash(base),
+            edit: true,
+        },
+    )]);
+    Snapshot {
+        files,
+        digest: String::new(),
+    }
+    .apply(edits)?
+    .remove(path)
+    .context("Missing merged result")
 }
 
 impl Snapshot {

@@ -179,7 +179,15 @@ pub fn absent(root: &Path, name: &str) -> Result<bool> {
     Ok(false)
 }
 
+#[cfg(test)]
 pub fn inputs(project: &Path, a: &Agent) -> Result<String> {
+    inputs_for(project, a, None)
+}
+pub(crate) fn inputs_for(
+    project: &Path,
+    a: &Agent,
+    mut budget: Option<&mut usize>,
+) -> Result<String> {
     if a.permission != "edit" {
         return context::load(project, &a.permission, &a.scope, &a.skills);
     }
@@ -188,7 +196,15 @@ pub fn inputs(project: &Path, a: &Agent) -> Result<String> {
     let mut remaining = 32 * 1024;
     for name in existing(a) {
         let path = context::checked_path(project, Path::new(name))?;
-        input["source"][name] = context::read_text(&path, &mut remaining)?.into();
+        let text = if let Some(total) = budget.as_deref_mut() {
+            let mut limit = (*total).min(crate::worker::FILE_BYTES);
+            let text = context::read_text(&path, &mut limit)?;
+            *total -= text.len();
+            text
+        } else {
+            context::read_text(&path, &mut remaining)?
+        };
+        input["source"][name] = text.into();
     }
     for name in &a.create_files {
         ensure!(absent(project, name)?, "New file already exists: {name}");
@@ -209,7 +225,15 @@ struct Batch {
     files: Vec<Edit>,
 }
 
+#[cfg(test)]
 pub fn edits(team: &[Agent], proposals: &HashMap<String, String>) -> Result<Files> {
+    edits_for(team, proposals, false)
+}
+pub(crate) fn edits_for(
+    team: &[Agent],
+    proposals: &HashMap<String, String>,
+    artifacts: bool,
+) -> Result<Files> {
     let mut changes = Files::new();
     for a in team.iter().filter(|a| a.permission == "edit") {
         let text = proposals.get(&a.name).context("Missing editor output")?;
@@ -222,7 +246,12 @@ pub fn edits(team: &[Agent], proposals: &HashMap<String, String>) -> Result<File
             ensure!(
                 allowed.remove(e.path.as_str())
                     && !e.content.trim().is_empty()
-                    && e.content.len() <= 32768
+                    && e.content.len()
+                        <= if artifacts {
+                            crate::worker::FILE_BYTES
+                        } else {
+                            32768
+                        }
                     && !e.content.contains('\0'),
                 "Invalid edit or scope violation by {}",
                 a.name
@@ -237,6 +266,12 @@ pub fn edits(team: &[Agent], proposals: &HashMap<String, String>) -> Result<File
             changes.insert(e.path, e.content);
         }
         ensure!(allowed.is_empty(), "{} omitted a required file", a.name);
+    }
+    if artifacts {
+        ensure!(
+            changes.values().map(String::len).sum::<usize>() <= crate::worker::TOTAL_BYTES,
+            "Oversized candidate"
+        );
     }
     Ok(changes)
 }
@@ -256,6 +291,14 @@ pub fn check_creation_grants(team: &[Agent], base: &Files) -> Result<()> {
         "Creation evidence does not match the approved scope"
     );
     Ok(())
+}
+
+// Only use this for files that must also match frozen bytes or a receipt.
+pub(crate) fn verified_source(project: &Path, name: &str) -> Result<String> {
+    ensure!(valid_name(name), "Unsupported workspace path");
+    let path = context::checked_path(project, Path::new(name))?;
+    let mut limit = crate::worker::FILE_BYTES;
+    context::read_text(&path, &mut limit)
 }
 
 pub fn original(project: &Path, name: &str) -> Result<String> {
@@ -446,7 +489,7 @@ impl Workspace {
         };
         for (name, text) in &candidate {
             ensure!(
-                &original(&root, name)? == text,
+                &verified_source(&root, name)? == text,
                 "Test changed the workspace"
             );
         }

@@ -1,5 +1,17 @@
 # Omni Native Core handoff · 2026-12-18
 
+## W7 · Multi-agent merge and recovery
+
+**2026-12-18 · codex/worker-workspace · base 2ba3085d.** W6 was committed after both normal and loaded Node suites each reported 3,425 passes, 12 skips and zero failures or cancellations. These suites cover W6. The W7 work stays in this worktree. Keep the frozen P5B handoff and SwiftUI branch separate.
+
+Read the [W7 plan and evidence](plans/workers/W7-merge.md), [storage and rollback guide](WORKER-ARTIFACTS.md) and [offline policy example](examples/coordinate/worker-artifacts.json). Use a separate private home with a compatible Core. The flag defaults to false. W7 requires isolated task context and worker tools. No RPC advertises this policy. Older builds should use the pre-W7 home.
+
+The focused offline suite passed seven cases. A pair of UTF-8 inputs above 200 KiB stayed out of the bounded event stream. Core merged disjoint same-line edits in either order and refused an out-of-range resolution or a copy of one side. A failed artifact insert left no completion. Recovery dropped invalid receipts and descendants, preserved independent tasks and required fresh review. The 64 KiB event limit, 192 KiB graph evidence limit and 4 MiB IPC reply limit remain in force.
+
+The final single-threaded offline release run passed 330 tests, including 115 E2E cases, with eight opt-in exclusions and zero failures. Release Clippy across all features and targets, formatting, 20 Python support tests and the Graphify regression passed. Local release Core SHA-256 `12761d3a7d82ad4c75cc61a4f680ce6785e78b01e215be9b5582826d1a05a1c1`. All 12 frozen P5B checksums matched. Graphify still reports a partial Swift extraction in `WorkspaceModel.swift` near line 204.
+
+Next is [W8 large project acceptance](plans/workers/W8-e2e.md) after pinning a W7 revision. Measure replay cost, memory and disk growth on larger inputs and the disposable project export. Desktop and live provider checks are separate.
+
 ## W6 · Adaptive worker context
 
 **2026-12-18 · codex/worker-workspace · base 062bcef1.** W5 was committed after both Node suites passed 3,425 tests with 12 skips and no failures. These Node runs cover W5. Keep the P5B pair and the UI worktree separate.
@@ -10,7 +22,7 @@ The [W6 plan and offline measurements](plans/workers/W6-context.md) record three
 
 The single-threaded offline release suite passed 323 tests, including 108 E2E cases, with eight opt-in exclusions and zero failures. Release Clippy across all features and targets, formatting, 20 Python support tests and the Graphify regression passed. Local release Core SHA-256 `99067a02d5220473428317ebd2a9c830315777f1a9467abf3c82860c0e7abb94`. All 12 checksums for the P5B handoff matched.
 
-Next is [W7 merge and recovery](plans/workers/W7-merge.md). Review private artifact retention and migration before changing checkpoints. The coordinated editor source budget remains 32 KiB, and the existing merge, journal, review and delivery limits still apply.
+At the W6 checkpoint, coordinated editor inputs were still limited to 32 KiB. [W7 merge and recovery](plans/workers/W7-merge.md) adds a separate opt-in path.
 
 ## W5 · Native CLI worker operations
 

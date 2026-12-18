@@ -767,3 +767,6 @@ mod worker_providers;
 
 #[path = "e2e/worker_budget.rs"]
 mod worker_budget;
+
+#[path = "e2e/worker_merge.rs"]
+mod worker_merge;

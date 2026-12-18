@@ -477,7 +477,14 @@ impl Store {
                 let message: String = r.get(4)?;
                 routes.record(&job.team, &actor, &kind, &message)?;
                 if job.coordinated {
-                    graph.record(&job.team, &phase, &actor, &kind, &message)?;
+                    let hydrated;
+                    let body = if artifacts::enabled(&job) && kind == "task_completed" {
+                        hydrated = artifacts::load(&tx, seq, &message, false)?;
+                        &hydrated
+                    } else {
+                        &message
+                    };
+                    graph.record(&job.team, &phase, &actor, &kind, body)?;
                 }
                 cards.record(
                     &job,

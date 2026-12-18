@@ -52,6 +52,11 @@ impl Store {
             params![id, seq],
             |row| row.get(0),
         )?;
+        let raw = if artifacts::enabled(&job) {
+            artifacts::load(&self.0, seq, &raw, false)?
+        } else {
+            raw
+        };
         let event: Value = serde_json::from_str(&raw)?;
         let stat = event["workspace"]["files"]
             .as_array()
@@ -67,7 +72,7 @@ impl Store {
             ensure!(workspace::absent(&job.project, path)?, "Task base changed");
             None
         } else {
-            let base = workspace::original(&job.project, path)?;
+            let base = workspace::verified_source(&job.project, path)?;
             ensure!(
                 stat["before"] == workspace::hash(&base),
                 "Task base changed"

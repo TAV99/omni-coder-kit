@@ -42,7 +42,7 @@ Only send `execution_policy.worker_tools` to a known W5 build. Existing method n
 
 Core validates the full proposal before W4 import. Merged tests, independent review and the final human decision still apply. A policy or operation refusal stops automatic reassignment. Transport failures use existing recovery. A replacement receives only the original task grant and starts with a new handshake. An expired sign-in stops the run. A known reset can use the approved quota wait policy.
 
-The coordinated editor source limit remains 32 KiB. [W6 adaptive context](LEAD-EXECUTION.md#w6-adaptive-worker-context) can replace older results with snapshot-bound requests when the next call would exceed budget. W7 owns larger durable artifacts. W5 retains the current full-file checkpoint and delivery representation.
+The default coordinated editor source limit remains 32 KiB. [W6 adaptive context](LEAD-EXECUTION.md#w6-adaptive-worker-context) can replace older results with snapshot-bound requests when the next call would exceed budget. Opt into [W7 private artifacts](WORKER-ARTIFACTS.md) on a compatible build to process larger editor grants. W5 on its own retains full-file checkpoints. The W7 resolver can make a separate dispatch for overlapping changes under the same per-dispatch limits.
 
 ## Offline verification
 

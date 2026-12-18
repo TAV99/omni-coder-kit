@@ -33,12 +33,14 @@ pub(super) fn prepare<'a>(
     test: Option<&str>,
     cancelled: &AtomicBool,
     notes: &[crate::memory::Selection],
+    artifacts: bool,
 ) -> Result<Prepared<'a>> {
+    let mut budget = artifacts.then_some(crate::worker::TOTAL_BYTES);
     let mut inputs = HashMap::new();
     for agent in team {
         active(cancelled)?;
         context::check_text(&agent.instructions)?;
-        let data = workspace::inputs(project, agent)
+        let data = workspace::inputs_for(project, agent, budget.as_mut())
             .map_err(|e| anyhow::anyhow!("{} context: {e}", agent.name))?;
         inputs.insert(agent.name.as_str(), data);
     }
@@ -91,6 +93,7 @@ pub(crate) fn current_digest(job: &Job) -> Result<String> {
         job.test.as_deref(),
         &AtomicBool::new(false),
         &job.lead_notes,
+        crate::worker::artifacts::enabled(job),
     )?
     .digest)
 }

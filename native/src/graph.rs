@@ -190,6 +190,8 @@ impl Graph {
 struct TaskOutput {
     summary: String,
     files: Vec<Change>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchors: Option<Vec<crate::worker::patch::Edit>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -201,20 +203,28 @@ fn valid_content(text: &str) -> Result<()> {
     context::check_edit(text, 32768)
 }
 impl TaskOutput {
-    fn parse(text: &str, t: &Task) -> Result<Self> {
+    fn parse(text: &str, t: &Task, artifacts: bool) -> Result<Self> {
         let out: Self = serde_json::from_str(text).context("Invalid task result JSON")?;
         ensure!(
             !out.summary.trim().is_empty() && out.summary.len() <= 2048,
             "Missing or oversized task handoff"
         );
         context::check_text(&out.summary)?;
+        ensure!(
+            out.anchors.is_some() == (artifacts && !t.writes.is_empty()),
+            "Missing or unexpected worker patch"
+        );
         let mut paths = t.writes.iter().collect::<HashSet<_>>();
         for f in &out.files {
             ensure!(
                 paths.remove(&f.path),
                 "Duplicate or out-of-scope task output"
             );
-            valid_content(&f.content)?;
+            if artifacts {
+                context::check_edit(&f.content, crate::worker::FILE_BYTES)?;
+            } else {
+                valid_content(&f.content)?;
+            }
         }
         ensure!(paths.is_empty(), "Task omitted a required file");
         Ok(out)
@@ -245,6 +255,11 @@ impl Round<'_> {
             .iter()
             .find(|a| a.name == name)
             .expect("validated worker")
+    }
+    fn artifacts(&self) -> bool {
+        self.interactive
+            .and_then(|ui| ui.execution_policy.as_ref())
+            .is_some_and(|p| p.worker_artifacts)
     }
     fn event(&self, agent: &str, kind: &str, value: Value) {
         (self.emit)(self.stage, agent, kind, &value.to_string());
@@ -330,7 +345,7 @@ For existing files you may instead return anchored edits as {"summary":"brief","
             Some(view) => view.normalize(&text).context("Invalid worker output")?,
             None => text,
         };
-        TaskOutput::parse(&text, t).context("Invalid worker output")
+        TaskOutput::parse(&text, t, self.artifacts()).context("Invalid worker output")
     }
 }
 
@@ -549,6 +564,7 @@ mod tests {
                     key: task.id.clone(),
                     output: TaskOutput {
                         summary: task.task.clone(),
+                        anchors: None,
                         files: vec![],
                     },
                 },

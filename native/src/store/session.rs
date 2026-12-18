@@ -94,15 +94,18 @@ impl Store {
                 return Ok(None);
             }
         }
-        Ok(self.replay(parent, &job.team)?.resume().map(|graph| {
-            let mut saved = Resume::default();
-            if questioned.is_empty() {
-                saved.graph = Some(graph);
-            } else {
-                saved.dialogue_retry = Some((graph, questioned));
-            }
-            Box::new(saved)
-        }))
+        Ok(self
+            .replay_mode(parent, &job.team, true)?
+            .resume()
+            .map(|graph| {
+                let mut saved = Resume::default();
+                if questioned.is_empty() {
+                    saved.graph = Some(graph);
+                } else {
+                    saved.dialogue_retry = Some((graph, questioned));
+                }
+                Box::new(saved)
+            }))
     }
 
     fn recovered_child(&self, parent: i64) -> Result<Option<(i64, String)>> {
@@ -255,11 +258,11 @@ impl Store {
         let mut ids = vec![];
         let mut cursor = result.source;
         if result.job.coordinated {
-            let mut graph = self.replay(cursor, &result.job.team)?;
+            let mut graph = self.replay_mode(cursor, &result.job.team, true)?;
             while graph.missing_restores()
                 && let Some(prior) = self.prior_source(cursor)?
             {
-                graph.fill_restores(self.replay(prior, &result.job.team)?)?;
+                graph.fill_restores(self.replay_mode(prior, &result.job.team, true)?)?;
                 cursor = prior;
             }
             if let Some(effective) = graph.replacement_graph()
