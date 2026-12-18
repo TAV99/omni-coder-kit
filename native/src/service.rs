@@ -321,6 +321,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         );
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
             "worker_capabilities":crate::graph::Policy::worker_capabilities(),
+            "run_budget_capabilities":crate::run_budget::Limits::capabilities(),
             "pid":std::process::id(), "running":shared.running.load(Ordering::Acquire),
             "version":env!("CARGO_PKG_VERSION")});
         if shared.restart_required.load(Ordering::Acquire) {
@@ -776,6 +777,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 ui.questions = launch.job.interactive_questions;
                 ui.worker_questions = launch.job.worker_questions;
                 ui.execution_policy = launch.job.execution_policy.clone();
+                ui.routes.budget.limits = ui.execution_policy.as_ref().and_then(|p| p.run_budget);
                 ui.structural_replans = launch.job.structural_replans;
                 if launch.job.local_tools {
                     ui.tools = Some((id, state.home.clone()));

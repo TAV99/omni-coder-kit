@@ -123,6 +123,8 @@ fn reason(value: &str) -> Option<String> {
         "invalid_output",
         "worker_error",
         "worker_context_limit",
+        "run_call_limit",
+        "auto_retry_limit",
         "workspace_failed",
         "cancelled",
         "stopped",

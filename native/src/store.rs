@@ -83,6 +83,9 @@ fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
         ("failed", _) => (),
         _ => return None,
     }
+    if let Some(code) = crate::run_budget::code(error) {
+        return Some(code);
+    }
     if let Some((role, cause)) = error.split_once(" failed: ")
         && label(role)
     {
@@ -105,6 +108,9 @@ fn run_error_code(status: &str, error: &str) -> Option<&'static str> {
         serde_json::from_str(failures).ok()?;
     if failures.is_empty() {
         return None;
+    }
+    if let Some(code) = crate::run_budget::code(cause) {
+        return Some(code);
     }
     if cause == crate::graph::WORKSPACE_FAILURE
         && failures.values().any(|v| v == "workspace_failed")
@@ -660,7 +666,7 @@ impl Store {
 
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut stmt = self.0.prepare(
-            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('cli_usage','worker_question','worker_lead_answer','worker_peer_checked','worker_escalated','worker_answer','context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
+            "SELECT phase,agent,message FROM events WHERE run_id=?1 AND NOT (kind='replan_requested' AND CASE WHEN json_valid(message) THEN json_extract(message,'$.request_id') IS NOT NULL ELSE 0 END) AND kind NOT IN ('cli_usage','run_budget_reserved','run_budget_blocked','worker_question','worker_lead_answer','worker_peer_checked','worker_escalated','worker_answer','context_budget','lead_notes_selected','replan_proposed','replan_expired','replan_applied','replan_rejected','tool_requested','tool_decided','tool_started','tool_finished','quota_policy_changed','quota_observed','quota_wait_started','quota_wait_ended','quota_retry_claimed','steer_requested','steer_proposed','steer_decided','steer_applied','steer_expired','question_opened','question_answered','lead_message','lead_delivered','lead_answer','lead_answer_failed','session_plan','session_recovered','task_completed','skills_resolved','git_prepared','git_committed','github_pending','github_verified','github_observed','github_refresh_failed') ORDER BY seq DESC LIMIT 12",
         )?;
         let mut rows = stmt.query([id])?;
         let mut items = vec![];

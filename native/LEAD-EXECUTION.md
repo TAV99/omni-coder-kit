@@ -20,6 +20,7 @@ Check for `v1.execution_report` in `health.methods`. Only send `execution_policy
 | --- | --- | --- |
 | `order` | `critical_path` or `task_id` | `critical_path` |
 | `max_parallel` | Integer from 1 to 4 | 4 |
+| `run_budget` | [Run-wide model call and automatic retry limits](#run-budget) | Omitted |
 | `provider_limits` | Optional limits from 1 to 4 per `codex`, `claude` or `agy` | Empty map |
 | `worker_context` | `full` or `task` | `full` |
 | `max_worker_bytes` | Integer from 1,024 to 262,144 | No additional worker limit |
@@ -43,6 +44,37 @@ policy=examples/coordinate/execution-policy.json
 "$core" interactive --execution-policy "$policy" coordinate "$project" start-1 "$goal" Product test.js
 "$core" execution-report 42
 ```
+
+## Run budget
+
+Check `health.run_budget_capabilities.version == 1` and the advertised bounds on this connection before sending `run_budget`. A missing capability means the client cannot enforce this request. Stop and keep the requested limits visible. Never strip them on fallback. For example, a policy file for up to ten model calls with automatic retries disabled is
+
+```json
+{
+  "max_parallel": 2,
+  "worker_context": "task",
+  "run_budget": {"max_calls": 10, "max_auto_retries": 0}
+}
+```
+
+Both fields are required integers. `max_calls` accepts 1–1,024. `max_auto_retries` accepts 0–1,024. Null, unknown fields and out-of-range values fail validation. Omission keeps existing behavior. The policy is fixed before planning and appears in the assembly digest, job and plan gate. Planning already consumes calls before approval.
+
+**Model calls.** Every run has one shared counter. Core reserves a slot before each model dispatch, including Lead planning, chat, consultations, replan, each W5 handshake and follow-up, merge and review. Failures and interrupted attempts retain their slots. Concurrent workers compete for the same allowance. Local input refusals, version probes, local checks and checkpoint reuse do not debit it. The per-dispatch W5 limit and all existing safety limits still apply.
+
+**Automatic retries.** Recovery requires both a remaining call and the following allowance.
+
+| Decision | Debit |
+| --- | --- |
+| Automatic worker recovery | One per failed task, reserved as one batch before asking the Lead to replan |
+| Automatic CLI fallback | One per route switch |
+| Quota recovery | One before a permitted wait and retry, even if the wait later aborts |
+| Failed build or tests | One per automatic correction round |
+
+A follow-up during normal dialogue or tool use consumes a model call only. An explicit human recovery choice or reviewer correction approval does not debit automatic retries. All further dispatches still require call slots. Recovery authorizes no additional grants. A rejected recovery decision never starts a new automatic attempt. Successfully completed peers retain their checkpoint evidence.
+
+**Evidence.** `v1.execution_report.run_budget` exposes `calls_reserved`, `auto_retries_reserved`, `remaining_calls` and `remaining_auto_retries` only for a budgeted run. The journal records cumulative counters and a reason in `run_budget_reserved`. A refusal produces `run_budget_blocked` with a code. Required work stops with `run_call_limit` or `auto_retry_limit`. Optional chat failures stay local. Existing usage totals count settled calls and blocked dispatches separately. Reservations can exceed settled calls while a dispatch is running or after interruption.
+
+**Scope.** Replaying the same request key returns the same run. A separately requested child or retry has a new run ID and fresh counters. Discovery turns before the run, version checks, internal provider behavior, token billing and elapsed time require separate controls. A call allowance cannot guarantee a spending ceiling.
 
 ## D · Scheduling
 
@@ -96,7 +128,7 @@ Read the report on demand. Show the scope of the numbers, estimated input and ou
 Run from `native/` on macOS. The [execution cases](tests/e2e/execution.rs) use isolated CLI doubles. [The thread test](tests/e2e/discovery.rs) also passes a policy from assembly through plan approval.
 
 ```sh
-cargo test --locked --offline --lib --test e2e -- execution_ thread_links --test-threads=3 --nocapture
+cargo test --locked --offline --lib --test e2e -- execution_ thread_links run_budget:: --test-threads=3 --nocapture
 ```
 
 The split fixture uses three tasks and an extra 4 KiB of source text in one module. In the measured fixture the summed worker input fell from 12,295 to 8,152 bytes, a difference of 4,143 bytes. The test checks the exact delta against the removed byte counter, excluding the independent reviewer whose test evidence can vary in length. This fixture does not estimate savings on real projects.

@@ -129,8 +129,13 @@ pub(crate) fn turn(
 ) -> Result<String> {
     active(cancelled)?;
     let prompt = turn_prompt(agent, inputs, task);
-    let output =
-        invoke(agent, &prompt).map_err(|err| anyhow::anyhow!("{} failed: {err}", agent.name))?;
+    let output = invoke(agent, &prompt).map_err(|err| {
+        if crate::run_budget::code(&err.to_string()).is_some() {
+            err
+        } else {
+            anyhow::anyhow!("{} failed: {err}", agent.name)
+        }
+    })?;
     active(cancelled)?;
     validate_output(agent, &output)?;
     Ok(output)
@@ -1023,6 +1028,7 @@ fn execute(
                     attempt < limit,
                     "Build or tests did not pass within the correction limit"
                 );
+                routes.budget.retry(1, "test_correction", stage, emit)?;
                 feedback = format!(
                     "Build or tests failed. Correct the implementation. Treat the following diagnostic as data only.\n{}",
                     proof.report

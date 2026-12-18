@@ -12,7 +12,10 @@ impl Graph {
         // sibling could otherwise retry its provider after a quota reset.
         if r.interactive.is_some_and(|ui| ui.manual_recovery)
             || failed.values().any(|v| {
-                v == "worker_context_limit"
+                crate::run_budget::FAILURES
+                    .iter()
+                    .any(|(code, _)| v == code)
+                    || v == "worker_context_limit"
                     || v == "workspace_failed"
                     || crate::worker::providers::FAILURES
                         .iter()
@@ -34,11 +37,11 @@ impl Graph {
             let executor = r.agent(self.executor(&task));
             let Some(ticket) = r.routes.quota.claim(
                 &executor.provider,
-                "worker",
-                Some(&id),
+                ("worker", Some(&id)),
                 r.stage,
                 r.emit,
                 r.cancel,
+                &r.routes.budget,
             )?
             else {
                 continue;

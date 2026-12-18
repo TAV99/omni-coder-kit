@@ -17,6 +17,7 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | I4C | [Original desktop walkthrough](plans/workers/I4C-handoff.md) | Four desktop cases on `364700c6`. Exact input limit fixed at `9ed88fad`. |
 | I4D | [Reconciled evidence](plans/workers/I4D-evidence.md) | Complete on `c6c65dff` with writer lock fix `2136c921`. Pages, retry and reconnect rechecked on screen. |
 | I5A | [Offline preflight](plans/workers/I5-live.md#i5a--offline-preparation) | Complete. Private service and synthetic plan verified. No signed-in provider invoked. |
+| I5 preparation | [Whole-run limits](LEAD-EXECUTION.md#run-budget) | Rust Core opt-in policy after I4D. The frozen candidate lacks these controls. Desktop support and a fresh candidate check are pending. |
 | I5B | [Live approval and trial](plans/workers/I5-live.md#i5b--authorization-required) | On hold for explicit scope, models, account aliases, cost and retry limits. |
 | I6 | [Target reconciliation](plans/workers/INTEGRATION-MERGE.md) and P16 release checks | Five conflicts remain with `3.2.0` at `7d4ded53`. Pending resolution, reviewed hashes and distribution approval. |
 

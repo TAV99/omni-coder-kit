@@ -142,7 +142,10 @@ impl Graph {
             !failed.values().any(|s| s == "worker_context_limit"),
             crate::usage::LIMIT
         );
-        for (code, message) in crate::worker::providers::FAILURES {
+        for (code, message) in crate::worker::providers::FAILURES
+            .into_iter()
+            .chain(crate::run_budget::FAILURES)
+        {
             ensure!(!failed.values().any(|v| v == code), message);
         }
         // Another turn on a signed-out CLI fails the same way. Stop and name the CLI;
@@ -200,6 +203,14 @@ Cover every failed ID and any pending task whose current executor is unavailable
         if structural {
             prompt.push_str("\nIf a dependency blocks progress you may additionally return suggest_replan as a short text request to restructure unfinished work. First provide valid changes for all required recoveries. Structural proposals need a separate human decision.");
         }
+        let manual = r
+            .interactive
+            .is_some_and(|ui| ui.manual_recovery || failed.values().any(|v| v == "stopped"));
+        if !manual {
+            r.routes
+                .budget
+                .retry(failed.len(), "worker_recovery", r.stage, r.emit)?;
+        }
         r.event(
             "Core",
             "replan_requested",
@@ -225,9 +236,6 @@ Cover every failed ID and any pending task whose current executor is unavailable
             )?;
             serde_json::from_str(&raw).context("Invalid Lead recovery decision")
         };
-        let manual = r
-            .interactive
-            .is_some_and(|ui| ui.manual_recovery || failed.values().any(|v| v == "stopped"));
         let decision = if manual {
             Err(anyhow::anyhow!("Manual recovery"))
         } else {
@@ -246,6 +254,9 @@ Cover every failed ID and any pending task whose current executor is unavailable
             Ok(next)
         }) {
             Ok(next) => (lead.name.as_str(), next),
+            Err(error) if crate::run_budget::code(&error.to_string()).is_some() => {
+                return Err(error);
+            }
             Err(error) => {
                 let Some(ui) = r.interactive else {
                     return Err(error);

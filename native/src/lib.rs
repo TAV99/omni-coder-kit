@@ -5,6 +5,7 @@ use std::collections::HashSet;
 mod extensions;
 mod memory;
 mod routes;
+mod run_budget;
 mod usage;
 pub use routes::FallbackCli;
 

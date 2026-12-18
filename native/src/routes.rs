@@ -68,6 +68,7 @@ fn retryable(outcome: &str) -> bool {
 
 #[derive(Default)]
 pub(crate) struct Routes {
+    pub budget: crate::run_budget::Budget,
     pub quota: std::sync::Arc<crate::quota::Quota>,
     positions: Mutex<HashMap<String, usize>>,
     exhausted: Mutex<HashSet<String>>,
@@ -138,6 +139,12 @@ impl Routes {
                 invoke(&routed, prompt)
             };
             active(cancel)?;
+            if result
+                .as_ref()
+                .is_err_and(|e| crate::run_budget::code(&e.to_string()).is_some())
+            {
+                return result;
+            }
             let outcome = match &result {
                 Ok(_) => "response",
                 Err(e) => failure(&e.to_string()),
@@ -170,9 +177,14 @@ impl Routes {
                 if required
                     && a.role != "worker"
                     && outcome == "quota"
-                    && let Some(ticket) = self
-                        .quota
-                        .claim(provider, &a.role, None, phase, emit, cancel)?
+                    && let Some(ticket) = self.quota.claim(
+                        provider,
+                        (&a.role, None),
+                        phase,
+                        emit,
+                        cancel,
+                        &self.budget,
+                    )?
                 {
                     self.exhausted.lock().unwrap().remove(provider);
                     let mut routed = a.clone();
@@ -195,6 +207,7 @@ impl Routes {
                 }
                 return result;
             }
+            self.budget.retry(1, "role_fallback", phase, emit)?;
             index += 1;
             let (next, next_model) = target(a, index)?;
             let change = json!({"role":a.role,"from_provider":provider,"provider":next,"model":next_model,

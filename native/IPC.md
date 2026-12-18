@@ -20,6 +20,8 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [Execution policy and usage](LEAD-EXECUTION.md) add `v1.execution_report` with `id`. Negotiate this capability before sending `execution_policy` on `v1.start`, `v1.team_route` or `v1.team_propose`. The policy appears in the assembly, plan gate and graph. The job keeps it through recovery. `worker_context_limit` indicates a local prompt refusal. See the [report fields and accounting limits](LEAD-EXECUTION.md#report-contract).
 
+[Run budgets](LEAD-EXECUTION.md#run-budget) require `v1.execution_report` and `v1.health.run_budget_capabilities` version 1 on the current connection. Validate `max_calls` and `max_auto_retries` against the reported bounds before writing `execution_policy.run_budget`. An older client must preserve the reviewed policy and decline unsupported writes. Read `run_budget` in the execution report for reserved and remaining counts. Required work may end with `run_call_limit` or `auto_retry_limit`. These local decisions give no evidence about account quota or sign-in.
+
 [Worker capability negotiation](WORKER-IPC.md) uses optional `v1.health.worker_capabilities` alongside the method checks. Require version 1, the corresponding features and valid limits for new writes. Renegotiate on reconnect. Missing support leaves legacy policies available. Decode historical results independently.
 
 [W5 worker operations](WORKER-PROVIDERS.md) add optional `execution_policy.worker_tools` to W4 isolated task execution. The object requires `versions` (a nonempty map of CLI names to exact version strings), `max_calls` (2–8 per dispatch) and `timeout_seconds` (1–180 per model call). The assembly, gate, graph and recovery retain the policy. Require the `worker_tools` and `isolated_workspace` features. Only use explicitly approved, eligible CLI pins. No new RPC executes worker operations.
@@ -89,7 +91,7 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| health | {} | protocol, version, pid, running count, supported wire names in `methods`, optional `worker_capabilities` and optional `restart_required` |
+| health | {} | protocol, version, pid, running count, supported wire names in `methods`, optional `worker_capabilities`, `run_budget_capabilities` and `restart_required` |
 | probe | {} | Array of provider, version, available, detail and optional `worker_pin_eligible`. Availability means the CLI printed a version |
 | teams | {} | Up to 500 preset names sorted by name |
 | team | name | Agent array |

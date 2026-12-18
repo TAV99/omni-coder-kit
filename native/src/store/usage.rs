@@ -42,15 +42,23 @@ impl Store {
         let mut by_task = BTreeMap::<String, Totals>::new();
         let mut totals = Totals::default();
         let mut reused = 0;
+        let mut budget = crate::run_budget::Usage::default();
         let mut stmt = self.0.prepare(
             "SELECT seq,phase,agent,kind,message FROM events
-            WHERE run_id=?1 AND kind IN ('cli_usage','task_reused') ORDER BY seq",
+            WHERE run_id=?1 AND kind IN ('cli_usage','task_reused','run_budget_reserved') ORDER BY seq",
         )?;
         let mut rows = stmt.query([id])?;
         while let Some(r) = rows.next()? {
-            if r.get::<_, String>(3)? == "task_reused" {
-                reused += 1;
-                continue;
+            match r.get::<_, String>(3)?.as_str() {
+                "task_reused" => {
+                    reused += 1;
+                    continue;
+                }
+                "run_budget_reserved" => {
+                    budget.observe(serde_json::from_str(&r.get::<_, String>(4)?)?);
+                    continue;
+                }
+                _ => {}
             }
             let sample: Sample = serde_json::from_str(&r.get::<_, String>(4)?)?;
             totals.add(&sample);
@@ -68,10 +76,12 @@ impl Store {
             item["agent"] = json!(r.get::<_, String>(2)?);
             attempts.push(item);
         }
-        Ok(
-            json!({"id":id,"enabled":run["execution_policy"].is_object(),"execution_policy":run["execution_policy"],
+        let mut report = json!({"id":id,"enabled":run["execution_policy"].is_object(),"execution_policy":run["execution_policy"],
             "estimator":"utf8_bytes_div_4_ceiling","totals":totals,"by_role":by_role,
-            "by_provider":by_provider,"by_task":by_task,"reused_tasks":reused,"attempts":attempts}),
-        )
+            "by_provider":by_provider,"by_task":by_task,"reused_tasks":reused,"attempts":attempts});
+        if let Some(limits) = run["execution_policy"].get("run_budget") {
+            report["run_budget"] = budget.report(serde_json::from_value(limits.clone())?)?;
+        }
+        Ok(report)
     }
 }

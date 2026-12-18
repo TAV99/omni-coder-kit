@@ -1,6 +1,16 @@
-# Omni Native Core handoff · 2026-12-18
+# Omni Native Core handoff · 2026-12-19
 
-## I4D and I5A · Current integration baseline
+## Run budget · Integration branch after I5A
+
+**2026-12-19 · codex/worker-i4-integration.** Commit `3d0047c4` records I4D and I5A. The subsequent Core changes add [per-run limits](LEAD-EXECUTION.md#run-budget) to the reviewed execution policy. Start with [the socket tests](tests/e2e/run_budget.rs), [counter](src/run_budget.rs) and [report](src/store/usage.rs). Read the capability on each connection. The same policy covers planning, workers, Lead chat and review. Automatic retry decisions share a separate counter. A new child starts a fresh allowance. Discovery before launch is outside the run.
+
+Offline checks on the working tree passed formatting, Clippy with warnings denied and the release suite with two test threads (354 passed, 8 ignored, including 136 passing E2E tests). The 12 budget scenarios cover the plan, Discovery assembly, concurrency, interrupted calls, chat, W5, clarification and retry paths. A separate 16-thread test exercises reservations and reversed event order. Reproduce with `CARGO_TARGET_DIR="$PWD/target/budget" cargo test --locked --offline --release run_budget:: -- --test-threads=2` from `native/`.
+
+The isolated Core at `native/target/budget/release/omni-core` had SHA-256 `6c633c7b953dba9146d30ddf43fe9c132b4475407cb8cfbdc302fae06830ebd9`. A temporary copy of the Swift contract runner redirected only source and target paths. Its `--require-i4b` check matched 10/10 P15B scenarios across 89 passing tests. This verifies the existing desktop contract. It does not exercise new desktop controls or qualify the binary for release.
+
+**I5B remains on hold.** Keep the frozen I4D pair separate. It lacks run budgets. Follow the [updated I5 plan](plans/workers/I5-live.md#budget-support-after-i5a) before considering a replacement. Desktop work remains separate. Show both limits before start and approval, preserve them on retry, display remaining counts and distinguish local refusals from provider quota. Never silently remove unsupported limits.
+
+## I4D and I5A · Frozen integration baseline
 
 **2026-12-18 · codex/worker-i4-integration.** Start with the [reconciled I4D results](plans/workers/I4D-evidence.md), [desktop report](../apps/macos/HANDOFF.md) and [I5 plan](plans/workers/I5-live.md). Merge `c6c65dff` contains the Core fork fix and exact input display. Commit `e5129947` adds the report. The selected local pair is `native/target/i4c-c6c65dff`. Earlier pairs and their measurements below are historical. Keep them separate.
 

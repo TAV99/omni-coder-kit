@@ -43,6 +43,12 @@ The original proposal requested zero retries. Empty fallback lists prevent deleg
 
 Keep I5B blocked if the required internal retry limit is zero or the chosen whole-run ceiling cannot be enforced or monitored. Either verify an enforceable control on a newly reviewed build or obtain explicit approval for bounded internal recovery and correction with a suitable budget. No implicit retries or spending are authorized. Never expand scope after a failed call.
 
+### Budget support after I5A
+
+The integration branch adds an opt-in [run budget](../../LEAD-EXECUTION.md#run-budget) after the I4D build. The selected `c6c65dff` package and its I5A receipt do **not** include this control. Keep that evidence unchanged. A trial depending on this feature needs a newly reviewed binary, refreshed offline evidence, client support and explicit approval.
+
+For zero automatic retries require `max_auto_retries` equal to zero and an explicitly approved `max_calls`. Verify both in the assembly and plan. Two four-call editors, one planning call and one review can consume ten slots before any additional turn. This example grants no allowance. Discovery before launch, version probes, actual spend and duration still require separate monitoring. Do not start another run to reset a limit.
+
 ### After written approval only
 
 - [ ] Reconfirm the manifest and safety findings. Stop for a stale approval, wrong-run action, missing policy field or unexpected write. Record the operator, limits and controls for the selected scope.

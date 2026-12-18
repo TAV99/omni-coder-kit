@@ -89,6 +89,13 @@ impl Meter<'_> {
             self.record(a, &self.sample(a, prompt));
             bail!(LIMIT);
         }
+        if a.role == "worker"
+            && let Some(ui) = self.ui
+            && let Err(error) = ui.routes.budget.check_call(self.phase, self.emit)
+        {
+            self.record(a, &self.sample(a, prompt));
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -102,6 +109,12 @@ impl Meter<'_> {
             return call();
         }
         let mut sample = self.sample(a, prompt);
+        if let Some(ui) = self.ui
+            && let Err(e) = ui.routes.budget.call(self.phase, self.emit)
+        {
+            self.record(a, &sample);
+            return Err(e);
+        }
         let output = call();
         sample.status = if output.is_ok() { "response" } else { "error" }.into();
         sample.output_bytes = output.as_ref().ok().map(String::len);

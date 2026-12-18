@@ -132,12 +132,13 @@ impl Quota {
     pub fn claim(
         &self,
         provider: &str,
-        role: &str,
-        task: Option<&str>,
+        target: (&str, Option<&str>),
         phase: &str,
         emit: &Emit<'_>,
         cancel: &AtomicBool,
+        budget: &crate::run_budget::Budget,
     ) -> Result<Option<Ticket>> {
+        let (role, task) = target;
         let (observation, limit, ticket) = {
             let mut s = self.state.lock().unwrap();
             let Some(obs) = s.observations.get(provider).cloned() else {
@@ -162,6 +163,12 @@ impl Quota {
             s.inflight.insert(provider.into());
             (obs, s.limit, ticket)
         };
+        // A wait is an automatic recovery decision. Reserve before publishing it,
+        // outside the quota lock. A later cancellation never refunds the decision.
+        if let Err(error) = budget.retry(1, "quota_retry", phase, emit) {
+            self.state.lock().unwrap().inflight.remove(provider);
+            return Err(error);
+        }
         let reset = observation.reset_at.unwrap();
         let event = json!({"wait_id":ticket.id,"task_id":task,"role":role,"provider":provider,"observed_at":observation.observed_at,"reset_at":reset,"remaining_retries":1});
         let minimum_delay = Duration::from_secs(reset.saturating_sub(now()).max(0) as u64);
@@ -355,14 +362,28 @@ mod tests {
         };
         let outcomes = std::thread::scope(|scope| {
             let a = scope.spawn(|| {
-                q.claim("codex", "lead", None, "plan", &emit, &cancel)
-                    .unwrap()
-                    .is_some()
+                q.claim(
+                    "codex",
+                    ("lead", None),
+                    "plan",
+                    &emit,
+                    &cancel,
+                    &Default::default(),
+                )
+                .unwrap()
+                .is_some()
             });
             let b = scope.spawn(|| {
-                q.claim("codex", "reviewer", None, "check", &emit, &cancel)
-                    .unwrap()
-                    .is_some()
+                q.claim(
+                    "codex",
+                    ("reviewer", None),
+                    "check",
+                    &emit,
+                    &cancel,
+                    &Default::default(),
+                )
+                .unwrap()
+                .is_some()
             });
             [a.join().unwrap(), b.join().unwrap()]
         });

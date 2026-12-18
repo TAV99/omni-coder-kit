@@ -28,6 +28,12 @@ pub(crate) struct Policy {
     pub(crate) worker_tools: Option<crate::worker::providers::Policy>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) worker_artifacts: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::run_budget::Limits::present"
+    )]
+    pub(crate) run_budget: Option<crate::run_budget::Limits>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +105,9 @@ impl Policy {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        if let Some(budget) = self.run_budget {
+            budget.validate()?;
+        }
         ensure!(
             !self.isolated() || self.worker_context == WorkerContext::Task,
             "Isolated workspaces require task context"

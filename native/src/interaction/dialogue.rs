@@ -174,6 +174,7 @@ impl Broker<'_> {
         let answers = if let Some(answers) = self.resolve(&qs[0]) {
             answers
         } else {
+            self.ui.routes.budget.check_call(self.stage, self.emit)?;
             self.record(
                 "Core",
                 "worker_escalated",

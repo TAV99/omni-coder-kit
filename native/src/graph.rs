@@ -362,6 +362,8 @@ fn task_failure(message: &str) -> &'static str {
         .find(|(_, reason)| message == *reason)
     {
         code
+    } else if let Some(code) = crate::run_budget::code(message) {
+        code
     } else if message == WORKSPACE_FAILURE {
         "workspace_failed"
     } else if message.ends_with(crate::usage::LIMIT) {
