@@ -78,7 +78,7 @@ struct ExecutionPolicySection: View {
                     .labelsHidden()
             }
         }
-        ForEach(providers, id: \.self) { provider in
+        ForEach(providers, id: \.limitRowID) { provider in
             Picker("Tối đa cho \(provider.displayName)", selection: limit(provider)) {
                 Text("Theo mức chung").tag(Int?.none)
                 ForEach(Array(CoreIPC.ExecutionPolicy.parallelRange), id: \.self) { Text("\($0) tác vụ").tag(Optional($0)) }
@@ -194,7 +194,7 @@ struct ExecutionPolicySection: View {
                 .help("Chạy lệnh --version của từng CLI một lần. Không đăng nhập, không gọi model.")
             }
         }
-        ForEach(support.pinProviders, id: \.self) { cli in
+        ForEach(support.pinProviders, id: \.pinRowID) { cli in
             let saved = tools.versions[cli.rawValue]
             let row = check?.rows.first { $0.provider == cli }
             Toggle(isOn: Binding {
@@ -301,4 +301,11 @@ struct ExecutionPolicySummary: View {
         .font(.callout)
         .textSelection(.enabled)
     }
+}
+
+/// The provider-limit and pin rows share one Form section. With the plain `Runtime` as identity, SwiftUI
+/// treated them as the same rows and drew pin checkboxes in place of the limit pickers.
+extension Runtime {
+    var limitRowID: String { "limit." + rawValue }
+    var pinRowID: String { "pin." + rawValue }
 }

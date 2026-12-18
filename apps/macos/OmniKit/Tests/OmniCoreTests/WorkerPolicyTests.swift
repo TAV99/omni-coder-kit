@@ -413,3 +413,13 @@ enum WorkerFixtures {
         #expect(!WorkerText.policyRefusals.contains("auth_required") && !WorkerText.policyRefusals.contains("quota"))
     }
 }
+
+/// I4C screen check: Core's fixed English texts reached the person verbatim.
+@Suite struct CoreTextTranslationTests {
+    @Test func interruptedRunsAndInactiveCommandsReadInVietnamese() {
+        let interrupted = ExecutionText.failure("service_interrupted")
+        #expect(interrupted?.contains("Core đã dừng") == true)
+        #expect(IPCError.remote(code: -32000, message: "Run is not active").localizedDescription.contains("không còn chạy"))
+        #expect(IPCError.remote(code: -32000, message: "Some other reply").localizedDescription == "Some other reply")
+    }
+}

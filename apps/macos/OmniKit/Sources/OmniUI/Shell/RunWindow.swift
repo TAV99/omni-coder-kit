@@ -87,6 +87,10 @@ public struct RunWindow: View {
                 Task { await workspace.open(run: runID) }
             }
         }
+        // A run that ends while the question is open has nothing left to cancel.
+        .onChange(of: model.desktop?.facts.isActive) { _, active in
+            if active != true { confirmsCancel = false }
+        }
         .confirmationDialog("Hủy run này?", isPresented: $confirmsCancel) {
             Button("Hủy run", role: .destructive) { Task { await model.controlRun(.cancel) } }
         } message: {

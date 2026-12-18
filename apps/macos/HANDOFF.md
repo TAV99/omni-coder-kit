@@ -1,5 +1,28 @@
 # OmniKit desktop handoff · 2026-12-18
 
+## I4C · Screen check of the I3 desktop · 2026-12-18
+
+Release app built from `a4ff9c06` plus the fixes below. It ran as a renamed copy (`dev.omni.native.i4ctest`) on a private `OMNI_NATIVE_HOME` under `/private/tmp/omx-i4c`, against release Core `251c5231` (SHA-256 prefix `a291ed957f7060f3`). CLI doubles came from `native/tests/fixtures/recovery.c -DP15`, with `--version` reporting "offline 1.0". No real CLI, credential or paid call was used. The window was driven through accessibility in the background, and with full-screen input for keystrokes, pop-up menus and the folder chooser. I4A and I4B have not run yet, so repeat this on the integrated pair.
+
+| Item | Result |
+| --- | --- |
+| Worker policy editor in New Run | Pass after a fix. With a Core that advertises all four features, the workspace menu offers snapshot, own Git worktree and isolated. Turning on worker tools shows the pin rows. "Tạo run" stays disabled until Claude Code and Antigravity CLI, the editing workers' CLIs, are pinned. Storage, rollback and event-limit notes read correctly. |
+| Explicit version check | Pass. Opening and editing the sheet launched no CLI (0 launches per double). Each "Kiểm tra phiên bản" ran every CLI once. Rows show "Có thể ghim “offline 1.0”" and, once pinned, "khớp lần kiểm tra". |
+| Plan review | Pass. Core stored isolated, task context, 4 calls, 60 s, pins for `agy` and `claude`, and artifacts. The gate summary showed all ten rows verbatim. No worker ran before approval. |
+| Keyboard | Partial. The sheet opens with focus in the goal. ⌘↩ creates the run. ↓ and Return choose in a pop-up menu. With macOS "Keyboard navigation" off on the test Mac, Tab cycles text fields only. Tab through every control was not checked. Esc on a sheet could not be sent in the background. |
+| Reconnect | Pass. With Core stopped, the plan pane says commands need Core, choices are kept and approval is disabled. After restart the app reconnects by itself. The run shows as interrupted, and "Chạy lại run" creates child #2 with the identical policy at the plan gate. |
+| Two windows | Pass after a fix. Both windows on run #3. Cancelling from window 2 updates window 1: the plan banner goes away, pause and cancel are disabled, and its open cancel question closes. |
+| Project switching | Pass. "Mở dự án…" opens `project2` in a new window with no runs, and "Dự án khác" lists `project` with 3 runs. Choosing it there switches the window back with its history. |
+| VoiceOver | Not checked. Toolbar, sidebar and sheet buttons carry Vietnamese labels in the accessibility tree. The background tool shows no title for switch toggles and the team pop-up. Whether VoiceOver reads their visible labels needs VoiceOver itself. In-process inspection returned no SwiftUI elements. Reading another app's tree needs an Accessibility grant, which was not given. |
+
+Fixed during the check, with tests:
+
+- **Pin rows drawn over the per-CLI limit pickers.** Both loops in one Form section used the plain `Runtime` as identity, so SwiftUI swapped rows ("Claude Code / Có thể ghim" where "Tối đa cho Claude Code" belonged). Rows now use `limitRowID` and `pinRowID` (`WorkerPolicyRowIdentityTests`). Checked again on screen.
+- **English Core text.** `service_interrupted` now reads "Core đã dừng trước khi run này xong…". The reply "Run is not active" to pause, resume or cancel now reads "Run này không còn chạy…". Other Core replies stay verbatim (`CoreTextTranslationTests`).
+- **Stale cancel question.** "Hủy run này?" stayed open after the run ended, and confirming it showed the raw error. It now closes when the run stops being active. Checked across two windows.
+
+Not fixed: a new window says "Chưa có run" while the project has runs but none is selected. Treat the copy as a design follow-up.
+
 ## I3 · Worker workspace integration · 2026-12-18
 
 **Worktree** `/Users/ben/.codex/worktrees/worker-ui-integration/omni-coder-kit`, branch `codex/worker-ui-integration`, HEAD `251c5231`. I1 (`5ab665a7`, 44 files) and I2 (`251c5231`, 23 files) were committed by the owner during this work, on top of W8 `2dff5b02`. I3 is the commit that adds this section: 19 modified sources and 4 new files under `apps/macos/OmniKit`, plus this handoff. Read the [I2 contract](../../native/WORKER-IPC.md) and the [I3 assignment](../../native/plans/workers/I3-desktop.md) first.
