@@ -1,5 +1,15 @@
 # Omni Native Core handoff · 2026-12-19
 
+## Internal beta package · 2026-12-19
+
+[BETA.md](BETA.md) describes how to build, sign, hand out and update an internal beta.
+- **Builder.** `scripts/beta.sh build DEST [--sign IDENTITY]` and `seal DEST` (`scripts/beta.py`). It packages the pinned Core and a Release app with bundle `dev.omni.native.beta`.
+- **Tester tools.** `native/beta/install.sh`, `native/beta/omni-beta` and the tester guide `native/beta/README.md`. They need only macOS tools, back up the store before every update and never delete data.
+- **Checks.** `tests/support/beta_checks.py` (4 tests with a stand-in Core).
+- **Trial.** Ad-hoc signed with the hardened runtime, the package installed into a scratch home. Core ran an offline rehearsal, the app showed it, and reinstall, backup, report and uninstall passed.
+- **Found.** Opened like Finder, the app shows the sample preview first. Real work starts from **Mở dự án…**.
+- **Still open.** Developer ID signing and notarization with the owner's account, a tester Mac, rollback between two real versions, and live CLI requalification on `22d4effe`.
+
 ## P16 rotation to Core 22d4effe · 2026-12-19
 
 The release pins now name candidate `eca429c` and prior `c9cf945`. The candidate is Core `22d4effe`, the release build of `c5228037`, with the AWS key and `password: value` screening.

@@ -69,6 +69,8 @@ Use absolute paths and fresh destinations under a private parent. Both commands 
 4. On a failed upgrade, stop only the candidate. Preserve the failed state and a separate consistent backup of any newer work. Restore the untouched prior backup into a fresh private directory and start its matching binary. Do not let an older writer open migrated state. Reconcile post-upgrade work separately with a compatible version. Never overwrite the original journal.
 5. Repeat the matching Swift contract and application checks before switching the desktop. Signing, notarization, migration on customer data and distribution each require an explicit operator decision.
 
+The [internal beta package](BETA.md) applies this procedure on testers' Macs: a versioned Core folder, a verified store backup before each update, and one rollback to the previous app and Core.
+
 ## Local verification
 
 ```sh

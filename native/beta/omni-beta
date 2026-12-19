@@ -1,0 +1,233 @@
+#!/bin/bash
+# Omni internal beta: start, stop, back up, report, roll back or remove an installed beta.
+# Needs only tools that ship with macOS. Never deletes the Core store or its backups.
+set -euo pipefail
+umask 077
+unset OMNI_NATIVE_HOME   # The app opened from Finder always uses ~/.omni-native.
+
+SUPPORT="$HOME/Library/Application Support/OmniNative"
+BETA="$SUPPORT/Beta"
+STATE_FILE="$BETA/state"
+CORE_ROOT="$SUPPORT/Core"
+BACKUPS="$SUPPORT/Backups"
+STORE_HOME="$HOME/.omni-native"
+APP="$HOME/Applications/Omni Beta.app"
+PREVIOUS_APP="$BETA/previous/Omni Beta.app"
+
+die() { echo "omni-beta: $*" >&2; exit 1; }
+
+state() { [ -f "$STATE_FILE" ] && sed -n "s/^$1=//p" "$STATE_FILE" | head -n 1 || true; }
+
+write_state() {
+    # Arguments: version core previous_version previous_core last_backup
+    mkdir -p "$BETA"
+    local tmp="$STATE_FILE.tmp.$$"
+    printf 'version=%s\ncore=%s\nprevious_version=%s\nprevious_core=%s\nlast_backup=%s\n' "$@" > "$tmp"
+    mv -f "$tmp" "$STATE_FILE"
+}
+
+json_get() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null; }
+
+core_path() { printf '%s/%s/omni-core' "$CORE_ROOT" "$1"; }
+
+file_sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+
+verified_core() {
+    local digest="$1" path
+    path="$(core_path "$digest")"
+    [ -x "$path" ] || die "Core $digest is missing. Run install.sh from the beta package again."
+    [ "$(file_sha "$path")" = "$digest" ] || die "Core at $path does not match $digest. Run install.sh again."
+    printf '%s' "$path"
+}
+
+health() { "$1" health 2>/dev/null; }
+
+stop_core() {
+    # Stops an idle Core on ~/.omni-native through any compatible client. Refuses while runs are active.
+    local core="$1" info running i
+    info="$(health "$core")" || return 0
+    running="$(json_get "$info" running)" || die "Core returned an unreadable health report."
+    [ "$running" = "0" ] || die "Core has $running active run(s). Finish or cancel them in the app, then try again."
+    "$core" stop > /dev/null 2>&1 || true
+    for i in $(seq 1 30); do
+        health "$core" > /dev/null || return 0
+        sleep 0.5
+    done
+    die "Core did not stop within 15 seconds."
+}
+
+check_store() {
+    local db="$1" result
+    result="$(sqlite3 "$db" 'PRAGMA integrity_check;')" || return 1
+    [ "$result" = "ok" ] || return 1
+    [ -z "$(sqlite3 "$db" 'PRAGMA foreign_key_check;')" ]
+}
+
+backup_store() {
+    # Prints the backup folder, or nothing when there is no store yet.
+    local label="$1" store="$STORE_HOME/core.sqlite3" dir
+    [ -s "$store" ] || return 0
+    dir="$BACKUPS/$(date +%Y%m%d-%H%M%S)-$$-$label"
+    mkdir -p "$dir"
+    sqlite3 "$store" ".backup '$dir/core.sqlite3'" || die "Backup failed. The store was not changed."
+    check_store "$dir/core.sqlite3" || die "The backup in $dir failed its integrity check. The store was not changed."
+    printf '%s' "$dir"
+}
+
+app_running() { pgrep -f "$APP/Contents/MacOS/" > /dev/null 2>&1; }
+
+require_installed() { [ -n "$(state version)" ] || die "No beta is installed. Run install.sh from the beta package."; }
+
+cmd_start() {
+    require_installed
+    local core info
+    core="$(verified_core "$(state core)")"
+    info="$("$core" up)" || die "Core did not start. Run '$core serve' in a terminal to see why."
+    [ "$(json_get "$info" protocol)" = "1" ] || die "Core speaks an unexpected protocol."
+    if [ "$(json_get "$info" restart_required || true)" = "true" ]; then
+        echo "Core asks for a restart. When no run is active, run: omni-beta stop, then omni-beta start."
+    fi
+    echo "Core is running (version $(json_get "$info" version), active runs $(json_get "$info" running))."
+    if [ "${1:-}" != "--no-open" ]; then
+        open "$APP"
+    fi
+}
+
+cmd_status() {
+    require_installed
+    local core info
+    core="$(verified_core "$(state core)")"
+    echo "Beta $(state version)"
+    echo "Core $(state core | cut -c 1-12)"
+    if [ -n "$(state previous_version)" ]; then echo "Rollback available to $(state previous_version)"; fi
+    if info="$(health "$core")"; then
+        echo "Core running, active runs $(json_get "$info" running)"
+    else
+        echo "Core stopped. Start it with: omni-beta start"
+    fi
+}
+
+cmd_stop() {
+    require_installed
+    stop_core "$(verified_core "$(state core)")"
+    echo "Core stopped."
+}
+
+cmd_backup() {
+    local dir
+    dir="$(backup_store manual)"
+    [ -n "$dir" ] || die "There is no Core store to back up yet."
+    echo "Backup written to $dir"
+}
+
+cmd_report() {
+    # A small file for feedback. No paths, project names, prompts or messages.
+    require_installed
+    local core info out schema running="null" protocol="null" restart="null" app_sha="missing"
+    core="$(verified_core "$(state core)")"
+    if info="$(health "$core")"; then
+        running="$(json_get "$info" running)"
+        protocol="$(json_get "$info" protocol)"
+        restart="$(json_get "$info" restart_required || echo false)"
+    fi
+    schema="$( [ -s "$STORE_HOME/core.sqlite3" ] && sqlite3 -readonly "$STORE_HOME/core.sqlite3" 'PRAGMA user_version;' 2>/dev/null || echo null)"
+    if [ -f "$APP/Contents/MacOS/OmniNative" ]; then app_sha="$(file_sha "$APP/Contents/MacOS/OmniNative")"; fi
+    out="$(mktemp -d "${TMPDIR:-/tmp}/omni-beta-report.XXXXXX")/omni-beta-report.json"
+    cat > "$out" <<EOF
+{
+  "beta": "$(state version)",
+  "core_sha256": "$(state core)",
+  "app_sha256": "$app_sha",
+  "macos": "$(sw_vers -productVersion)",
+  "arch": "$(uname -m)",
+  "core_running": $( [ "$protocol" = "null" ] && echo false || echo true ),
+  "protocol": $protocol,
+  "active_runs": $running,
+  "restart_required": $restart,
+  "schema": ${schema:-null},
+  "backups": $(ls -1 "$BACKUPS" 2>/dev/null | wc -l | tr -d ' ')
+}
+EOF
+    echo "Report written to $out"
+    echo "Attach it to your feedback. It holds versions and counts only."
+}
+
+cmd_rollback() {
+    require_installed
+    local previous previous_core current_core restore moved=""
+    previous="$(state previous_version)"
+    previous_core="$(state previous_core)"
+    [ -n "$previous" ] && [ -n "$previous_core" ] && [ -d "$PREVIOUS_APP" ] || die "No previous beta to roll back to."
+    app_running && die "Quit Omni Beta first."
+    current_core="$(verified_core "$(state core)")"
+    verified_core "$previous_core" > /dev/null
+    stop_core "$current_core"
+    restore="$(state last_backup)"
+    if [ -n "$restore" ]; then
+        [ -s "$restore/core.sqlite3" ] && check_store "$restore/core.sqlite3" || die "The pre-update backup in $restore is missing or damaged. Nothing was changed."
+    fi
+    # Keep the store written by the newer beta beside the backups.
+    if [ -e "$STORE_HOME" ]; then
+        moved="$BACKUPS/$(date +%Y%m%d-%H%M%S)-$$-rolled-back-from-$(state version)"
+        mkdir -p "$moved"
+        mv "$STORE_HOME" "$moved/omni-native"
+        echo "The newer store was kept in $moved"
+    fi
+    if [ -n "$restore" ]; then
+        mkdir -p "$STORE_HOME"
+        sqlite3 "$STORE_HOME/core.sqlite3" ".restore '$restore/core.sqlite3'" || die "Restore failed. Your data is still in $moved and $restore."
+        check_store "$STORE_HOME/core.sqlite3" || die "The restored store failed its integrity check. Your data is still in $moved and $restore."
+    fi
+    rm -r "$APP"
+    mv "$PREVIOUS_APP" "$APP"
+    write_state "$previous" "$previous_core" "" "" ""
+    echo "Rolled back to $previous. Start it with: omni-beta start"
+    echo "To update again, run install.sh from the newer package."
+}
+
+cmd_uninstall() {
+    require_installed
+    local digest
+    app_running && die "Quit Omni Beta first."
+    stop_core "$(verified_core "$(state core)")"
+    for digest in $(cat "$BETA/cores" 2>/dev/null); do
+        if [ "${#digest}" -eq 64 ] && [ -d "$CORE_ROOT/$digest" ]; then
+            chmod u+w "$CORE_ROOT/$digest/omni-core"
+            rm -r "$CORE_ROOT/$digest"
+        fi
+    done
+    if [ -d "$APP" ]; then rm -r "$APP"; fi
+    rm -r "$BETA"
+    echo "Omni Beta was removed. Your data was kept:"
+    echo "  Core store: $STORE_HOME"
+    echo "  Backups:    $BACKUPS"
+    echo "Delete those folders yourself if you no longer need them."
+}
+
+case "${1:-}" in
+    start) cmd_start "${2:-}" ;;
+    status) cmd_status ;;
+    stop) cmd_stop ;;
+    backup) cmd_backup ;;
+    report) cmd_report ;;
+    rollback) cmd_rollback ;;
+    uninstall) cmd_uninstall ;;
+    version) require_installed; state version ;;
+    # Used by install.sh from the package folder.
+    stop-for-install) [ -x "${2:-}" ] || die "stop-for-install needs a Core path."; stop_core "$2" ;;
+    backup-for-install) backup_store "${2:?label}" ;;
+    *)
+        cat <<'EOF'
+Usage: omni-beta COMMAND
+  start [--no-open]  start Core, then open Omni Beta
+  status             show the installed beta and whether Core runs
+  stop               stop Core when no run is active
+  backup             copy the Core store into the backups folder
+  report             write a small diagnostics file for feedback
+  rollback           return to the previous beta and its pre-update data
+  uninstall          remove the app and Core; keep your data and backups
+  version            print the installed beta version
+EOF
+        [ -z "${1:-}" ] || exit 2
+        ;;
+esac
