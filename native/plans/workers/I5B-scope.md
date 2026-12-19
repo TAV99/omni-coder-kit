@@ -223,3 +223,47 @@ Approved in chat ("Duyệt chẩn đoán"): at most two direct Claude calls outs
 - a concurrent agy launch.
 
 A signal-terminated child is reported as exit code 1, and Core discards stderr except for known phrases. No further CLI call was made. The next step is a Core change that records a redacted exit status or signal and the classified stderr category for each failed call. After that, one approved reproduction.
+
+## Trial 3 (reproduction) approval · 2026-12-19
+
+The owner approved a reproduction in chat ("Duyệt tái hiện"). It uses the trial 2 scope on the package rebuilt from `c9968f21` (manifest `6ce93fef…`), which records redacted CLI exit evidence. It runs on fresh state, a fresh project and a new thread, with a new 45-minute clock and a new Discovery cap of 8.
+
+## Trial 3 stopped before any model call · 2026-12-19
+
+The manifest (`6ce93fef…`, 14 files) and the pinned preflight passed at 15:12:57. The single version probe then returned:
+- `codex-cli 0.171.0`, unchanged;
+- `1.6.1` for agy, unchanged;
+- `2.1.353 (Claude Code)` for Claude, which changed from the approved pin `2.1.347 (Claude Code)`.
+
+The executable path is unchanged, but the npm package's `claude.exe` was replaced at 14:27, after trial 2 ended at 14:24. Following the stop condition on a changed version, no service was started and no model call was made.
+
+**Effect on the diagnosis.** The two direct Claude calls ran after 14:27, so they used 2.1.353, not the 2.1.347 that failed inside Core. The claim that the cause lies in Core's launch path is therefore not established. The CLI update may itself have changed the behavior.
+
+## Trial 3 re-approval · 2026-12-19
+
+The owner approved the reproduction with the new Claude pin `2.1.353 (Claude Code)` ("Duyệt tái hiện"). Everything else is unchanged.
+
+## Trial 3 result · 2026-12-19 · passed
+
+The trial reached `awaiting_human` and stopped there. No accept, export, integration or publication. [Redacted evidence](../../evidence/i5b/trial-3.json).
+
+| Build and role | CLI version and model | Approved limit / observed use | Gate and execution evidence | Outcome |
+| --- | --- | --- | --- | --- |
+| Lead | `codex-cli 0.171.0`, account default | Discovery 2 of 8, run 1 | Design `990d5c33…`, assembly `89513754…`, gate matched, budget 1/9/0 | pass |
+| Editor A | `2.1.353 (Claude Code)`, account default | 3 of 4 W5 calls | Isolated workspace, `a.js` only | pass |
+| Editor B | `1.6.1`, account default | 3 of 4 W5 calls | Isolated workspace, `b.js` only | pass |
+| Reviewer | `codex-cli 0.171.0`, account default | 1 | Merged 2 files, isolated tests passed, review approved with 0 findings | pass |
+
+- **Run budget.** 8 of 10 calls with zero automatic retries and zero errors.
+- **Totals.** 10 model calls of the approved 18, about 3 minutes of the 45.
+- **Integrity.** One approval, two task starts, no replan, no duplicate dispatch.
+- **Project and cleanup.** The original project digest is unchanged. The service exited cleanly, the socket was removed and no child remained.
+
+**Qualified on this build** (Core `62985616…`, manifest `6ce93fef…`), accounts `codex-main`, `claude-main` and `agy-main`, models as account defaults on 2026-12-19:
+- Codex 0.171.0 as Lead and as Reviewer;
+- Claude Code 2.1.353 as editor;
+- agy 1.6.1 as editor.
+
+No named model (Sol 6.1, Gemini Hydrogen) is qualified, because the CLIs did not report one.
+
+**Conclusion on trials 1–2.** The same scope failed twice with Claude Code 2.1.347 and passed with 2.1.353, so the failure is attributed to that CLI release. Core's launch path is not implicated. The new exit evidence stayed unused because no call failed. Keep it for future live failures.

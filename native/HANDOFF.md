@@ -2,6 +2,8 @@
 
 ## I5B trials and CLI exit evidence · 2026-12-19
 
+**Trial 3 passed.** The trial ran on the rebuilt package `6ce93fef…` with Claude Code 2.1.353 and the same scope. It reached `awaiting_human` in 8 of 10 run calls with zero retries. Both editors completed, isolated tests passed and the Codex review approved with no findings. The project was unchanged and nothing was accepted. Trials 1 and 2 failed on Claude Code 2.1.347, and that failure is now attributed to that CLI release. See the [I5B results](plans/workers/I5B-scope.md#trial-3-result--2026-12-19--passed).
+
 Two approved live trials on the [I5B package](plans/workers/I5B-candidate.md) failed in the same way: Claude returned `provider_error` on its first W5 call and the run stopped with `auto_retry_limit` (10/0). Codex Lead and agy behaved as planned. Two approved direct Claude calls, using Core's exact sandbox, flags and W5 handshake prompt, succeeded. The cause therefore lies in Core's launch path. Details are in the [scope and results](plans/workers/I5B-scope.md) and the [redacted evidence](evidence/i5b).
 
 The working tree adds redacted CLI exit evidence. It is not yet committed:

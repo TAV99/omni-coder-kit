@@ -1,6 +1,6 @@
 # I5 · Live CLI qualification plan
 
-**I5A complete. I5B awaits explicit approval.** The [I5B candidate](I5B-candidate.md), rebuilt from `c9968f21`, is now the selected offline baseline, because it carries the run budget. The [I4D pair](I4D-evidence.md) and its original receipt are retained unchanged. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. Only a completed I5B trial can qualify a CLI version, account route, model and role on this build.
+**I5A complete. I5B trial 3 passed on 2026-12-19** ([results](I5B-scope.md#trial-3-result--2026-12-19--passed)). The [I5B candidate](I5B-candidate.md), rebuilt from `c9968f21`, is now the selected offline baseline, because it carries the run budget. The [I4D pair](I4D-evidence.md) and its original receipt are retained unchanged. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. Only a completed I5B trial can qualify a CLI version, account route, model and role on this build.
 
 ## I5A · Offline preparation
 
