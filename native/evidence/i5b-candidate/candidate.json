@@ -1,0 +1,43 @@
+{
+  "blockers": [
+    "i3_desktop",
+    "resolved_target",
+    "reviewed_p16_pins",
+    "signing",
+    "notarization",
+    "release_approval"
+  ],
+  "cleanup": true,
+  "core_sha256": "6c633c7b953dba9146d30ddf43fe9c132b4475407cb8cfbdc302fae06830ebd9",
+  "distribution_ready": false,
+  "inputs_sha256": "f55c906b75b6475ea26cc36c9e204aadbc4e9ad0339a7521733c34ac07b90c44",
+  "mode": "candidate",
+  "results": {
+    "blockers": [
+      "desktop_checks",
+      "signing",
+      "notarization",
+      "release_approval"
+    ],
+    "cargo": "1.100.1",
+    "core": "0.1.0",
+    "core_checks": "passed",
+    "desktop_checks": "missing",
+    "distribution_ready": false,
+    "historical_p16_hash_match": false,
+    "leaked_children": 0,
+    "node": "24.16.0",
+    "notarization": "unverified",
+    "p15_tests": 12,
+    "peak_rss_bytes": 7798784,
+    "protocol": 1,
+    "remaining_sockets": 0,
+    "rustc": "1.100.1",
+    "schema": 3,
+    "signing": "unverified",
+    "timeouts": 0,
+    "typescript": "5.9.3"
+  },
+  "scope": "offline_integration",
+  "source_head": "7dcccc2defa266d249ea80e1b6a75580470dbb9a"
+}

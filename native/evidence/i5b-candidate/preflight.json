@@ -1,0 +1,36 @@
+{
+  "cleanup": true,
+  "core_sha256": "6c633c7b953dba9146d30ddf43fe9c132b4475407cb8cfbdc302fae06830ebd9",
+  "disposable_service": {
+    "capability_version": 1,
+    "editor_launches": 0,
+    "fixture_plan": "cancelled_before_approval",
+    "profiles": 4,
+    "project_sha256": "8993f6e10500ad4dbbf8851411789f4d3e044c68864c5b07e70de63e9019bcc9",
+    "protocol": 1,
+    "registry_launches": 0
+  },
+  "distribution_ready": false,
+  "host_inventory": {
+    "agy": {
+      "candidates": 1,
+      "executable": true,
+      "source": "user_bin"
+    },
+    "claude": {
+      "candidates": 1,
+      "executable": true,
+      "source": "path"
+    },
+    "codex": {
+      "candidates": 1,
+      "executable": true,
+      "source": "user_bin"
+    }
+  },
+  "i5b_authorized": false,
+  "live_calls": 0,
+  "live_probes": 0,
+  "manifest_sha256": "966f19d635d8dd11ccd7c200e4300d43fd04b2acbe93c83db721d845dced3d04",
+  "scope": "I5A_offline"
+}

@@ -18,7 +18,7 @@ This roadmap covers the native Core and desktop client. The Node CLI and Squad p
 | I4D | [Reconciled evidence](plans/workers/I4D-evidence.md) | Complete on `c6c65dff` with writer lock fix `2136c921`. Pages, retry and reconnect rechecked on screen. |
 | I5A | [Offline preflight](plans/workers/I5-live.md#i5a--offline-preparation) | Complete. Private service and synthetic plan verified. No signed-in provider invoked. |
 | I5 preparation | [Whole-run limits](LEAD-EXECUTION.md#run-budget) | [SwiftUI](../apps/macos/HANDOFF.md) and Rust Core integrated on `codex/run-budget-integration`. The frozen I4D package lacks these controls. A new candidate review is pending. |
-| I5B | [Live approval and trial](plans/workers/I5-live.md#i5b--authorization-required) | On hold for explicit scope, models, account aliases, cost and retry limits. |
+| I5B | [Live approval and trial](plans/workers/I5-live.md#i5b--authorization-required) | On hold for explicit scope, models, account aliases, cost and retry limits. The [candidate package](plans/workers/I5B-candidate.md) for `7dcccc2d` awaits review. |
 | I6 | [Target reconciliation](plans/workers/INTEGRATION-MERGE.md) and P16 release checks | All five conflicts resolved in `4e15fd95`. The [budget integration](HANDOFF.md#run-budget-and-i6-integration) includes the I6 resolution. Target publication, reviewed hashes and distribution approval remain pending. |
 
 Resize and empty selection wording remain desktop follow-ups. The owner deferred Tab, Shift-Tab and VoiceOver until after release. Keep the frozen P5B binaries separate. Recheck target drift and repeat the release checks on the selected candidate before distribution.

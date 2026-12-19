@@ -45,7 +45,7 @@ Keep I5B blocked if the required internal retry limit is zero or the chosen whol
 
 ### Budget support after I5A
 
-The [integration branch](../../HANDOFF.md#run-budget-and-i6-integration) combines the opt-in [run budget](../../LEAD-EXECUTION.md#run-budget) with the desktop client after the I4D build. The selected `c6c65dff` package and its I5A receipt do **not** include this control. Keep that evidence unchanged. A trial depending on this feature needs a newly reviewed binary, refreshed offline evidence, client support and explicit approval.
+The [integration branch](../../HANDOFF.md#run-budget-and-i6-integration) combines the opt-in [run budget](../../LEAD-EXECUTION.md#run-budget) with the desktop client after the I4D build. The selected `c6c65dff` package and its I5A receipt do **not** include this control. Keep that evidence unchanged. A trial depending on this feature needs a newly reviewed binary, refreshed offline evidence, client support and explicit approval. The [I5B candidate](I5B-candidate.md) packages `7dcccc2d` with refreshed offline evidence for that review. It is not yet accepted.
 
 For zero automatic retries require `max_auto_retries` equal to zero and an explicitly approved `max_calls`. Verify both in the assembly and plan. Two four-call editors, one planning call and one review can consume ten slots before any additional turn. This example grants no allowance. Discovery before launch, version probes, actual spend and duration still require separate monitoring. Do not start another run to reset a limit.
 
