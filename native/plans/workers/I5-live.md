@@ -1,10 +1,10 @@
 # I5 · Live CLI qualification plan
 
-**I5A complete. I5B awaits explicit approval.** The [I4D pair](I4D-evidence.md) is the selected offline baseline. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. Only a completed I5B trial can qualify a CLI version, account route, model and role on this build.
+**I5A complete. I5B awaits explicit approval.** The [I5B candidate](I5B-candidate.md) for `7dcccc2d` is now the selected offline baseline, because it carries the run budget. The [I4D pair](I4D-evidence.md) and its original receipt are retained unchanged. The [earlier live results](../../P15C.md#live-cli-evidence) belong to older binaries. Only a completed I5B trial can qualify a CLI version, account route, model and role on this build.
 
 ## I5A · Offline preparation
 
-The [preflight receipt](../../evidence/i5a/preflight.json) records a disposable run on the build Mac. From the repository root with the reviewed local package and Node available, repeat the [tests](../../../scripts/core-reliability/test_i5_preflight.py) and [preflight](../../../scripts/core-reliability/i5_preflight.py).
+The [I5A receipt](../../evidence/i5a/preflight.json) records the original run against the I4D package. The preflight now pins the I5B package, and its [current receipt](../../evidence/i5b-candidate/preflight.json) also records the run budget check. From the repository root with the reviewed local package and Node available, repeat the [tests](../../../scripts/core-reliability/test_i5_preflight.py) and [preflight](../../../scripts/core-reliability/i5_preflight.py).
 
 ```sh
 /usr/bin/python3 -I -B scripts/core-reliability/test_i5_preflight.py

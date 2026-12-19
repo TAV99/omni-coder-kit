@@ -13,14 +13,17 @@ import audit
 import release
 from release import require
 
-PAIR = NATIVE / 'target/i4c-c6c65dff'
+PAIR = NATIVE / 'target/i5b-7dcccc2d'
 CAPS = NATIVE / 'examples/coordinate/worker-capabilities.json'
-MANIFEST = 'db7b64f2be9e2a6708b4eaf7542e0a1fc17e4f8ac1965c4b98f99d98121c86db'
+MANIFEST = '966f19d635d8dd11ccd7c200e4300d43fd04b2acbe93c83db721d845dced3d04'
 METHODS = {'v1.' + name for name in (
     'health history stop probe start save_team provider_registry discovery_open discovery_send discovery_read '
     'design_propose design_decide team_propose design_start_plan snapshot approve_plan '
     'execution_report task_workspaces task_diff events cancel').split()}
 CLIS = ('codex', 'claude', 'agy')
+BUDGET_CAPS = dict(version=1, min_calls=1, max_calls=1024, min_auto_retries=0, max_auto_retries=1024)
+# The reviewed I5B shape for the rehearsal only. It grants no live allowance.
+RUN_BUDGET = dict(max_calls=10, max_auto_retries=0)
 
 
 def verify_pair(pair):
@@ -31,7 +34,7 @@ def verify_pair(pair):
     # The approved manifest binds the paths as well as the contents.
     rows = raw.decode().splitlines()
     hashes = {}
-    require(len(rows) == 13)
+    require(len(rows) == 14)
     for row in rows:
         digest, name = row.split('  ', 1)
         hashes[name] = digest
@@ -74,6 +77,7 @@ def project_hash(project):
 def check_health(info):
     require(info.get('running') == 0 and METHODS <= set(info.get('methods', [])))
     require(info.get('worker_capabilities') == json.loads(CAPS.read_text()))
+    require(info.get('run_budget_capabilities') == BUDGET_CAPS)
     caps = info['worker_capabilities']
     require(caps['version'] == 1 and set(CLIS) <= set(caps['providers']))
     require({'worker_tools', 'isolated_workspace', 'context_compaction'} <= set(caps['features']))
@@ -85,7 +89,8 @@ def check_health(info):
 def fixture_policy():
     return dict(workspace='isolated', worker_context='task', max_parallel=2, max_worker_bytes=65536,
                 worker_tools=dict(max_calls=4, timeout_seconds=60,
-                                  versions={'claude': 'offline 1.0', 'agy': 'offline 1.0'}))
+                                  versions={'claude': 'offline 1.0', 'agy': 'offline 1.0'}),
+                run_budget=dict(RUN_BUDGET))
 
 
 def check_plan(policy):
@@ -100,6 +105,10 @@ def rehearsal(core, team):
     run = core.rpc('start', **job)['id']
     core.gate(run)
     check_plan(core.rpc('snapshot', id=run)['gate']['execution_policy'])
+    # Only the Lead's planning call is reserved before approval. No automatic retry is ever available.
+    usage = core.rpc('execution_report', id=run)['run_budget']
+    require(usage == dict(calls_reserved=1, auto_retries_reserved=0,
+                          remaining_calls=RUN_BUDGET['max_calls'] - 1, remaining_auto_retries=0))
     core.rpc('cancel', id=run)
     core.status(run, 'cancelled')
     require(core.pids() and not any((core.home / name / 'pids').exists()
@@ -136,7 +145,8 @@ def inspect_service(core):
     require(project_hash(project) == before)
     return dict(protocol=info['protocol'], capability_version=info['worker_capabilities']['version'],
                 project_sha256=before, profiles=len(team), registry_launches=0,
-                fixture_plan='cancelled_before_approval', editor_launches=0)
+                fixture_plan='cancelled_before_approval', editor_launches=0,
+                run_budget=dict(RUN_BUDGET, plan_calls_reserved=1))
 
 
 def main():

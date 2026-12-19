@@ -8,7 +8,12 @@
     "profiles": 4,
     "project_sha256": "8993f6e10500ad4dbbf8851411789f4d3e044c68864c5b07e70de63e9019bcc9",
     "protocol": 1,
-    "registry_launches": 0
+    "registry_launches": 0,
+    "run_budget": {
+      "max_auto_retries": 0,
+      "max_calls": 10,
+      "plan_calls_reserved": 1
+    }
   },
   "distribution_ready": false,
   "host_inventory": {

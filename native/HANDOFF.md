@@ -2,7 +2,7 @@
 
 ## Run Budget and I6 integration
 
-**I5B candidate, 2026-12-19.** `codex/worker-i4-integration` was fast-forwarded to `7dcccc2d`. The [candidate package](plans/workers/I5B-candidate.md) `native/target/i5b-7dcccc2d` (manifest `966f19d6…`, Core `6c633c7b…`) passed its six offline cases, a scratch I5A preflight and the full readiness suite. It awaits acceptance. I5B remains unapproved.
+**I5B candidate, 2026-12-19.** `codex/worker-i4-integration` was fast-forwarded to `7dcccc2d`. The [candidate package](plans/workers/I5B-candidate.md) `native/target/i5b-7dcccc2d` (manifest `966f19d6…`, Core `6c633c7b…`) passed its six offline cases and the full readiness suite. The owner selected it, and the repository preflight now pins it and also checks the run budget. I5B remains unapproved until the preflight is repeated in the launch environment and the live scope is approved in writing.
 
 **2026-12-19 · codex/run-budget-integration.** The integration combines Core `402c9113`, the 16-path SwiftUI handoff from `codex/run-budget-ui` based on the same commit and [I6](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19) at `884a6d9d`. The only merge conflict concerned the I4C walkthrough in this file. Keep the completed retest and the accessibility deferral. The target `3.2.0` remains at `7d4ded53`.
 

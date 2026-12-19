@@ -37,11 +37,15 @@ class PreflightTests(unittest.TestCase):
 
     def test_missing_method_pin_or_budget_refuses_preflight(self):
         caps = json.loads(gate.CAPS.read_text())
-        info = dict(methods=list(gate.METHODS), running=0, worker_capabilities=caps)
+        info = dict(methods=list(gate.METHODS), running=0, worker_capabilities=caps,
+                    run_budget_capabilities=dict(gate.BUDGET_CAPS))
         gate.check_health(info)
         for invalid in [dict(methods=[]), dict(running=1), dict(worker_capabilities=None),
                         dict(worker_capabilities=dict(caps, providers=['codex'])),
-                        dict(worker_capabilities=dict(caps, limits=dict(caps['limits'], max_calls=3)))]:
+                        dict(worker_capabilities=dict(caps, limits=dict(caps['limits'], max_calls=3))),
+                        dict(run_budget_capabilities=None),
+                        dict(run_budget_capabilities=dict(gate.BUDGET_CAPS, max_calls=9)),
+                        dict(run_budget_capabilities=dict(gate.BUDGET_CAPS, version=2))]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 gate.check_health(dict(info, **invalid))
 
@@ -52,6 +56,9 @@ class PreflightTests(unittest.TestCase):
                              ('max_worker_bytes', 65535), ('workspace', 'snapshot')]:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 gate.check_plan(dict(policy, **{field: value}))
+        for budget in [None, dict(max_calls=10, max_auto_retries=1), dict(max_calls=11, max_auto_retries=0)]:
+            with self.subTest(budget=budget), self.assertRaises(ValueError):
+                gate.check_plan(dict(policy, run_budget=budget))
         policy['worker_tools']['versions']['agy'] = 'drift'
         with self.assertRaises(ValueError):
             gate.check_plan(policy)
