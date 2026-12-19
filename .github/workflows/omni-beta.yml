@@ -23,7 +23,8 @@ concurrency:
 
 jobs:
   beta:
-    runs-on: macos-26
+    # OmniKit needs Swift tools 6.4 (Xcode 27); macos-26 images only have Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -31,6 +32,13 @@ jobs:
           # The builder compares Core's sources with the release pin, an older commit.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Select Xcode 27.2
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          xcodebuild -version
+          swift --version
+          rustc --version
 
       - name: Check the tester tools
         run: /usr/bin/python3 -I -B native/tests/support/beta_checks.py

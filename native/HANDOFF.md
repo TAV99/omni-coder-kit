@@ -3,7 +3,7 @@
 ## Beta updates from GitHub · 2026-12-19
 
 Owner decisions: no Apple Developer account, so packages are ad-hoc signed and testers accept an unsigned install once. GitHub Actions builds every push to `main`, and the prereleases are public. The app reports a newer beta and installs it only when the tester clicks. Core in GitHub builds is built from the pinned sources rather than the pinned binary, because that binary contains build-machine paths. See [BETA.md](BETA.md).
-- **Workflow.** `.github/workflows/omni-beta.yml` (`macos-26`): beta checks, then `scripts/beta.sh build --sign - --core-from-source`, then prerelease `beta-<build>` with the zip and `update.json`. It has not run yet; it needs this branch on `main`.
+- **Workflow.** `.github/workflows/omni-beta.yml` (`xcode-27`, Xcode 27.2): beta checks, then `scripts/beta.sh build --sign - --core-from-source`, then prerelease `beta-<build>` with the zip and `update.json`. The first run on `macos-26` built Core from source and passed the path check, then failed at the app: OmniKit needs Swift tools 6.4, and that image has only Xcode 26.
 - **Builder.** Build number from the commit time (`CFBundleVersion`), `--core-from-source` (rustc 1.100.1, paths remapped, refuses a remaining home path), and `DEST.update.json`.
 - **Tester tools.** `install.sh`:
   - `--check` and `--after-app-exit PID --open`;

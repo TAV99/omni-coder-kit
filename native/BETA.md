@@ -9,7 +9,7 @@ How the internal beta is built, published and updated, and how feedback is handl
 ## Flow
 
 1. A change lands on `main` under `apps/macos/`, `native/`, `scripts/core-reliability/` or the SDLC template.
-2. [`.github/workflows/omni-beta.yml`](../.github/workflows/omni-beta.yml) runs on a GitHub `macos-26` runner (Xcode 26.6, Rust 1.100.1; free for public repositories). It:
+2. [`.github/workflows/omni-beta.yml`](../.github/workflows/omni-beta.yml) runs on a GitHub `xcode-27` runner (macOS 27, Xcode 27.2 selected, Rust 1.100.1; free for public repositories). OmniKit needs Swift tools 6.4, which `macos-26` images (Xcode 26) lack. It:
    1. runs `tests/support/beta_checks.py`;
    2. builds with `scripts/beta.sh build DEST --sign - --core-from-source`;
    3. publishes prerelease `beta-<build>` with `omni-beta-<build>.zip`, `update.json` and the commit subjects since the previous beta.
