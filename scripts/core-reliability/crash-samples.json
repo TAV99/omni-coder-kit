@@ -1,0 +1,106 @@
+{
+  "case": "worker_exit",
+  "runner_note": "audit.worker_exit repeated in fresh daemons; two batches of 15 per binary, alternating",
+  "binaries": {
+    "candidate": "62985616d4bca813498d2390880915d41f1ffbedca2c00ab6e3b40a44ef9441a",
+    "c9cf945": "0a751c29e2de8536f8a63ba11e75f12344f4b24e8cf4db229fa20c11920ede7d"
+  },
+  "batches": [
+    {
+      "binary": "candidate",
+      "n": 15,
+      "crash_alive_at_return": 2,
+      "crash_exit_observed_ms": [
+        1.38,
+        1.41,
+        1.59,
+        3.83,
+        4.0,
+        4.02,
+        4.03,
+        4.04,
+        4.06,
+        4.12,
+        4.16,
+        4.28,
+        4.29,
+        29.87,
+        31.21
+      ],
+      "cancel_alive_at_return": 0,
+      "remaining_scratch_dirs": 0
+    },
+    {
+      "binary": "c9cf945",
+      "n": 15,
+      "crash_alive_at_return": 2,
+      "crash_exit_observed_ms": [
+        1.41,
+        1.41,
+        1.42,
+        1.44,
+        3.58,
+        3.93,
+        3.98,
+        4.02,
+        4.04,
+        4.05,
+        4.11,
+        4.47,
+        4.49,
+        31.55,
+        32.03
+      ],
+      "cancel_alive_at_return": 0,
+      "remaining_scratch_dirs": 0
+    },
+    {
+      "binary": "candidate",
+      "n": 15,
+      "crash_alive_at_return": 1,
+      "crash_exit_observed_ms": [
+        1.4,
+        1.41,
+        1.63,
+        1.67,
+        3.76,
+        3.76,
+        4.03,
+        4.06,
+        4.06,
+        4.06,
+        4.07,
+        4.09,
+        4.11,
+        4.12,
+        31.53
+      ],
+      "cancel_alive_at_return": 0,
+      "remaining_scratch_dirs": 0
+    },
+    {
+      "binary": "c9cf945",
+      "n": 15,
+      "crash_alive_at_return": 3,
+      "crash_exit_observed_ms": [
+        1.39,
+        1.43,
+        3.69,
+        3.74,
+        3.85,
+        4.0,
+        4.03,
+        4.05,
+        4.08,
+        4.1,
+        4.25,
+        4.3,
+        26.71,
+        31.5,
+        31.55
+      ],
+      "cancel_alive_at_return": 0,
+      "remaining_scratch_dirs": 0
+    }
+  ]
+}
