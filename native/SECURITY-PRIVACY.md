@@ -1,6 +1,6 @@
 # Core security and privacy review · 2026-12-15
 
-Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The release pins moved to `25071f4` on 2026-12-19. Controls added since `c9cf945` are not reviewed here: run budgets, W5 worker tools, worker workspaces and CLI exit evidence. See the [P16 checklist](P16.md#outstanding-release-checks). The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
+Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The release pins moved to `25071f4` on 2026-12-19. The controls added since `c9cf945` are reviewed in the [addendum](#addendum--controls-added-since-c9cf945--2026-12-19). The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
 
 ## Evidence by boundary
 
@@ -20,6 +20,37 @@ Scope covers the existing Rust controls at `c9cf945` and the offline verificatio
 2. **Medium priority for data minimization.** [Credential screening](src/context.rs) matches known patterns. Do not rely on it to identify every kind of secret. Keep credentials in the authorized provider's own stores. Keep a separate review step before sharing any diagnostic artifact. The test checks specific inputs and outputs, without making a general guarantee about all logs.
 3. **Medium priority for deployment.** The verifier requires reviewed binary hashes, source revisions and a trusted local toolchain. Hash matching does not establish publisher identity. The signing, notarization and desktop verification gates remain open.
 4. **Remaining coverage.** The CLI owner test covers daemon loss with a surviving owner. The [bounded soak](SUPPORT.md) samples one daemon at idle. Simultaneous owner failure, multi-hour behavior, live vendor integrations and desktop UI rendering remain unverified.
+
+## Addendum · Controls added since `c9cf945` · 2026-12-19
+
+**Scope.** This addendum covers the Core source changes from `c9cf945` to `2283af0c` (the pinned Core `62985616`): 47 files under `native/src`. The review read the code and ran these checks:
+- 29 hostile requests against `omni-core worker-preview` on a disposable project: 27 were refused, and the 2 accepted ones are explained below;
+- the existing unit, worker and privacy tests;
+- one new regression test.
+
+It used no real CLI, account or customer data.
+
+| Boundary | Reviewed controls and observed evidence | Operational limitation |
+| --- | --- | --- |
+| W5 worker tools | **Grants.** [Worker](src/worker.rs) accepts only exact grants: 1–32 paths, at most 12 editable. It refuses dot paths, sensitive names, `..`, absolute paths, case duplicates and links at any path component. Files must be regular, with one link and no NUL. Limits are 4 MiB per file and 16 MiB per snapshot. **Requests.** Strict JSON refuses duplicate keys and unknown fields, and the request limit is 64 KiB. Each request is bound to a snapshot digest of the root identity and file hashes. [Patches](src/worker/patch.rs) need ordered, exact anchors on editable files, and results are screened for credentials and conflict markers. **Probes.** Each probe was refused without blocking: symlink, linked folder, hard link, FIFO, traversal, dot file, sensitive name, read outside the grant, stale snapshot, read-only patch, overlapping edits, oversized page or request, and credential text on read or in a patch. The project file hashes were unchanged. [Tests](tests/worker_preview.rs) now include the linked folder, FIFO and credential patch cases. | Reads are bounded per dispatch. Up to 8 calls at most 128 KiB each, roughly 1 MiB, can still reach the provider. |
+| Worker provider loop | [Providers](src/worker/providers.rs): the first call is a fixed handshake. Each later call must be one JSON operation; anything else is refused as `worker_tool_denied`. No native tools, paths or staging directory are passed. Before each dispatch the pinned CLI version is probed under the [sandbox](src/provider.rs). The sandbox profile and CLI flags have not changed since `c9cf945`. | The pin checks the reported version string, not the executable hash. A CLI update between the probe and the call is not detected. Version 2.1.347 changed to 2.1.353 mid-session during I5B. |
+| Worker workspaces | **Isolation.** [Staging](src/worker/isolation.rs) is Core-owned: the folder is 0700, files are 0600, and the root inode is pinned. A manifest walk refuses extra entries. **Git.** [Verification checkouts](src/graph/worktree.rs) run Git with a cleared environment and no system or global config. Hooks and fsmonitor are off, the template is empty, protocols are off and pathspecs are literal. Dot paths cannot be written, so `.git` and `.gitattributes` are out of reach. The provider sandbox denies reads under `/private/tmp` and `/private/var/folders`. [Task diffs](src/store/workspaces.rs) accept only recorded paths and re-verify the base hash. | A 5-second Git limit fails closed on very large inputs. |
+| Discovery and Lead dialogue | **Discovery Lead.** [Discovery](src/store/discovery.rs) uses a CLI-only Lead with prompt permission and a validated model ID. Text is limited to 8 KiB and screened. Threads stay bound to the project identity and share the 4-run capacity. A run needs the human's approval of the design. The model may only pick a subset of preset workers and cannot change grants. A fork carries discussion, never unanswered questions. **Worker clarifications.** [Clarifications](src/interaction/dialogue.rs) are answered automatically only with an exact quote from the shared goal, and a peer can veto it. Limits are 2 per task and 12 per run; otherwise the question goes to the human. | Discovery text and designs are durable private history. |
+| Run budget, usage and exit evidence | [Run budgets](src/run_budget.rs) cap calls and automatic retries at 1–1024, shared by all dispatches. [Usage](src/usage.rs) and the execution report record byte counts only. [CLI exits](src/provider.rs) record the exit code, signal, stderr class, byte counts and numeric API status. Their messages are fixed strings; a test confirms that token-like stderr is not copied. No new code writes logs. | The budget is optional. A run started without one has no run-wide call cap. |
+
+**Observations**
+
+1. **Medium priority for cost control.** The run budget is opt-in. The app omits it when the switch is off, and Discovery passes on whatever policy the human chose. Decide whether release builds should start every run with a default budget.
+2. **Medium priority for data minimization.** W5 lets a worker read far more source than the earlier 32 KiB inputs. The [credential screening](src/context.rs) list has not changed. The probe confirmed it accepted a synthetic AWS access key ID (`AKIA…`). The list also has no rule for colon-style assignments such as `password: value`. A granted `.txt` file was accepted as intended. Extend the patterns, or keep sensitive files out of grants, before wider distribution.
+3. **Low priority for data handling.** New durable private records:
+   - Discovery messages, designs and step inputs and outputs;
+   - worker questions and answers;
+   - worker checkpoints with full file outputs and patch anchors;
+   - worker artifact payloads.
+
+   Observation 1 above applies to all of them. The privacy regression does not cover them yet.
+4. **Low priority for qualification.** Worker version pins compare the reported version, not the executable. Requalify after any CLI update, as the [release guide](RELEASE.md#qualified-provider-clis) says.
+5. **Coverage gaps.** No test feeds adversarial prompt injection through a real CLI. Offline doubles cannot show how a provider reacts to hostile file content.
 
 ## Support collection
 

@@ -133,6 +133,32 @@ fn ranges_enforce_grants_input_and_content_checks() {
     deny(root, EDIT, json!({"op":"list"}));
 }
 
+// Security review 2026-12-19: a linked folder, a FIFO and a patch that adds
+// credential-like text must fail without blocking or writing the project.
+#[test]
+fn ranges_refuse_linked_folders_fifos_and_secret_patches() {
+    let dir = fixture();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("c.rs"), "PRIVATE").unwrap();
+    symlink(outside.path(), root.join("linked")).unwrap();
+    deny(root, &["--read", "linked/c.rs"], json!({"op":"list"}));
+    let fifo = std::ffi::CString::new(root.join("pipe.rs").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    deny(root, &["--read", "pipe.rs"], json!({"op":"list"}));
+    let base = snapshot(root, EDIT);
+    let edit = replacement("a.rs", 3, "sample", "password=PRIVATE");
+    deny(
+        root,
+        EDIT,
+        json!({"op":"patch","snapshot":base,"edits":[edit]}),
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("a.rs")).unwrap(),
+        "fn sample() {}\n"
+    );
+}
+
 #[test]
 fn navigation_pages_scoped_matches_and_verifies_graphify() {
     let dir = fixture();

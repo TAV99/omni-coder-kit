@@ -7,7 +7,8 @@ The release pins in `scripts/release.py` now name candidate `25071f4` and prior 
 - **Evidence lookup.** `EVIDENCE` maps each pin to its audit files: `candidate-1/2.json` and `fixed-1/2.json`. Both pins must report no findings.
 - **Diagnostics.** The report digests in `scripts/diagnostics.py` were repinned. The previous reports moved to `evidence/p16/c9cf945/`.
 - **Results.** Audit runs 1 and 3 were clean. Run 2 has a scheduling-noise flag, kept and explained in [CANDIDATE.md](../scripts/core-reliability/CANDIDATE.md). The release check (12/12 P15) and the rollback drill from `c9cf945` passed, and so did the 15-minute soak and diagnostics. Desktop upgrade, reconnect and rollback passed on an offline fixture. See [P16](P16.md).
-- **Still open.** Signing, notarization, a security review of the controls added since `c9cf945`, release approval, and the deferred keyboard and VoiceOver checks.
+- **Security addendum.** The controls added since `c9cf945` were reviewed and probed in [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#addendum--controls-added-since-c9cf945--2026-12-19). No blocking issue was found. Follow-ups: decide on a default run budget, and extend credential screening.
+- **Still open.** Signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
 
 ## I5B trials and CLI exit evidence · 2026-12-19
 
