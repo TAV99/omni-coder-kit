@@ -33,6 +33,47 @@ import Testing
         #expect(width <= Self.narrowDetail, "start screen needs \(width) pt")
     }
 
+    /// The run window's columns: sidebar, detail and inspector, with their width limits.
+    private struct SplitWindow<Detail: View>: View {
+        let detail: Detail
+        var body: some View {
+            NavigationSplitView {
+                List { Text("Sidebar") }
+                    .navigationSplitViewColumnWidth(min: 200, ideal: Metrics.sidebarWidth, max: 300)
+            } detail: {
+                detail.inspector(isPresented: .constant(true)) {
+                    Color.clear.inspectorColumnWidth(min: 300, ideal: Metrics.inspectorWidth, max: 440)
+                }
+            }
+        }
+    }
+
+    /// Width of a 1024 pt window after AppKit lays out the split view around `detail`.
+    private func windowWidth(around detail: some View) async -> CGFloat {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: 772),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: SplitWindow(detail: detail))
+        window.setContentSize(NSSize(width: 1024, height: 772))
+        window.orderFrontRegardless()
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .milliseconds(25))
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        defer { window.close() }
+        return window.frame.width
+    }
+
+    // A minimum below 440 pt is not enough: AppKit controls inside the page can still force the
+    // split view wider. The labelled segmented picker grew the window to 1243 pt and pushed the
+    // sidebar off its left edge (P16 desktop check, 2026-12-19).
+    @Test func startScreenKeepsTheRunWindowAtItsMinimumWidth() async throws {
+        _ = NSApplication.shared.setActivationPolicy(.prohibited)
+        #expect(await windowWidth(around: Color.clear) == 1024)
+        let width = await windowWidth(around: try discoveryView(project: "project"))
+        #expect(width == 1024, "the split view grew the window to \(width) pt")
+    }
+
     @Test func headerFoldsThreadActionsInTheNarrowDetailColumn() {
         _ = NSApplication.shared.setActivationPolicy(.prohibited)
         let threads = [

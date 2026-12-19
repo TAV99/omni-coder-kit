@@ -1,5 +1,21 @@
 # OmniKit desktop handoff · 2026-12-19
 
+## Discovery page squeezed the sidebar · 2026-12-19
+
+**Found** during the P16 desktop check on Core `22d4effe`. At the default 1024 × 772 window, opening "Trao đổi với Lead" and showing the sidebar pushed the split view past the window. The sidebar was clipped on the left, and the inspector on the right. Selecting a run looked normal.
+
+**Cause.** `c3d4702f` was already on this branch through I1. It bounded the page's minimum width, but the provider picker on the start screen still forced the column wider. `Picker` with `.segmented` style is an AppKit segmented control: with its label it needs about 540 pt and cannot shrink. The split view then grew past the 1024 pt window; in a test window it reached 1243 pt. AppKit also saved that state ("NSSplitView Subview Frames"), so later launches restored the overflow, even on threads that do not show the picker.
+
+**Fix.** The picker hides its own label (the "Chọn CLI Lead" group title names it, and the accessibility label stays). A `ViewThatFits` falls back to a menu picker when even the three segments do not fit.
+
+**Verification**
+- New `DiscoveryLayoutTests.startScreenKeepsTheRunWindowAtItsMinimumWidth` lays out the run window's three columns around the page in a 1024 pt window. The window keeps 1024 pt; with the old picker it grows to 1243 pt.
+- `swift build --build-tests -Xswiftc -warnings-as-errors` reported 0 warnings. `swift test` passed 104 + 26 + 231 tests.
+- The Release `xcodebuild` succeeded with signing off and bundle `dev.omni.native.emptyresize`. Executable SHA-256: `213fdb671f23a36babe7feadd86c5aa1c41352c2a03a2feee61e671b1c2705e2`.
+- **Screen check.** The app ran against Core `22d4effe` on the upgraded P16 fixture with saved split positions cleared. At 1024 pt, Discovery with the sidebar shown laid out as sidebar 0–240, detail 240–684 and inspector 684–1024, with nothing clipped. Switching between run #1 and Discovery kept that layout, and AppKit saved a 240 + 1024 pt split.
+
+**Known limit.** A Mac that already saved the overflowing split state with an earlier build keeps restoring it on Discovery at 1024 pt with the sidebar shown. Clearing the saved split frames for the bundle recovers it; other recovery paths were not tested. The run page is not affected.
+
 ## Empty window wording and resize check · 2026-12-19
 
 **What changed.** A window whose project already has runs, with none selected, no longer says "Chưa có run".

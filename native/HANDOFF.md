@@ -6,7 +6,7 @@ The release pins now name candidate `eca429c` and prior `c9cf945`. The candidate
 
 - **Evidence.** The new audit files are `candidate-1/2/3.json`, and the pin uses runs 1 and 2. The `62985616` audit moved to `scripts/core-reliability/candidate-62985616/`, and its P16 reports to `evidence/p16/62985616/`. The diagnostics digests and the release test hash were repinned.
 - **Results.** All three audit runs were clean. The release check (12/12 P15), the rollback drill from `c9cf945`, the 15-minute soak and diagnostics passed. Desktop upgrade, reconnect and rollback passed. See [P16](P16.md).
-- **Found.** The Discovery page clips the sidebar at 1024 × 772. `c3d4702f` on `claude/lead-execution-ui` likely fixes it; it is not on this branch.
+- **Found and fixed.** The Discovery page clipped the sidebar at 1024 × 772. The cause was the labelled segmented provider picker, not a missing `c3d4702f` (I1 already carries it). See the [desktop handoff](../apps/macos/HANDOFF.md#discovery-page-squeezed-the-sidebar--2026-12-19).
 - **Still open.** Live requalification on `22d4effe` (needs approval), signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
 
 ## P16 release pair rotation to 62985616 · 2026-12-19

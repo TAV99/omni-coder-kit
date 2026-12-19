@@ -114,6 +114,16 @@ struct DiscoveryView: View {
         .background(Tone.error.mark.opacity(0.08))
     }
 
+    private var providerPicker: some View {
+        Picker("Nhà cung cấp CLI", selection: $session.selectedProvider) {
+            ForEach(Runtime.allCases, id: \.self) { runtime in
+                Text(DiscoveryText.provider(runtime)).tag(runtime)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel("Chọn CLI Lead")
+    }
+
     private var startPane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.inspectorBlock) {
@@ -126,13 +136,13 @@ struct DiscoveryView: View {
 
                 GroupBox("Chọn CLI Lead") {
                     VStack(alignment: .leading, spacing: Metrics.md) {
-                        Picker("Nhà cung cấp CLI", selection: $session.selectedProvider) {
-                            ForEach(Runtime.allCases, id: \.self) { runtime in
-                                Text(DiscoveryText.provider(runtime)).tag(runtime)
-                            }
+                        // AppKit's segmented control cannot shrink below its labels, and the split view
+                        // grows the window to fit it. The group title names the choice, so the picker
+                        // drops its own label and turns into a menu when even the segments do not fit.
+                        ViewThatFits(in: .horizontal) {
+                            providerPicker.pickerStyle(.segmented).fixedSize()
+                            providerPicker.pickerStyle(.menu)
                         }
-                        .pickerStyle(.segmented)
-                        .accessibilityLabel("Chọn CLI Lead")
 
                         TextField("Model (để trống để dùng mặc định của CLI)", text: $session.selectedModel)
                             .textFieldStyle(.roundedBorder)
