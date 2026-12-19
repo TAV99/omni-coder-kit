@@ -40,8 +40,18 @@ It used no real CLI, account or customer data.
 
 **Observations**
 
-1. **Medium priority for cost control.** The run budget is opt-in. The app omits it when the switch is off, and Discovery passes on whatever policy the human chose. Decide whether release builds should start every run with a default budget.
-2. **Medium priority for data minimization.** W5 lets a worker read far more source than the earlier 32 KiB inputs. The [credential screening](src/context.rs) list has not changed. The probe confirmed it accepted a synthetic AWS access key ID (`AKIA…`). The list also has no rule for colon-style assignments such as `password: value`. A granted `.txt` file was accepted as intended. Extend the patterns, or keep sensitive files out of grants, before wider distribution.
+1. **Accepted risk: cost control.** The run budget is opt-in. The app omits it when the switch is off, and Discovery passes on whatever policy the human chose. On 2026-12-19 the owner decided against a default budget: a run may keep retrying failures until it succeeds. The owner accepts the cost and the risk of a failure loop. The budget remains available per run.
+2. **Fixed in source, not yet in the pinned Core: data minimization.** W5 lets a worker read far more source than the earlier 32 KiB inputs. The probe of Core `62985616` showed two gaps: the screening accepted a synthetic AWS access key ID (`AKIA…`), and it had no rule for `password: value`. A granted `.txt` file was accepted as intended.
+
+   On 2026-12-19, [credential screening](src/context.rs) gained rules for:
+   - standalone `AKIA` and `ASIA` key IDs;
+   - `aws_secret_access_key` with spaced or colon separators;
+   - a quoted `password: "…"` anywhere;
+   - an unquoted `password: value` line, such as YAML.
+
+   Type annotations, `${VAR}` placeholders, empty strings and prose with spaces are still accepted. The rebuilt worker preview refused the earlier probes.
+
+   These rules apply only once a new release pair is pinned. Remaining gaps: an unquoted password in the middle of a sentence, and secret formats outside the list. Keep sensitive files out of grants.
 3. **Low priority for data handling.** New durable private records:
    - Discovery messages, designs and step inputs and outputs;
    - worker questions and answers;

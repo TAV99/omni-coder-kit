@@ -105,13 +105,82 @@ pub(super) fn check_text(text: &str) -> Result<()> {
             "password =",
             "access_token=",
             "aws_secret_access_key=",
+            "aws_secret_access_key =",
+            "aws_secret_access_key:",
             "aiza"
         ]
         .iter()
-        .any(|needle| lower.contains(needle)),
+        .any(|needle| lower.contains(needle))
+            && !aws_access_key(text)
+            && !quoted_password(&lower)
+            && !lower.lines().any(password_line),
         "Possible credential in input or output"
     );
     Ok(())
+}
+
+// Long-term (AKIA) and temporary (ASIA) access key IDs: four letters and 16
+// uppercase letters or digits, standing alone.
+fn aws_access_key(text: &str) -> bool {
+    let b = text.as_bytes();
+    let word = |i: usize| b.get(i).is_some_and(u8::is_ascii_alphanumeric);
+    b.windows(20).enumerate().any(|(i, w)| {
+        (w.starts_with(b"AKIA") || w.starts_with(b"ASIA"))
+            && w[4..]
+                .iter()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+            && (i == 0 || !word(i - 1))
+            && !word(i + 20)
+    })
+}
+
+// `password: "value"` anywhere, including JSON and object literals. An empty
+// string is a placeholder.
+fn quoted_password(lower: &str) -> bool {
+    lower.match_indices("password").any(|(i, key)| {
+        let rest = lower[i + key.len()..].trim_start_matches(['"', '\'']);
+        let Some(rest) = rest.trim_start().strip_prefix(':') else {
+            return false;
+        };
+        let mut chars = rest.trim_start().chars();
+        matches!(chars.next(), Some(q @ ('"' | '\'' | '`')) if chars.next().is_some_and(|c| c != q))
+    })
+}
+
+// A YAML or properties line such as `db_password: value`. Type annotations
+// (`password: String,`, `password: str`), placeholders (`${VAR}`) and prose
+// with spaces are left alone.
+fn password_line(line: &str) -> bool {
+    const TYPES: [&str; 14] = [
+        "str",
+        "string",
+        "bool",
+        "boolean",
+        "int",
+        "integer",
+        "number",
+        "bytes",
+        "any",
+        "unknown",
+        "none",
+        "null",
+        "object",
+        "secretstr",
+    ];
+    let line = line.trim_start();
+    let line = line.strip_prefix("- ").unwrap_or(line);
+    let end = line
+        .find(|c: char| !(c.is_ascii_alphanumeric() || "_.-".contains(c)))
+        .unwrap_or(line.len());
+    let key = &line[..end];
+    let Some(value) = line[end..].trim_start().strip_prefix(':') else {
+        return false;
+    };
+    let value = value.trim();
+    (key.ends_with("password") || key.ends_with("passwd"))
+        && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !value.contains(|c: char| c.is_whitespace() || "<>()[]{}&|,;".contains(c))
+        && !TYPES.contains(&value)
 }
 
 pub(crate) fn check_edit(text: &str, max_bytes: usize) -> Result<()> {
@@ -275,6 +344,42 @@ mod tests {
         );
         assert!(load(root, "read", "", &["../review".into()]).is_err());
         assert!(load(root, "read", "", &["absent".into()]).is_err());
+    }
+
+    #[test]
+    fn screen_aws_keys_and_colon_style_passwords() {
+        let id = format!("AKIA{}", "X7".repeat(8));
+        let temporary = format!("ASIA{}", "Q".repeat(16));
+        for text in [
+            format!("key = \"{id}\""),
+            format!("{temporary}\n"),
+            "aws_secret_access_key = abc".into(),
+            "AWS_SECRET_ACCESS_KEY: abc".into(),
+            "password: hunter2".into(),
+            "  - db_password: s3cr3t".into(),
+            "Passwd: abc".into(),
+            r#"{"password": "abc"}"#.into(),
+            "login(password: 'abc')".into(),
+            "user:\n  password: abc==\n".into(),
+        ] {
+            assert!(check_text(&text).is_err(), "{text}");
+        }
+        for text in [
+            format!("x{id}"),
+            format!("{id}9"),
+            "AKIA-not-a-key".into(),
+            "os.environ[\"AWS_SECRET_ACCESS_KEY\"]".into(),
+            "    password: String,".into(),
+            "password: str".into(),
+            "password: Optional[str] = None".into(),
+            "password: ${DB_PASSWORD}".into(),
+            "Password: enter your account password".into(),
+            r#"{"password": ""}"#.into(),
+            "let password: String".into(),
+            "password?: string;".into(),
+        ] {
+            assert!(check_text(&text).is_ok(), "{text}");
+        }
     }
 
     #[test]
