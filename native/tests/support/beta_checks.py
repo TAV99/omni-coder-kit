@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import io
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -42,7 +43,9 @@ class Package(unittest.TestCase):
         (stubs / "open").write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$HOME/opened"\n')
         (stubs / "open").chmod(0o755)
         self.path = f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin"
-        self.env = {"HOME": str(self.home), "PATH": self.path, "TMPDIR": str(self.root) + "/", "LANG": "C"}
+        # Terminal's usual locale. Under UTF-8, bash 3.2 reads "$NAME…" as part of the variable name.
+        self.env = {"HOME": str(self.home), "PATH": self.path, "TMPDIR": str(self.root) + "/",
+                    "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -203,6 +206,11 @@ class Package(unittest.TestCase):
         self.assertFalse((self.support / "Beta").exists())
         kept = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", package / "omni-core"])
         self.assertEqual(kept.returncode, 0)
+
+    def test_no_variable_runs_into_non_ascii_text(self):
+        for name in ("install.sh", "omni-beta"):
+            text = (beta.TOOLS / name).read_text()
+            self.assertIsNone(re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", text), name)
 
     def test_builder_inputs(self):
         with self.assertRaises(ValueError):

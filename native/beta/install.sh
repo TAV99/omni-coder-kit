@@ -134,7 +134,7 @@ mkdir -p "$BETA"
 # Every Core this beta installed, so uninstall can remove them all.
 grep -qx "$digest" "$BETA/cores" 2>/dev/null || echo "$digest" >> "$BETA/cores"
 
-echo "Installing the app to $APP…"
+echo "Installing the app to ${APP}…"
 mkdir -p "$HOME/Applications"
 previous_version="$(state previous_version)"
 previous_core="$(state previous_core)"
