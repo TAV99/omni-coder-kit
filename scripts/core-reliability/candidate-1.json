@@ -2,16 +2,16 @@
   "arch": "arm64",
   "audit_sha256": "99a5d4e4a475a60f158436acbc4891ed6acad038aa2e745be035e6bafe7915da",
   "churn": {
-    "already_saved": 6,
+    "already_saved": 8,
     "approval_winners": 1,
     "capacity": 4,
     "chat_answers": 14,
     "cycle_ms": {
       "n": 200,
-      "p100": 70.812,
-      "p50": 7.041,
-      "p95": 67.045,
-      "p99": 69.206
+      "p100": 87.824,
+      "p50": 7.331,
+      "p95": 68.191,
+      "p99": 86.368
     },
     "immediate_disconnects": 12,
     "pause_resume_pairs": 5,
@@ -19,34 +19,34 @@
     "race_clients": 4,
     "samples_every_40_runs": [
       {
-        "cpu_s": 0.11,
+        "cpu_s": 0.12,
         "fds": 8,
-        "rss_kib": 7072
+        "rss_kib": 6912
       },
       {
         "cpu_s": 0.18,
         "fds": 8,
-        "rss_kib": 7216
+        "rss_kib": 6944
       },
       {
-        "cpu_s": 0.26,
+        "cpu_s": 0.27,
         "fds": 8,
-        "rss_kib": 7296
+        "rss_kib": 6752
       },
       {
-        "cpu_s": 0.35,
+        "cpu_s": 0.31,
         "fds": 8,
-        "rss_kib": 7360
+        "rss_kib": 6688
       },
       {
-        "cpu_s": 0.42,
+        "cpu_s": 0.38,
         "fds": 8,
-        "rss_kib": 7456
+        "rss_kib": 6672
       },
       {
-        "cpu_s": 0.51,
+        "cpu_s": 0.44,
         "fds": 8,
-        "rss_kib": 7552
+        "rss_kib": 6768
       }
     ],
     "terminal_counts": {
@@ -57,7 +57,7 @@
   "cleanup": true,
   "contention": {
     "health_pending_after_300ms": false,
-    "observed_completion_ms": 0.62
+    "observed_completion_ms": 0.6
   },
   "core": "0.1.0",
   "corrupt": {
@@ -71,49 +71,49 @@
   },
   "large": {
     "after": {
-      "cpu_s": 0.87,
+      "cpu_s": 0.45,
       "fds": 8,
-      "rss_kib": 9472
+      "rss_kib": 7600
     },
     "before": {
       "cpu_s": 0.01,
       "fds": 8,
-      "rss_kib": 8480
+      "rss_kib": 8416
     },
     "concurrent_ms": {
       "health": {
         "n": 100,
-        "p100": 0.576,
-        "p50": 0.193,
-        "p95": 0.43,
-        "p99": 0.567
+        "p100": 0.438,
+        "p50": 0.13,
+        "p95": 0.331,
+        "p99": 0.405
       },
       "history": {
         "n": 100,
-        "p100": 3.841,
-        "p50": 2.485,
-        "p95": 3.14,
-        "p99": 3.503
+        "p100": 2.322,
+        "p50": 0.737,
+        "p95": 1.786,
+        "p99": 2.015
       },
       "projects": {
         "n": 100,
-        "p100": 3.412,
-        "p50": 2.518,
-        "p95": 2.961,
-        "p99": 3.372
+        "p100": 2.289,
+        "p50": 1.463,
+        "p95": 2.082,
+        "p99": 2.288
       },
       "snapshot": {
         "n": 100,
-        "p100": 3.275,
-        "p50": 1.094,
-        "p95": 2.695,
-        "p99": 3.258
+        "p100": 2.385,
+        "p50": 0.74,
+        "p95": 1.773,
+        "p99": 1.888
       }
     },
     "events": 32000,
-    "events_replay_ms": 43.69,
+    "events_replay_ms": 37.68,
     "history_pages": 200,
-    "migration_to_health_ms": 32.2,
+    "migration_to_health_ms": 32.15,
     "projects": 100,
     "restored_note_count": 1,
     "restored_runs_and_events_match": true,
@@ -121,41 +121,41 @@
     "serial_ms": {
       "filtered": {
         "n": 100,
-        "p100": 3.514,
-        "p50": 1.756,
-        "p95": 2.215,
-        "p99": 3.246
+        "p100": 0.802,
+        "p50": 0.579,
+        "p95": 0.737,
+        "p99": 0.777
       },
       "health": {
         "n": 100,
-        "p100": 0.918,
-        "p50": 0.361,
-        "p95": 0.683,
-        "p99": 0.724
+        "p100": 0.83,
+        "p50": 0.22,
+        "p95": 0.518,
+        "p99": 0.827
       },
       "history": {
         "n": 100,
-        "p100": 3.555,
-        "p50": 1.659,
-        "p95": 2.408,
-        "p99": 2.89
+        "p100": 1.871,
+        "p50": 0.806,
+        "p95": 1.395,
+        "p99": 1.699
       },
       "projects": {
         "n": 100,
-        "p100": 3.659,
-        "p50": 2.943,
-        "p95": 3.322,
-        "p99": 3.573
+        "p100": 2.018,
+        "p50": 1.387,
+        "p95": 1.906,
+        "p99": 1.999
       }
     },
     "timeline_ms": {
-      "first": 0.405,
+      "first": 0.35,
       "n": 41,
-      "p100": 0.867,
-      "p50": 0.692,
-      "p95": 0.847,
-      "p99": 0.867,
-      "total": 26.543
+      "p100": 0.818,
+      "p50": 0.65,
+      "p95": 0.804,
+      "p99": 0.818,
+      "total": 25.614
     },
     "wal_receipt_replayed": true
   },
@@ -182,103 +182,103 @@
     "project_blocked": false,
     "restart_unblocked": true
   },
-  "sha256": "62985616d4bca813498d2390880915d41f1ffbedca2c00ab6e3b40a44ef9441a",
+  "sha256": "22d4effeecc6f7963ab30754f32ce4884fca775aa16ac81399eccf50c1fdc21d",
   "small": {
     "after": {
-      "cpu_s": 0.39,
+      "cpu_s": 0.32,
       "fds": 8,
-      "rss_kib": 6528
+      "rss_kib": 6464
     },
     "before": {
       "cpu_s": 0.01,
       "fds": 8,
-      "rss_kib": 5520
+      "rss_kib": 5536
     },
     "concurrent_ms": {
       "health": {
         "n": 100,
-        "p100": 2.422,
-        "p50": 0.378,
-        "p95": 0.775,
-        "p99": 1.528
+        "p100": 1.662,
+        "p50": 0.358,
+        "p95": 0.791,
+        "p99": 1.636
       },
       "history": {
         "n": 100,
-        "p100": 2.097,
-        "p50": 0.595,
-        "p95": 1.303,
-        "p99": 1.615
+        "p100": 2.374,
+        "p50": 0.507,
+        "p95": 1.182,
+        "p99": 1.681
       },
       "projects": {
         "n": 100,
-        "p100": 3.039,
-        "p50": 0.954,
-        "p95": 1.496,
-        "p99": 2.321
+        "p100": 3.667,
+        "p50": 0.858,
+        "p95": 1.693,
+        "p99": 2.102
       },
       "snapshot": {
         "n": 100,
-        "p100": 2.383,
-        "p50": 0.718,
-        "p95": 1.301,
-        "p99": 1.53
+        "p100": 2.643,
+        "p50": 0.564,
+        "p95": 1.161,
+        "p99": 2.609
       }
     },
     "events": 2300,
-    "events_replay_ms": 34.88,
+    "events_replay_ms": 34.32,
     "history_pages": 2,
-    "migration_to_health_ms": 31.58,
+    "migration_to_health_ms": 32.19,
     "projects": 100,
     "runs": 100,
     "serial_ms": {
       "filtered": {
         "n": 100,
-        "p100": 1.13,
-        "p50": 0.644,
-        "p95": 1.024,
-        "p99": 1.12
+        "p100": 0.8,
+        "p50": 0.312,
+        "p95": 0.663,
+        "p99": 0.788
       },
       "health": {
         "n": 100,
-        "p100": 1.279,
-        "p50": 0.352,
-        "p95": 0.756,
-        "p99": 1.261
+        "p100": 0.588,
+        "p50": 0.219,
+        "p95": 0.461,
+        "p99": 0.582
       },
       "history": {
         "n": 100,
-        "p100": 4.779,
-        "p50": 1.684,
-        "p95": 2.921,
-        "p99": 3.923
+        "p100": 2.639,
+        "p50": 1.253,
+        "p95": 2.196,
+        "p99": 2.3
       },
       "projects": {
         "n": 100,
-        "p100": 4.001,
-        "p50": 1.109,
-        "p95": 1.974,
-        "p99": 2.951
+        "p100": 2.004,
+        "p50": 0.884,
+        "p95": 1.462,
+        "p99": 1.801
       }
     },
     "timeline_ms": {
-      "first": 0.36,
+      "first": 0.312,
       "n": 41,
-      "p100": 0.789,
-      "p50": 0.615,
-      "p95": 0.755,
-      "p99": 0.789,
-      "total": 23.635
+      "p100": 0.765,
+      "p50": 0.579,
+      "p95": 0.743,
+      "p99": 0.765,
+      "total": 22.888
     }
   },
   "worker_exit": {
     "cancel": {
       "alive_at_return": false,
-      "exit_observed_ms": 33.59,
+      "exit_observed_ms": 29.08,
       "remaining_scratch_dirs": 0
     },
     "crash": {
       "alive_at_return": false,
-      "exit_observed_ms": 1.34,
+      "exit_observed_ms": 1.41,
       "remaining_scratch_dirs": 0
     }
   }
