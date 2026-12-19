@@ -2,7 +2,30 @@
 
 **Selected for I5B preparation; live trial not approved.** On 2026-12-19 the owner had the repository preflight repinned to this package. This package replaces the [I4D pair](I4D-evidence.md) as the proposed build for an [I5B trial](I5-live.md#i5b--authorization-required), because only this build carries the [run budget](../../LEAD-EXECUTION.md#run-budget) that a zero-retry trial needs. The I4D package, its I5A receipt and its evidence stay unchanged. This document approves no live version check, login, request, model, account route, budget or spend.
 
-## Selected package
+## Current package · rebuilt from `c9968f21`
+
+After the two failed trials, Core gained [redacted CLI exit evidence](../../IPC.md) (`73ad3196`), and the package was rebuilt from a clean checkout of `codex/worker-i4-integration` at `c9968f21b2d403a19bcd856d34a484240f650959`. The [preflight](../../../scripts/core-reliability/i5_preflight.py) now pins this package. The `7dcccc2d` package below and its evidence are kept unchanged for the trial record.
+
+| Item | SHA-256 |
+| --- | --- |
+| Manifest covering 14 files (`native/target/i5b-c9968f21`) | `6ce93fefb260bcefb36e84c1e01b8ef7f91c05cefb83798eee25e1a3d35755f5` |
+| Release Core | `62985616d4bca813498d2390880915d41f1ffbedca2c00ab6e3b40a44ef9441a` |
+| Release desktop executable (`dev.omni.native.i5bc9968f21`, unsigned) | `4f5497f111d2cfc01c591306b4b459eff329de85be8a864dd552eef93bf2d5cb` |
+| Offline CLI double, check, prepare, team and policies | Byte-identical to the `7dcccc2d` package |
+| Readiness inputs | `3ece055377cc1f7b…` |
+
+Evidence is in [`evidence/i5b-c9968f21`](../../evidence/i5b-c9968f21):
+- **Package check.** Six cases passed, including budgets 10/0 and 9/0. The manifest verified before and after.
+- **Preflight.** Tests passed three times. The pinned preflight passed with zero CLI launches and the run budget kept at the plan gate.
+- **Stress.** 21 of 21 passes.
+- **Storage.** Restore preserved 1,761,360 private bytes with no replay calls.
+- **Profiles.** Unicode search hit p95 was 11.962 ms at 5,000 steps and 48.387 ms at 20,000. That is back to the I4D level, so the earlier 71 ms sample was noise.
+- **Soak.** 600 s, zero timeouts, no findings.
+- **Candidate.** 12 P15 checks, no leaked children.
+
+Full test results for `73ad3196` are in the [handoff](../../HANDOFF.md#i5b-trials-and-cli-exit-evidence--2026-12-19).
+
+## Previous package · `7dcccc2d`
 
 The local copy is `native/target/i5b-7dcccc2d`. It is ignored output, built on macOS 26.6.2 arm64 from a clean checkout of `codex/worker-i4-integration` at `7dcccc2defa266d249ea80e1b6a75580470dbb9a`, tree `88f56ee7be7c`. That commit combines Core `402c9113`, the I6 resolution `884a6d9d` and the SwiftUI run budget `d1c2eb20`, together with the integration fixes in the [desktop handoff](../../../apps/macos/HANDOFF.md#integration--codexrun-budget-integration).
 

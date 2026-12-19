@@ -13,9 +13,9 @@ import audit
 import release
 from release import require
 
-PAIR = NATIVE / 'target/i5b-7dcccc2d'
+PAIR = NATIVE / 'target/i5b-c9968f21'
 CAPS = NATIVE / 'examples/coordinate/worker-capabilities.json'
-MANIFEST = '966f19d635d8dd11ccd7c200e4300d43fd04b2acbe93c83db721d845dced3d04'
+MANIFEST = '6ce93fefb260bcefb36e84c1e01b8ef7f91c05cefb83798eee25e1a3d35755f5'
 METHODS = {'v1.' + name for name in (
     'health history stop probe start save_team provider_registry discovery_open discovery_send discovery_read '
     'design_propose design_decide team_propose design_start_plan snapshot approve_plan '

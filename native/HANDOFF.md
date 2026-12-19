@@ -9,7 +9,7 @@ The working tree adds redacted CLI exit evidence. It is not yet committed:
 - **Signals.** The provider owner now reports a signal as code 128 plus the signal, instead of always 1.
 - **Unchanged behavior.** Existing error messages and outcome classification stay the same.
 - **Checks.** fmt and Clippy passed. Rust passed 358 tests with 8 ignored. 28 Python tests passed. Swift passed 359 tests with 0 warnings. `--require-i4b` matched P15B 10/10 across 97 tests, I3 8/8 and I4B 6/6, with `RustRunBudgetTests` passing. `npm test` passed 3,425 with 12 skipped. The new Core is `62985616…`.
-- **Before the next trial.** Because Core changed, the I5B package and preflight pin must be rebuilt and reviewed, and one approved reproduction is needed.
+- **Before the next trial.** Committed as `73ad3196`. The package was rebuilt as `native/target/i5b-c9968f21` (manifest `6ce93fef…`), and the preflight was repinned and passed with the full readiness suite. One approved reproduction is still needed.
 
 ## Run Budget and I6 integration
 
