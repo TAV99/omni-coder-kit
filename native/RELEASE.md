@@ -7,14 +7,14 @@ These CLI checks run offline in a dedicated checkout. They never take an applica
 | Role | Reviewed source and evidence | Platform | Protocol | SQLite |
 | --- | --- | --- | --- | --- |
 | Prior | `c9cf945` and the two [fixed runs](../scripts/core-reliability/FIX.md), executable `0a751c29…` | macOS arm64 | v1 | v3 |
-| Candidate | `25071f4` and the two [candidate runs](../scripts/core-reliability/CANDIDATE.md), executable `62985616…` built from `2283af0c` | macOS arm64 | v1 | v3 |
+| Candidate | `eca429c` and the two [candidate runs](../scripts/core-reliability/CANDIDATE.md), executable `22d4effe…` built from `c5228037` | macOS arm64 | v1 | v3 |
 | Migration fixture | [Synthetic pre-memory store](tests/fixtures/v2.sql) | macOS arm64 | n/a | v2 → v3 |
 
-Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision: `candidate-1/2.json` at the candidate pin and `fixed-1/2.json` at the prior pin. Both must report no findings. The pair rotated on 2026-12-19; the earlier pair was `1237abe` → `c9cf945`. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
+Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision: `candidate-1/2.json` at the candidate pin and `fixed-1/2.json` at the prior pin. Both must report no findings. The pair rotated twice on 2026-12-19: first to candidate `25071f4` (`62985616…`), then to `eca429c` for the extended credential screening. The earlier pair was `1237abe` → `c9cf945`. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
 
 ## Qualified provider CLIs
 
-Live qualification is recorded separately from the Core pair above. The trial ran on the executable that is now the pinned candidate. These CLI versions do not change the release pins.
+Live qualification is recorded separately from the Core pair above. The trial ran on `62985616…`, the previous candidate. The pinned `22d4effe…` differs only by extended credential screening and has not been requalified live. These CLI versions do not change the release pins.
 
 | Role | CLI version | Model | Core build | Result |
 | --- | --- | --- | --- | --- |

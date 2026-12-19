@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 AUDIT = ROOT.parent / "scripts/core-reliability"
 # Reviewed source snapshots containing the release evidence. Update both pins
 # only after a new offline matrix and independent review of the binary hashes.
-CURRENT = "25071f455990598ce74af3396664204f1eeadf54"
+CURRENT = "eca429ca0e78e8c6848f019894be4837bae6b600"
 OLD = "c9cf945a28c962de6e07604d5a2c6c15758a0596"
 # Audit report prefix for each pin, read at that pin's revision. Both are
 # post-fix candidates, so both must report no findings.

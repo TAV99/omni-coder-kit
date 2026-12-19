@@ -72,7 +72,7 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
 | [P15C](plans/P15C-full-application.md) | Full application E2E | Two bounded live routes passed on the baseline. Offline cases, accessibility and the integrated desktop retest remain open. Further live use requires separate authorization. |
-| [P16](plans/P16-production-readiness.md) | Production Readiness | On 2026-12-19 the [release pair was rotated](P16.md) to Core `62985616` (pin `25071f4`, prior `c9cf945`). Audit, release matrix, rollback drill, 15-minute soak, diagnostics and desktop upgrade, reconnect and rollback passed on arm64. The [security addendum](SECURITY-PRIVACY.md#addendum--controls-added-since-c9cf945--2026-12-19) for the new controls found no blocking issue. Signing, notarization and release approval remain open. |
+| [P16](plans/P16-production-readiness.md) | Production Readiness | On 2026-12-19 the [release pair was rotated](P16.md) to Core `22d4effe` with extended credential screening (pin `eca429c`, prior `c9cf945`). Audit, release matrix, rollback drill, 15-minute soak, diagnostics and desktop upgrade, reconnect and rollback passed on arm64. The Discovery page clips the sidebar at the default window size. The [security addendum](SECURITY-PRIVACY.md#addendum--controls-added-since-c9cf945--2026-12-19) for the new controls found no blocking issue. Signing, notarization and release approval remain open. |
 
 ### Lead workflow on `codex/lead-design`
 

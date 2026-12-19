@@ -1,6 +1,6 @@
 # Core security and privacy review · 2026-12-15
 
-Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The release pins moved to `25071f4` on 2026-12-19. The controls added since `c9cf945` are reviewed in the [addendum](#addendum--controls-added-since-c9cf945--2026-12-19). The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
+Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The release pins moved to `25071f4` and then to `eca429c` (Core `22d4effe`) on 2026-12-19. The controls added since `c9cf945` are reviewed in the [addendum](#addendum--controls-added-since-c9cf945--2026-12-19). The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
 
 ## Evidence by boundary
 
@@ -23,7 +23,7 @@ Scope covers the existing Rust controls at `c9cf945` and the offline verificatio
 
 ## Addendum · Controls added since `c9cf945` · 2026-12-19
 
-**Scope.** This addendum covers the Core source changes from `c9cf945` to `2283af0c` (the pinned Core `62985616`): 47 files under `native/src`. The review read the code and ran these checks:
+**Scope.** This addendum covers the Core source changes from `c9cf945` to `2283af0c` (Core `62985616`, pinned at the time): 47 files under `native/src`. The review read the code and ran these checks:
 - 29 hostile requests against `omni-core worker-preview` on a disposable project: 27 were refused, and the 2 accepted ones are explained below;
 - the existing unit, worker and privacy tests;
 - one new regression test.
@@ -41,7 +41,7 @@ It used no real CLI, account or customer data.
 **Observations**
 
 1. **Accepted risk: cost control.** The run budget is opt-in. The app omits it when the switch is off, and Discovery passes on whatever policy the human chose. On 2026-12-19 the owner decided against a default budget: a run may keep retrying failures until it succeeds. The owner accepts the cost and the risk of a failure loop. The budget remains available per run.
-2. **Fixed in source, not yet in the pinned Core: data minimization.** W5 lets a worker read far more source than the earlier 32 KiB inputs. The probe of Core `62985616` showed two gaps: the screening accepted a synthetic AWS access key ID (`AKIA…`), and it had no rule for `password: value`. A granted `.txt` file was accepted as intended.
+2. **Fixed in the pinned Core `22d4effe`: data minimization.** W5 lets a worker read far more source than the earlier 32 KiB inputs. The probe of Core `62985616` showed two gaps: the screening accepted a synthetic AWS access key ID (`AKIA…`), and it had no rule for `password: value`. A granted `.txt` file was accepted as intended.
 
    On 2026-12-19, [credential screening](src/context.rs) gained rules for:
    - standalone `AKIA` and `ASIA` key IDs;
@@ -51,7 +51,7 @@ It used no real CLI, account or customer data.
 
    Type annotations, `${VAR}` placeholders, empty strings and prose with spaces are still accepted. The rebuilt worker preview refused the earlier probes.
 
-   These rules apply only once a new release pair is pinned. Remaining gaps: an unquoted password in the middle of a sentence, and secret formats outside the list. Keep sensitive files out of grants.
+   The release pair was rotated to this build the same day. Remaining gaps: an unquoted password in the middle of a sentence, and secret formats outside the list. Keep sensitive files out of grants.
 3. **Low priority for data handling.** New durable private records:
    - Discovery messages, designs and step inputs and outputs;
    - worker questions and answers;

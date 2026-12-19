@@ -1,6 +1,15 @@
 # Omni Native Core handoff · 2026-12-19
 
-## P16 release pair rotation · 2026-12-19
+## P16 rotation to Core 22d4effe · 2026-12-19
+
+The release pins now name candidate `eca429c` and prior `c9cf945`. The candidate is Core `22d4effe`, the release build of `c5228037`, with the AWS key and `password: value` screening.
+
+- **Evidence.** The new audit files are `candidate-1/2/3.json`, and the pin uses runs 1 and 2. The `62985616` audit moved to `scripts/core-reliability/candidate-62985616/`, and its P16 reports to `evidence/p16/62985616/`. The diagnostics digests and the release test hash were repinned.
+- **Results.** All three audit runs were clean. The release check (12/12 P15), the rollback drill from `c9cf945`, the 15-minute soak and diagnostics passed. Desktop upgrade, reconnect and rollback passed. See [P16](P16.md).
+- **Found.** The Discovery page clips the sidebar at 1024 × 772. `c3d4702f` on `claude/lead-execution-ui` likely fixes it; it is not on this branch.
+- **Still open.** Live requalification on `22d4effe` (needs approval), signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
+
+## P16 release pair rotation to 62985616 · 2026-12-19
 
 The release pins in `scripts/release.py` now name candidate `25071f4` and prior `c9cf945`. The candidate is Core `62985616`, the release build of `2283af0c` and the I5B executable.
 

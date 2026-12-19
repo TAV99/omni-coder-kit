@@ -19,10 +19,10 @@ import soak
 
 EVIDENCE = r.ROOT / "evidence/p16"
 # Reviewed release and restore reports for the pinned pair. Rotate together with
-# the release pins; the previous pair's reports are kept under evidence/p16/c9cf945.
+# the release pins; earlier reports are kept in subfolders of evidence/p16.
 PINS = {
-    "candidate": "a1986a0fd3c7ed818e2d09b1da657212a88da37ade400336e7ddf01ed3a3b019",
-    "restore": "67dca69d91b2a43e55cabbc7e3a03c300eac2e2cab63a37bd0d17ba7375b667b",
+    "candidate": "02fc20ef8c70b1d5707605025af7a94df7f8e4174577674c781b59891bd1e202",
+    "restore": "36d382381817cc8d34d99091bb291e5d25eb6c1e4d96a1909a78739eff0ec7ba",
 }
 LIMIT = 65536
 INVALID = {"status": "invalid_evidence"}

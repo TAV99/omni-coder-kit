@@ -1,0 +1,140 @@
+{
+  "cleanup": true,
+  "core": "0.1.0",
+  "counts": {
+    "awaiting_human": 15,
+    "cancelled": 300
+  },
+  "elapsed_seconds": 900.05,
+  "events": 2070,
+  "findings": [],
+  "health_ms": {
+    "n": 300,
+    "p100": 4.804,
+    "p50": 0.336,
+    "p95": 0.529,
+    "p99": 1.038
+  },
+  "idle": [
+    {
+      "cpu_s": 0.01,
+      "fds": 8,
+      "rss_kib": 5232,
+      "second": 0.02,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.13,
+      "fds": 8,
+      "rss_kib": 7344,
+      "second": 60.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.25,
+      "fds": 8,
+      "rss_kib": 7248,
+      "second": 120.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.36,
+      "fds": 8,
+      "rss_kib": 7696,
+      "second": 180.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.46,
+      "fds": 8,
+      "rss_kib": 7552,
+      "second": 240.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.57,
+      "fds": 8,
+      "rss_kib": 7488,
+      "second": 300.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.68,
+      "fds": 8,
+      "rss_kib": 7696,
+      "second": 360.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.79,
+      "fds": 8,
+      "rss_kib": 7392,
+      "second": 420.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 0.89,
+      "fds": 8,
+      "rss_kib": 6912,
+      "second": 480.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.0,
+      "fds": 8,
+      "rss_kib": 4976,
+      "second": 540.06,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.11,
+      "fds": 8,
+      "rss_kib": 4960,
+      "second": 600.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.22,
+      "fds": 8,
+      "rss_kib": 2272,
+      "second": 660.08,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.33,
+      "fds": 8,
+      "rss_kib": 4976,
+      "second": 720.06,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.42,
+      "fds": 8,
+      "rss_kib": 4912,
+      "second": 780.05,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.51,
+      "fds": 8,
+      "rss_kib": 4896,
+      "second": 840.04,
+      "threads": 7
+    },
+    {
+      "cpu_s": 1.61,
+      "fds": 8,
+      "rss_kib": 2192,
+      "second": 900.05,
+      "threads": 7
+    }
+  ],
+  "minutes": 15,
+  "protocol": 1,
+  "provider_invocations": 90,
+  "runner_sha256": "e7c2067143ba0b1f7c8e76b39f08da4bc7e4d0f3c68d8d5ea3479ece3dbda956",
+  "schema": 3,
+  "sha256": "62985616d4bca813498d2390880915d41f1ffbedca2c00ab6e3b40a44ef9441a",
+  "source_revision": "25071f455990598ce74af3396664204f1eeadf54",
+  "timeouts": 0
+}
