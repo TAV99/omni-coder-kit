@@ -12,6 +12,31 @@ These CLI checks run offline in a dedicated checkout. They never take an applica
 
 Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
 
+## Qualified provider CLIs
+
+Live qualification is recorded separately from the Core pair above. These CLI versions do not change the release pins, and the Core build they ran on is not the pinned candidate.
+
+| Role | CLI version | Model | Core build | Result |
+| --- | --- | --- | --- | --- |
+| Lead | `codex-cli 0.171.0` | Account default | I5B `62985616…` (manifest `6ce93fef…`) | Pass, [I5B trial 3](plans/workers/I5B-scope.md#trial-3-result--2026-12-19--passed), 2026-12-19 |
+| Reviewer | `codex-cli 0.171.0` | Account default | Same | Pass, review approved with no findings |
+| Editor (W5, isolated workspace) | `2.1.353 (Claude Code)` | Account default | Same | Pass, 3 of 4 W5 calls |
+| Editor (W5, isolated workspace) | `1.6.1` (agy) | Account default | Same | Pass, 3 of 4 W5 calls |
+
+**Scope of the qualification:**
+- The trial used one Mac (macOS 26.6.2 arm64), the accounts `codex-main`, `claude-main` and `agy-main`, a run budget of 10 calls with zero automatic retries, and a synthetic two-file project.
+- No named model is qualified, because the CLIs reported none.
+
+**Not qualified:**
+- `2.1.347 (Claude Code)` failed its first W5 call with `provider_error` in [I5B trials 1 and 2](plans/workers/I5B-scope.md#trial-1-result--2026-12-19).
+- Earlier [P15C](P15C.md#live-cli-evidence) passes with Claude Code 2.1.347 and Codex 0.171.0 predate W5 and the current Core. They do not carry over.
+- API routes, fallback routes, Codex as an editor, W7 private storage and quota or sign-in recovery were out of scope.
+
+**Pin discipline:**
+- An approved CLI can update itself between runs. On 2026-12-19, Claude Code moved from 2.1.347 to 2.1.353 between trials.
+- Re-probe `--version` immediately before each live run and pin the exact output in `worker_tools.versions`.
+- Treat a change as a stop until it has been requalified.
+
 ## Verify and stage
 
 Use a trusted, isolated checkout with the pinned commits available locally. Use Apple Command Line Tools, the system Python 3, Rust, Node and already installed locked TypeScript dependencies. Prepare the offline Cargo cache separately. Run from `native/`. Set `OLD_CORE` to the absolute path of a verified private **copy** of the prior executable. Keep the original installation and any service used by desktop tests untouched.
