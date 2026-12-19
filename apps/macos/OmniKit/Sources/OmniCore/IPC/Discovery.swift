@@ -153,6 +153,7 @@ extension CoreIPC {
         public let runs: [DiscoveryLinkedRun]?
 
         public var hasUnknownState: Bool { entries.contains(where: \.isUnknownState) }
+        public var leadRequirement: CoreIPC.LeadRequirement { .init(provider: provider, model: model) }
         public var hasPendingQuestions: Bool { !(questions ?? []).isEmpty }
         public var isReadOnly: Bool {
             archived == true || hasUnknownState || version >= CoreIPC.maxDiscoveryVersion
@@ -401,6 +402,12 @@ public enum DiscoveryText {
         case let other?: "Lượt Lead thất bại (\(other))."
         case nil: "Lượt Lead thất bại."
         }
+    }
+
+    /// Core plans a discovery thread only with a preset whose Lead keeps the thread's CLI and model.
+    public static func leadRequirement(_ lead: CoreIPC.LeadRequirement) -> String {
+        "Lead của preset phải dùng \(provider(lead.provider)) với model "
+            + (lead.model.isEmpty ? "mặc định của CLI" : "“\(lead.model)”") + ", như lúc trao đổi."
     }
 
     public static func provider(_ provider: Runtime) -> String {

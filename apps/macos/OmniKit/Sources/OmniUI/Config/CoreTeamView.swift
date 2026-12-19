@@ -5,6 +5,8 @@ import SwiftUI
 struct CoreTeamView: View {
     let workspace: WorkspaceModel
     @Binding var selection: String?
+    /// The discovery Lead a new preset must keep, when the team step opened this page.
+    var lead: CoreIPC.LeadRequirement?
     @State private var name = ""
     @State private var team: [CoreIPC.Agent] = []
     @State private var saved: [CoreIPC.Agent] = []
@@ -19,6 +21,11 @@ struct CoreTeamView: View {
                 }
                 TextField("Tên preset", text: $name)
                     .disabled(selection != nil)
+                if let lead {
+                    Label(DiscoveryText.leadRequirement(lead), systemImage: "info.circle")
+                        .font(.callout)
+                        .foregroundStyle(team.contains { $0.keeps(lead) } ? Palette.secondaryText : Tone.attention.text)
+                }
                 if let facts = workspace.model.desktop?.facts, facts.isActive {
                     Label("Run #\(workspace.model.run?.id ?? "") đang chạy với đội đã chụp lúc tạo. Lưu ở đây chỉ áp dụng cho run mới.",
                           systemImage: "lock")
@@ -53,7 +60,7 @@ struct CoreTeamView: View {
                     .disabled(!problems.isEmpty || team == saved && selection != nil)
             }
         }
-        .task(id: selection) { await load() }
+        .task(id: TeamPageKey(selection: selection, lead: lead)) { await load() }
     }
 
     /// Core repeats these checks; the editor keeps invalid input so it can be fixed.
@@ -89,7 +96,9 @@ struct CoreTeamView: View {
         status = nil
         guard let selection else {
             name = ""
-            team = [CoreIPC.Agent(name: "Lead", role: .lead, provider: .codex),
+            var leadAgent = CoreIPC.Agent(name: "Lead", role: .lead, provider: lead?.provider ?? .codex)
+            if let model = lead?.model, !model.isEmpty { leadAgent.model = model }
+            team = [leadAgent,
                     CoreIPC.Agent(name: "Worker", role: .worker, provider: .claude),
                     CoreIPC.Agent(name: "Reviewer", role: .reviewer, provider: .codex)]
             saved = []
@@ -105,9 +114,15 @@ struct CoreTeamView: View {
         if await workspace.saveTeam(preset, team: team) {
             saved = team
             selection = preset
-            status = "Đã lưu \(preset). Run mới sẽ dùng đội này."
+            status = lead == nil ? "Đã lưu \(preset). Run mới sẽ dùng đội này."
+                : "Đã lưu \(preset). Quay lại Trao đổi với Lead, bấm Tải lại preset rồi chọn \(preset)."
         }
     }
+}
+
+private struct TeamPageKey: Equatable {
+    let selection: String?
+    let lead: CoreIPC.LeadRequirement?
 }
 
 /// One agent of a preset. Provider is always a local CLI; no paid API switch exists.

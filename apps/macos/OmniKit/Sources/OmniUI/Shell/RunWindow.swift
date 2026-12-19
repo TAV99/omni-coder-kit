@@ -32,6 +32,8 @@ public struct RunWindow: View {
     @State private var selectedExtension: ExtensionItem?
     @State private var confirmsCancel = false
     @State private var selectedTeam: String?
+    /// Set when the discovery team step opens Đội & preset; seeds a new preset's Lead.
+    @State private var teamLead: CoreIPC.LeadRequirement?
 
     /// - Parameter sampleLabel: shown in the subtitle when the project is sample data.
     public init(model: AppModel, projectName: String, sampleLabel: String? = nil, preset: Preset? = nil, config: ConfigModel? = nil,
@@ -242,7 +244,8 @@ public struct RunWindow: View {
             if let workspace, let discovery = workspace.discovery {
                 DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands,
                               newRun: { showsNewRun = true },
-                              openRun: { id in selection = .run(String(id)); tab = .tasks })
+                              openRun: { id in selection = .run(String(id)); tab = .tasks },
+                              openTeam: { lead in teamLead = lead; selectedTeam = nil; selection = .team })
             } else {
                 ContentUnavailableView("Chưa hỗ trợ", systemImage: "bubble.left.and.bubble.right",
                                        description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run. Bạn vẫn có thể tạo Run mới trực tiếp."))
@@ -269,7 +272,7 @@ public struct RunWindow: View {
             .searchable(text: $searchText, placement: .toolbar, prompt: "Tìm trong run")
         case .team:
             if let workspace {
-                CoreTeamView(workspace: workspace, selection: $selectedTeam)
+                CoreTeamView(workspace: workspace, selection: $selectedTeam, lead: teamLead)
             } else if let config {
                 TeamView(config: config, selection: $selectedMember)
             } else {

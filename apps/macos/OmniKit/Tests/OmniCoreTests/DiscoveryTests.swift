@@ -169,3 +169,33 @@ import Testing
         ))
     }
 }
+
+/// Core plans a discovery thread only with a preset whose Lead keeps the thread's CLI and model.
+@Suite struct DiscoveryLeadRequirementTests {
+    @Test func aLeadKeepsTheThreadCLIAndModel() {
+        let lead = CoreIPC.LeadRequirement(provider: .codex, model: "gpt")
+        var agent = CoreIPC.Agent(name: "Lead", role: .lead, provider: .codex)
+        #expect(!agent.keeps(lead))
+        agent.model = "gpt"
+        #expect(agent.keeps(lead))
+        agent.provider = .claude
+        #expect(!agent.keeps(lead))
+        var worker = CoreIPC.Agent(name: "Worker", role: .worker, provider: .codex)
+        worker.model = "gpt"
+        #expect(!worker.keeps(lead))
+    }
+
+    @Test func aMissingModelMatchesTheCLIDefault() {
+        let lead = CoreIPC.LeadRequirement(provider: .claude, model: "")
+        #expect(CoreIPC.Agent(name: "Lead", role: .lead, provider: .claude).keeps(lead))
+        var agent = CoreIPC.Agent(name: "Lead", role: .lead, provider: .claude)
+        agent.model = ""
+        #expect(agent.keeps(lead))
+    }
+
+    @Test func theRequirementNamesTheCLIAndModel() {
+        let named = DiscoveryText.leadRequirement(.init(provider: .codex, model: "gpt"))
+        #expect(named.contains(DiscoveryText.provider(.codex)) && named.contains("“gpt”"))
+        #expect(DiscoveryText.leadRequirement(.init(provider: .claude, model: "")).contains("mặc định của CLI"))
+    }
+}

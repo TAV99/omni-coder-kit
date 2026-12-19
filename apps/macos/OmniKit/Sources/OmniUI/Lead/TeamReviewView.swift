@@ -9,6 +9,8 @@ struct TeamReviewView: View {
     let snapshot: CoreIPC.DiscoverySnapshot
     let canSendCommands: Bool
     var onRunStarted: (Int64) -> Void = { _ in }
+    /// Opens Đội & preset with a new preset whose Lead keeps this thread's CLI and model.
+    var openTeam: (CoreIPC.LeadRequirement) -> Void = { _ in }
 
     @State private var selectedPreset: String = ""
     @State private var presetTeam: [CoreIPC.Agent] = []
@@ -64,8 +66,14 @@ struct TeamReviewView: View {
         }
     }
 
+    /// Core refuses a preset without this Lead; say so before the tester sends anything.
+    private var presetMissesLead: Bool {
+        !presetTeam.isEmpty && !presetTeam.contains { $0.keeps(snapshot.leadRequirement) }
+    }
+
     private var canPropose: Bool {
         session.canAssembleTeam && canSendCommands && !selectedPreset.isEmpty && !trimmedTest.isEmpty
+            && !presetMissesLead
     }
 
     private var canStartPlan: Bool {
@@ -182,6 +190,8 @@ struct TeamReviewView: View {
                     Text("Chưa có preset đã lưu. Tạo preset trong mục Đội & preset trước.")
                         .font(.callout)
                         .foregroundStyle(Tone.attention.text)
+                    Button("Mở Đội & preset") { openTeam(snapshot.leadRequirement) }
+                        .buttonStyle(.borderedProminent)
                 } else {
                     Picker("Preset đội", selection: $selectedPreset) {
                         ForEach(workspace.teams, id: \.self) { name in
@@ -199,6 +209,22 @@ struct TeamReviewView: View {
                     }
                 }
                 .disabled(!canSendCommands || loadingPreset)
+            }
+
+            if presetMissesLead {
+                HStack(spacing: Metrics.md) {
+                    Label("Preset “\(selectedPreset)” chưa có Lead phù hợp. "
+                          + DiscoveryText.leadRequirement(snapshot.leadRequirement),
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(Tone.attention.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Tạo preset mới") { openTeam(snapshot.leadRequirement) }
+                }
+            } else {
+                Text(DiscoveryText.leadRequirement(snapshot.leadRequirement))
+                    .font(.caption)
+                    .foregroundStyle(Palette.secondaryText)
             }
 
             HStack(spacing: Metrics.md) {

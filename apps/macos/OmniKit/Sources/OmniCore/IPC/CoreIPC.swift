@@ -60,6 +60,13 @@ public enum CoreIPC {
     public enum Role: String, Codable, Sendable { case lead, worker, reviewer }
     public enum Permission: String, Codable, Sendable { case prompt, read, propose, edit }
 
+    /// The Lead CLI and model a discovery thread was opened with.
+    public struct LeadRequirement: Sendable, Equatable {
+        public let provider: Runtime
+        public let model: String
+        public init(provider: Runtime, model: String) { self.provider = provider; self.model = model }
+    }
+
     public struct Agent: Codable, Sendable, Equatable {
         public var name: String
         public var role: Role
@@ -67,6 +74,11 @@ public enum CoreIPC {
         public var permission: Permission
         public let connection: String
         public var model, scope, instructions: String?
+
+        /// True if this agent is a Lead that keeps `lead`'s CLI and model. Core stores a missing model as "".
+        public func keeps(_ lead: LeadRequirement) -> Bool {
+            role == .lead && provider == lead.provider && (model ?? "") == lead.model
+        }
         public var editFiles, createFiles, sharedFiles, fallbackWorkers, skills: [String]?
         /// Ordered CLI routes for a Lead or reviewer (IPC P1). Carried through untouched.
         public var fallbackClis: [FallbackCLI]?

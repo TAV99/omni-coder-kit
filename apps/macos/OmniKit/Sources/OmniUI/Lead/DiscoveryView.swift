@@ -9,6 +9,7 @@ struct DiscoveryView: View {
     let canSendCommands: Bool
     var newRun: () -> Void = {}
     var openRun: (Int64) -> Void = { _ in }
+    var openTeam: (CoreIPC.LeadRequirement) -> Void = { _ in }
     @State private var visibleHeight: CGFloat = 0
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
@@ -280,7 +281,8 @@ struct DiscoveryView: View {
                             session: session,
                             snapshot: snapshot,
                             canSendCommands: canSendCommands,
-                            onRunStarted: openRun
+                            onRunStarted: openRun,
+                            openTeam: openTeam
                         )
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                         .id("team-review")
