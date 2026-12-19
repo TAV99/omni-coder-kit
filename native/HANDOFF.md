@@ -1,5 +1,16 @@
 # Omni Native Core handoff · 2026-12-19
 
+## I5B trials and CLI exit evidence · 2026-12-19
+
+Two approved live trials on the [I5B package](plans/workers/I5B-candidate.md) failed in the same way: Claude returned `provider_error` on its first W5 call and the run stopped with `auto_retry_limit` (10/0). Codex Lead and agy behaved as planned. Two approved direct Claude calls, using Core's exact sandbox, flags and W5 handshake prompt, succeeded. The cause therefore lies in Core's launch path. Details are in the [scope and results](plans/workers/I5B-scope.md) and the [redacted evidence](evidence/i5b).
+
+The working tree adds redacted CLI exit evidence. It is not yet committed:
+- **Exit facts.** A failed call carries a typed `CliExit` with the exit code or signal, a fixed stderr category, byte counts and any numeric API status. It is surfaced as `cli_observation.exit` (see [IPC](IPC.md)).
+- **Signals.** The provider owner now reports a signal as code 128 plus the signal, instead of always 1.
+- **Unchanged behavior.** Existing error messages and outcome classification stay the same.
+- **Checks.** fmt and Clippy passed. Rust passed 358 tests with 8 ignored. 28 Python tests passed. Swift passed 359 tests with 0 warnings. `--require-i4b` matched P15B 10/10 across 97 tests, I3 8/8 and I4B 6/6, with `RustRunBudgetTests` passing. `npm test` passed 3,425 with 12 skipped. The new Core is `62985616…`.
+- **Before the next trial.** Because Core changed, the I5B package and preflight pin must be rebuilt and reviewed, and one approved reproduction is needed.
+
 ## Run Budget and I6 integration
 
 **I5B candidate, 2026-12-19.** `codex/worker-i4-integration` was fast-forwarded to `7dcccc2d`. The [candidate package](plans/workers/I5B-candidate.md) `native/target/i5b-7dcccc2d` (manifest `966f19d6…`, Core `6c633c7b…`) passed its six offline cases and the full readiness suite. The owner selected it, and the repository preflight now pins it and also checks the run budget. I5B remains unapproved until the preflight is repeated in the launch environment and the live scope is approved in writing.
