@@ -1,6 +1,6 @@
 # Omni internal beta
 
-Thank you for trying Omni before release. This beta is for internal use only. Please do not share the package outside the team.
+Thank you for trying Omni before release. This beta is for internal testers. Packages are published as prereleases on the project's GitHub page, and the app updates itself from there.
 
 ## Before you start
 
@@ -11,17 +11,18 @@ Thank you for trying Omni before release. This beta is for internal use only. Pl
 
 ## Install
 
-1. Unzip the package. Open Terminal in the unzipped folder.
+You install once by hand. Later versions arrive through the app (see [Update](#update)).
+
+1. Download `omni-beta-<build>.zip` from the newest **Omni Beta** prerelease on the link the beta owner gave you. Unzip it and open Terminal in the unzipped folder.
 2. Run:
 
    ```sh
-   ./install.sh
+   bash install.sh
    ```
 
-   The script checks every file in the package, installs the app to `~/Applications/Omni Beta.app`, and installs Core and the `omni-beta` tool under `~/Library/Application Support/OmniNative`.
-3. If you already used another Omni build on this Mac, the script stops and explains. Rerun it with `--adopt-existing-store` to let this beta use that data. It takes a verified backup first.
-
-If macOS says the app or `omni-core` cannot be opened because the developer cannot be verified, stop and tell the beta owner. A properly signed package does not show that message.
+   The script checks every file in the package against its checksums. It installs the app to `~/Applications/Omni Beta.app`, and Core and the `omni-beta` tool under `~/Library/Application Support/OmniNative`.
+3. **macOS quarantine.** The beta is not signed or notarized by Apple, so macOS marks the download as quarantined and would refuse to open it. The script explains this and asks you to type `yes` before it removes the quarantine from the package folder. Answer `yes` only for a package you downloaded from the link the beta owner gave you.
+4. If you already used another Omni build on this Mac, the script stops and explains. Rerun it with `--adopt-existing-store` to let this beta use that data. It takes a verified backup first.
 
 ## Start Omni
 
@@ -37,7 +38,7 @@ This starts Core and opens Omni Beta. Tip: add an alias to your shell profile:
 alias omni-beta='"$HOME/Library/Application Support/OmniNative/Beta/omni-beta"'
 ```
 
-**Open your project.** The first window Omni shows is a sample preview, labelled "dữ liệu mẫu". Its runs are not real. Choose **File › Mở dự án…** (⌘O; the menu reads **Tệp** on a Vietnamese macOS) and pick your project folder. That opens a window connected to Core, where you create real runs.
+**Open your project.** Omni opens with a folder picker. Choose your project folder to open a window connected to Core, where you create runs. If you cancel, click **Mở dự án…** in the window, or use **File › Mở dự án…** (⌘O; the menu reads **Tệp** on a Vietnamese macOS).
 
 Closing the window leaves Core running. After a restart of your Mac, run `omni-beta start` again. If the app says it cannot connect to Core, run `omni-beta start`.
 
@@ -53,7 +54,13 @@ Closing the window leaves Core running. After a restart of your Mac, run `omni-b
 
 ## Update
 
-When a new package arrives, quit Omni Beta, finish or cancel active runs, unzip the new package and run its `./install.sh`. The script stops Core, backs up your data to `~/Library/Application Support/OmniNative/Backups`, then installs the new version. Start it again with `omni-beta start`.
+Omni Beta checks for a newer beta each time it opens. Check any time with **Omni › Kiểm tra cập nhật…**. Omni installs nothing until you choose **Cập nhật và mở lại**. Then it:
+1. downloads the package and checks its checksum;
+2. asks the new package whether it can install now (it refuses while a run is active; finish or cancel it first);
+3. quits, stops Core, backs up your data to `~/Library/Application Support/OmniNative/Backups` and installs the new version;
+4. starts Core again with the PATH from your last `omni-beta start`, and reopens Omni Beta.
+
+If an update cannot finish, Omni reopens the version you had and tells you why. Details are in `~/Library/Application Support/OmniNative/Beta/update.log`. You can also update by hand: run `bash install.sh` from a newer package.
 
 If the new version misbehaves, run `omni-beta rollback`. It reinstalls the previous version and restores the data from just before the update. Work done in the newer version is kept aside in the backups folder, not merged back.
 
@@ -79,5 +86,6 @@ This removes the app and Core. Your data in `~/.omni-native` and the backups sta
 ## Known limits
 
 - Keyboard-only navigation and VoiceOver are not finished yet.
-- The app opens with a sample preview. Real work starts from **File › Mở dự án…** (⌘O).
-- Updates are manual: there is no automatic updater.
+- Core starts from Terminal (`omni-beta start`), including after a restart of your Mac. Updates restart it for you.
+- Runs that check TypeScript tests cannot find the bundled TypeScript compiler on testers' Macs. Use Rust projects, or runs without TypeScript tests, for now.
+- After `omni-beta rollback`, the app offers the newer version again at its next launch. Choose **Để sau** to stay on the older one.

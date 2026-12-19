@@ -1,5 +1,7 @@
 """Beta package checks with a stand-in Core and app. No daemon, network or real home is used."""
+import contextlib
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -19,7 +21,7 @@ case "$1" in
   health) [ -f "$home/stub-running" ] || exit 1
           printf '{"protocol":1,"pid":1,"running":%s,"version":"0.1.0","restart_required":false}\\n' \\
                  "$(cat "$HOME/stub-busy" 2>/dev/null || echo 0)" ;;
-  up) mkdir -p "$home"; touch "$home/stub-running"; exec "$0" health ;;
+  up) mkdir -p "$home"; touch "$home/stub-running"; printf '%s\n' "$PATH" > "$HOME/stub-path"; exec "$0" health ;;
   stop) rm -f "$home/stub-running"; echo '{}' ;;
   *) exit 2 ;;
 esac
@@ -34,13 +36,18 @@ class Package(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve()
         self.home = self.root / "home"
         self.home.mkdir(mode=0o700)
-        self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                    "TMPDIR": str(self.root) + "/", "LANG": "C"}
+        # A stand-in for open(1) that records what it would open.
+        stubs = self.root / "bin"
+        stubs.mkdir()
+        (stubs / "open").write_text('#!/bin/bash\nprintf "%s\\n" "$*" >> "$HOME/opened"\n')
+        (stubs / "open").chmod(0o755)
+        self.path = f"{stubs}:/usr/bin:/bin:/usr/sbin:/sbin"
+        self.env = {"HOME": str(self.home), "PATH": self.path, "TMPDIR": str(self.root) + "/", "LANG": "C"}
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def package(self, mark):
+    def package(self, mark, build=1):
         source = self.root / f"src-{mark}"
         app = source / "OmniNative.app/Contents/MacOS"
         app.mkdir(parents=True)
@@ -48,7 +55,8 @@ class Package(unittest.TestCase):
         core = source / "omni-core"
         core.write_text(STUB_CORE.replace("MARK", mark))
         dest = self.root / f"pkg-{mark}"
-        beta.assemble(dest, source / "OmniNative.app", core, beta.beta_version(mark * 40, NOW), mark * 40, NOW)
+        beta.assemble(dest, source / "OmniNative.app", core, beta.beta_version(mark * 40, NOW), mark * 40, NOW,
+                      build=build)
         return dest
 
     def run_tool(self, *args, ok=True):
@@ -96,11 +104,15 @@ class Package(unittest.TestCase):
         self.assertIn("Core running", self.tool("status").stdout)
         self.store("one")
 
-        # Updating stops the idle Core and backs up the store first.
+        # Updating stops the idle Core, backs up the store, then starts Core again with the saved PATH.
+        self.env["PATH"] = self.path + ":/other"
         self.run_tool(second / "install.sh")
+        self.env["PATH"] = self.path
         v2 = self.state()
         self.assertEqual((v2["previous_version"], v2["previous_core"]), (v1["version"], v1["core"]))
-        self.assertFalse((self.home / ".omni-native/stub-running").exists())
+        self.assertTrue((self.home / ".omni-native/stub-running").exists())
+        self.assertEqual((self.home / "stub-path").read_text(), self.path + "\n")
+        self.tool("stop")
         self.assertEqual(self.rows(Path(v2["last_backup"]) / "core.sqlite3"), ["one"])
         app = self.home / "Applications/Omni Beta.app/Contents/MacOS/OmniNative"
         self.assertEqual(app.read_text(), "app b\n")
@@ -147,6 +159,51 @@ class Package(unittest.TestCase):
         self.assertTrue(self.state()["version"].endswith(".aaaaaaa"))
         self.assertIn("active run", self.tool("stop", ok=False).stderr)
 
+    def test_app_driven_update(self):
+        first, second, third = self.package("a", 1), self.package("b", 2), self.package("c", 3)
+        self.run_tool(first / "install.sh")
+        self.tool("start", "--no-open")
+        self.assertEqual(json.loads((second / "manifest.json").read_text())["build"], 2)
+
+        # The app asks first. A busy Core is refused with a message the app shows.
+        (self.home / "stub-busy").write_text("1")
+        refused = self.run_tool(second / "install.sh", "--check", ok=False)
+        self.assertIn("install: Core has 1 active run(s)", refused.stderr)
+        (self.home / "stub-busy").write_text("0")
+        self.assertIn("Ready to install", self.run_tool(second / "install.sh", "--check").stdout)
+        self.assertTrue(self.state()["version"].endswith(".aaaaaaa"))
+
+        # Then it quits and install.sh waits for it, installs, restarts Core and reopens the app.
+        # A detached stand-in for the quitting app, reaped by launchd like the real one.
+        app = subprocess.run(["/bin/sh", "-c", "/bin/sleep 1 > /dev/null 2>&1 & echo $!"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.run_tool(second / "install.sh", "--after-app-exit", app, "--open")
+        self.assertNotEqual(subprocess.run(["/bin/kill", "-0", app], capture_output=True).returncode, 0)
+        self.assertTrue(self.state()["version"].endswith(".bbbbbbb"))
+        self.assertTrue((self.home / ".omni-native/stub-running").exists())
+        self.assertEqual((self.home / "opened").read_text(), f"{self.home}/Applications/Omni Beta.app\n")
+        self.assertFalse((self.support / "Beta/update-error").exists())
+
+        # A failure after the app quit leaves the installed app, reopens it and tells the app why.
+        (self.home / "stub-busy").write_text("2")
+        self.run_tool(third / "install.sh", "--after-app-exit", "1999999", "--open", ok=False)
+        self.assertTrue(self.state()["version"].endswith(".bbbbbbb"))
+        self.assertEqual((self.support / "Beta/update-error").read_text(),
+                         "Core has 2 active run(s). Finish or cancel them in the app, then try again.\n")
+        self.assertEqual((self.home / "opened").read_text().count("Omni Beta.app"), 2)
+        self.assertEqual((self.home / "Applications/Omni Beta.app/Contents/MacOS/OmniNative").read_text(), "app b\n")
+
+    def test_quarantined_download_needs_the_tester(self):
+        package = self.package("a")
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;00000000;Test;", package / "omni-core"],
+                       check=True)
+        # No terminal to ask: nothing is installed and the quarantine stays.
+        self.assertIn("quarantined", self.run_tool(package / "install.sh", ok=False).stderr)
+        self.assertIn("quarantined", self.run_tool(package / "install.sh", "--check", ok=False).stderr)
+        self.assertFalse((self.support / "Beta").exists())
+        kept = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", package / "omni-core"])
+        self.assertEqual(kept.returncode, 0)
+
     def test_builder_inputs(self):
         with self.assertRaises(ValueError):
             beta.beta_version("abc", NOW)
@@ -162,6 +219,26 @@ class Package(unittest.TestCase):
         (folder / "link").symlink_to("a b.txt")
         with self.assertRaises(ValueError):
             beta.write_sums(folder)
+        flags = beta.remap_flags(Path("/Users/u"), Path("/Users/u/w/omni"), Path("/Users/u/.cargo"))
+        self.assertEqual(flags.split(), ["--remap-path-prefix=/Users/u=/home", "--remap-path-prefix=/Users/u/.cargo=/cargo",
+                                         "--remap-path-prefix=/Users/u/w/omni=/omni"])
+        with self.assertRaises(ValueError):
+            beta.assemble(self.root / "bad", folder, folder / "a b.txt", "v", "a" * 40, NOW, build=0)
+
+    def test_update_record(self):
+        dest = self.package("a", 1797687085)
+        manifest = json.loads((dest / "manifest.json").read_text())
+        self.assertEqual((manifest["build"], manifest["core"]["source"]), (1797687085, "pinned-binary"))
+        self.assertEqual(manifest["core"]["unsigned_sha256"], manifest["core"]["sha256"])
+        archive = Path(f"{dest}.zip")
+        with contextlib.redirect_stdout(io.StringIO()):
+            beta.archive_and_report(dest, manifest, 9, archive)
+        record = json.loads(Path(f"{dest}.update.json").read_text())
+        self.assertEqual(record["build"], 1797687085)
+        self.assertEqual(record["archive"], "pkg-a.zip")
+        self.assertEqual(record["archive_sha256"], beta.r.sha(archive))
+        with self.assertRaises(ValueError):
+            beta.seal(dest)
 
     def test_seal_refuses_changed_binaries(self):
         dest = self.package("a")

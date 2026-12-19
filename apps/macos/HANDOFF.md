@@ -1,5 +1,14 @@
 # OmniKit desktop handoff · 2026-12-19
 
+## Beta launch window and in-app updates · 2026-12-19
+
+The beta bundle (`dev.omni.native.beta`) no longer shows the sample preview.
+- **Launch window.** `LaunchStart.resolve` picks launch variables, the sample, or the project picker. The beta's main window is `ProjectStartView`: a short text and a Mở dự án… button. It opens the folder picker once on appear and dismisses itself when a project opens. Choosing a folder was not screen-checked, because the background picker ignores Go to Folder. Other builds keep the sample.
+- **Updates.** `OmniUI/Update/BetaUpdater.swift` reads the repository's `beta-<build>` prereleases and validates `update.json`. It downloads and checks the zip, runs the package's `install.sh --check`, and hands over to `install.sh --after-app-exit PID --open`.
+- **Prompts.** `UpdatePrompt` shows the NSAlert dialogs: a quiet check three seconds after launch, **OmniNative › Kiểm tra cập nhật…**, and the error left by a failed update.
+- **Build number.** The installed build is `CFBundleVersion`, set by `native/scripts/beta.py`.
+- **Tests and checks.** `BetaUpdaterTests` (7) and `LaunchStartTests` (4). The full suite passes, 115 + 26 + 231, with warnings as errors. Screen-checked in a scratch home: the start view and picker, the update offer from build 100 to 200, and the up-to-date message. See [native/BETA.md](../../native/BETA.md).
+
 ## Discovery page squeezed the sidebar · 2026-12-19
 
 **Found** during the P16 desktop check on Core `22d4effe`. At the default 1024 × 772 window, opening "Trao đổi với Lead" and showing the sidebar pushed the split view past the window. The sidebar was clipped on the left, and the inspector on the right. Selecting a run looked normal.

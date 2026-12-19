@@ -13,6 +13,8 @@ BACKUPS="$SUPPORT/Backups"
 STORE_HOME="$HOME/.omni-native"
 APP="$HOME/Applications/Omni Beta.app"
 PREVIOUS_APP="$BETA/previous/Omni Beta.app"
+# The PATH of the last Terminal start, reused when an update restarts Core so it still finds the CLIs.
+CORE_PATH_FILE="$BETA/core-path"
 
 die() { echo "omni-beta: $*" >&2; exit 1; }
 
@@ -42,15 +44,22 @@ verified_core() {
 
 health() { "$1" health 2>/dev/null; }
 
-stop_core() {
-    # Stops an idle Core on ~/.omni-native through any compatible client. Refuses while runs are active.
-    local core="$1" info running i
-    info="$(health "$core")" || return 0
+require_idle() {
+    # Returns 1 when no Core runs. Dies while runs are active.
+    local core="$1" info running
+    info="$(health "$core")" || return 1
     running="$(json_get "$info" running)" || die "Core returned an unreadable health report."
     [ "$running" = "0" ] || die "Core has $running active run(s). Finish or cancel them in the app, then try again."
+}
+
+stop_core() {
+    # Stops an idle Core on ~/.omni-native through any compatible client. Refuses while runs are active.
+    # Prints "stopped" when it stopped a running Core.
+    local core="$1" i
+    require_idle "$core" || return 0
     "$core" stop > /dev/null 2>&1 || true
     for i in $(seq 1 30); do
-        health "$core" > /dev/null || return 0
+        if ! health "$core" > /dev/null; then echo stopped; return 0; fi
         sleep 0.5
     done
     die "Core did not stop within 15 seconds."
@@ -82,6 +91,9 @@ cmd_start() {
     require_installed
     local core info
     core="$(verified_core "$(state core)")"
+    mkdir -p "$BETA"
+    printf '%s\n' "$PATH" > "$CORE_PATH_FILE.tmp.$$"
+    mv -f "$CORE_PATH_FILE.tmp.$$" "$CORE_PATH_FILE"
     info="$("$core" up)" || die "Core did not start. Run '$core serve' in a terminal to see why."
     [ "$(json_get "$info" protocol)" = "1" ] || die "Core speaks an unexpected protocol."
     if [ "$(json_get "$info" restart_required || true)" = "true" ]; then
@@ -109,7 +121,7 @@ cmd_status() {
 
 cmd_stop() {
     require_installed
-    stop_core "$(verified_core "$(state core)")"
+    stop_core "$(verified_core "$(state core)")" > /dev/null
     echo "Core stopped."
 }
 
@@ -161,7 +173,7 @@ cmd_rollback() {
     app_running && die "Quit Omni Beta first."
     current_core="$(verified_core "$(state core)")"
     verified_core "$previous_core" > /dev/null
-    stop_core "$current_core"
+    stop_core "$current_core" > /dev/null
     restore="$(state last_backup)"
     if [ -n "$restore" ]; then
         [ -s "$restore/core.sqlite3" ] && check_store "$restore/core.sqlite3" || die "The pre-update backup in $restore is missing or damaged. Nothing was changed."
@@ -189,7 +201,7 @@ cmd_uninstall() {
     require_installed
     local digest
     app_running && die "Quit Omni Beta first."
-    stop_core "$(verified_core "$(state core)")"
+    stop_core "$(verified_core "$(state core)")" > /dev/null
     for digest in $(cat "$BETA/cores" 2>/dev/null); do
         if [ "${#digest}" -eq 64 ] && [ -d "$CORE_ROOT/$digest" ]; then
             chmod u+w "$CORE_ROOT/$digest/omni-core"
@@ -215,7 +227,12 @@ case "${1:-}" in
     version) require_installed; state version ;;
     # Used by install.sh from the package folder.
     stop-for-install) [ -x "${2:-}" ] || die "stop-for-install needs a Core path."; stop_core "$2" ;;
+    idle-for-install) [ -x "${2:-}" ] || die "idle-for-install needs a Core path."; require_idle "$2" || true ;;
     backup-for-install) backup_store "${2:?label}" ;;
+    restart-after-update)
+        # Start Core again with the PATH of the last Terminal start, so it finds the same CLIs.
+        if [ -s "$CORE_PATH_FILE" ]; then PATH="$(head -n 1 "$CORE_PATH_FILE")"; export PATH; fi
+        cmd_start --no-open ;;
     *)
         cat <<'EOF'
 Usage: omni-beta COMMAND

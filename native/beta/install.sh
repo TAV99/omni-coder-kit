@@ -1,6 +1,7 @@
 #!/bin/bash
 # Install or update the Omni internal beta from this package folder.
 # Usage: ./install.sh [--adopt-existing-store] [--reinstall]
+# The app's update button runs --check, then --after-app-exit PID --open after it quits.
 set -euo pipefail
 umask 077
 unset OMNI_NATIVE_HOME
@@ -14,26 +15,70 @@ STORE_HOME="$HOME/.omni-native"
 APP="$HOME/Applications/Omni Beta.app"
 PREVIOUS_APP="$BETA/previous/Omni Beta.app"
 
-die() { echo "install: $*" >&2; exit 1; }
+last_error=""
+die() { last_error="$*"; echo "install: $*" >&2; exit 1; }
 state() { [ -f "$STATE_FILE" ] && sed -n "s/^$1=//p" "$STATE_FILE" | head -n 1 || true; }
 file_sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
 manifest() { plutil -extract "$1" raw -o - "$PKG/manifest.json" 2>/dev/null || die "manifest.json lacks $1."; }
 
 adopt=no
 reinstall=no
-for arg in "$@"; do
-    case "$arg" in
+check_only=no
+open_after=no
+app_pid=""
+while [ $# -gt 0 ]; do
+    case "$1" in
         --adopt-existing-store) adopt=yes ;;
         --reinstall) reinstall=yes ;;
-        *) die "Unknown option $arg" ;;
+        --check) check_only=yes ;;
+        --open) open_after=yes ;;
+        --after-app-exit)
+            shift
+            case "${1:-}" in ''|*[!0-9]*) die "--after-app-exit needs a process ID." ;; esac
+            app_pid="$1" ;;
+        *) die "Unknown option $1" ;;
     esac
+    shift
 done
+
+finish() {
+    # With --open: report a failure to the app and open whichever app is installed.
+    local rc=$?
+    rm -f "${tool_out:-}" "${tool_err:-}"
+    [ "$open_after" = yes ] || return 0
+    if [ "$rc" -ne 0 ]; then
+        if [ ! -d "$APP" ] && [ -d "$PREVIOUS_APP" ]; then mv "$PREVIOUS_APP" "$APP" || true; fi
+        mkdir -p "$BETA"
+        printf '%s\n' "${last_error:-The update stopped unexpectedly.}" > "$BETA/update-error" || true
+    fi
+    if [ -d "$APP" ]; then open "$APP" || true; fi
+}
+trap finish EXIT
+tool_out="$(mktemp "${TMPDIR:-/tmp}/omni-install.XXXXXX")"
+tool_err="$(mktemp "${TMPDIR:-/tmp}/omni-install.XXXXXX")"
+tool() {
+    # Run a package omni-beta command; its output lands in $tool_out, its error becomes ours.
+    "$PKG/omni-beta" "$@" > "$tool_out" 2> "$tool_err" || die "$(sed 's/^omni-beta: //' "$tool_err")"
+}
 
 [ "$(uname -s)" = "Darwin" ] || die "This beta runs on macOS only."
 [ "$(uname -m)" = "arm64" ] || die "This beta was tested on Apple silicon (arm64) only."
 
 echo "Checking the package…"
 (cd "$PKG" && shasum -a 256 -c -s SHA256SUMS) || die "The package is damaged or was changed. Download it again."
+if xattr -p com.apple.quarantine "$PKG/omni-core" > /dev/null 2>&1; then
+    # A browser download. The package is not signed by Apple, so macOS would block Core and the app.
+    quarantined="This downloaded package is quarantined. Run install.sh from Terminal."
+    [ "$check_only" = no ] || die "$quarantined"
+    echo
+    echo "This beta is not signed or notarized by Apple, so macOS quarantined the download."
+    echo "Install it only if you received it from the beta owner. The files above match their checksums."
+    printf 'Remove the quarantine from this package folder and continue? Type yes: '
+    answer=""
+    read -r answer < /dev/tty 2> /dev/null || die "$quarantined"
+    [ "$answer" = yes ] || die "Stopped. Nothing was installed."
+    xattr -dr com.apple.quarantine "$PKG"
+fi
 version="$(manifest version)"
 digest="$(manifest core.sha256)"
 [ "$(file_sha "$PKG/omni-core")" = "$digest" ] || die "omni-core does not match manifest.json."
@@ -50,13 +95,27 @@ if [ -z "$current" ] && [ -s "$STORE_HOME/core.sqlite3" ] && [ "$adopt" = no ]; 
 The beta would upgrade it in place. Quit any other Omni app and rerun with --adopt-existing-store.
 A verified backup is taken first."
 fi
+if [ "$check_only" = yes ]; then
+    tool idle-for-install "$PKG/omni-core"
+    echo "Ready to install $version."
+    exit 0
+fi
+if [ -n "$app_pid" ]; then
+    for i in $(seq 1 120); do
+        kill -0 "$app_pid" 2> /dev/null || break
+        sleep 0.5
+    done
+    kill -0 "$app_pid" 2> /dev/null && die "Omni Beta did not quit within a minute."
+fi
 if pgrep -f "$APP/Contents/MacOS/" > /dev/null 2>&1; then
     die "Quit Omni Beta first."
 fi
 
 # Stop the Core that serves ~/.omni-native, whichever build it is, and back up its store.
-"$PKG/omni-beta" stop-for-install "$PKG/omni-core"
-backup="$("$PKG/omni-beta" backup-for-install "before-$version")"
+tool stop-for-install "$PKG/omni-core"
+core_was="$(cat "$tool_out")"
+tool backup-for-install "before-$version"
+backup="$(cat "$tool_out")"
 if [ -n "$backup" ]; then echo "Backed up the Core store to $backup"; fi
 
 echo "Installing Core $(printf '%s' "$digest" | cut -c 1-12)…"
@@ -104,8 +163,13 @@ printf 'version=%s\ncore=%s\nprevious_version=%s\nprevious_core=%s\nlast_backup=
     "$version" "$digest" "$previous_version" "$previous_core" "$backup" > "$tmp"
 mv -f "$tmp" "$STATE_FILE"
 
+rm -f "$BETA/update-error"
 echo
 echo "Omni Beta $version is installed."
-echo "Start it from Terminal, where your codex, claude or agy CLIs are on PATH:"
-echo "  \"$BETA/omni-beta\" start"
+if [ "$core_was" = stopped ]; then
+    "$BETA/omni-beta" restart-after-update || die "Installed, but Core did not start again. Run: omni-beta start"
+else
+    echo "Start it from Terminal, where your codex, claude or agy CLIs are on PATH:"
+    echo "  \"$BETA/omni-beta\" start"
+fi
 if [ -n "$previous_version" ]; then echo "Roll back to $previous_version with: \"$BETA/omni-beta\" rollback"; fi

@@ -1,14 +1,24 @@
 # Omni Native Core handoff · 2026-12-19
 
+## Beta updates from GitHub · 2026-12-19
+
+Owner decisions: no Apple Developer account, so packages are ad-hoc signed and testers accept an unsigned install once. GitHub Actions builds every push to `main`, and the prereleases are public. The app reports a newer beta and installs it only when the tester clicks. Core in GitHub builds is built from the pinned sources rather than the pinned binary, because that binary contains build-machine paths. See [BETA.md](BETA.md).
+- **Workflow.** `.github/workflows/omni-beta.yml` (`macos-26`): beta checks, then `scripts/beta.sh build --sign - --core-from-source`, then prerelease `beta-<build>` with the zip and `update.json`. It has not run yet; it needs this branch on `main`.
+- **Builder.** Build number from the commit time (`CFBundleVersion`), `--core-from-source` (rustc 1.100.1, paths remapped, refuses a remaining home path), and `DEST.update.json`.
+- **Tester tools.** `install.sh`:
+  - `--check` and `--after-app-exit PID --open`;
+  - restarts Core with the PATH saved by `omni-beta start`;
+  - writes `Beta/update-error` after a failed app-driven update;
+  - asks the tester before removing the download quarantine.
+- **App.** The beta opens on a Mở dự án view with the folder picker instead of the sample (`LaunchStart`, `ProjectStartView`). `OmniUI/Update` adds `BetaUpdater` and `UpdatePrompt`, with the check at launch and in **Omni › Kiểm tra cập nhật…**.
+- **Checks.** `beta_checks.py` (7 tests), `BetaUpdaterTests` (7) and `LaunchStartTests` (4).
+- **Trial.** Scratch home with a local feed: build 100 offered build 200, downloaded it, quit, and backed up the store. It installed with no quarantine, restarted Core and reopened. Build 200 then reported it was up to date, and rollback to 100 with the real Core passed.
+- **Known limit.** Core keeps the build-time `native/` path for its TypeScript tools, so TypeScript test runs fail on testers' Macs. This was already true of the pinned binary.
+- **Still open.** The first workflow run on `main`, a browser download on a second Mac, and live CLI requalification on `22d4effe`.
+
 ## Internal beta package · 2026-12-19
 
-[BETA.md](BETA.md) describes how to build, sign, hand out and update an internal beta.
-- **Builder.** `scripts/beta.sh build DEST [--sign IDENTITY]` and `seal DEST` (`scripts/beta.py`). It packages the pinned Core and a Release app with bundle `dev.omni.native.beta`.
-- **Tester tools.** `native/beta/install.sh`, `native/beta/omni-beta` and the tester guide `native/beta/README.md`. They need only macOS tools, back up the store before every update and never delete data.
-- **Checks.** `tests/support/beta_checks.py` (4 tests with a stand-in Core).
-- **Trial.** Ad-hoc signed with the hardened runtime, the package installed into a scratch home. Core ran an offline rehearsal, the app showed it, and reinstall, backup, report and uninstall passed.
-- **Found.** Opened like Finder, the app shows the sample preview first. Real work starts from **Mở dự án…**.
-- **Still open.** Developer ID signing and notarization with the owner's account, a tester Mac, rollback between two real versions, and live CLI requalification on `22d4effe`.
+The first package: builder `scripts/beta.sh`, tester tools in `native/beta/`, and an ad-hoc trial in a scratch home. That trial covered an offline rehearsal, reinstall with backup, report and uninstall. The updates entry above supersedes its open items.
 
 ## P16 rotation to Core 22d4effe · 2026-12-19
 

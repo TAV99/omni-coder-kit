@@ -1,0 +1,80 @@
+# Build the Omni internal beta for every push to main and publish it as a GitHub prerelease.
+# The desktop app checks these releases (tag beta-<build>, assets update.json and the zip).
+# See native/BETA.md. Packages are signed ad hoc: testers accept macOS's warning on first install.
+name: Omni beta
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/macos/**"
+      - "native/**"
+      - "scripts/core-reliability/**"
+      - "templates/workflows/superpower-sdlc.md"
+      - ".github/workflows/omni-beta.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: omni-beta
+  cancel-in-progress: false
+
+jobs:
+  beta:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The builder compares Core's sources with the release pin, an older commit.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tester tools
+        run: /usr/bin/python3 -I -B native/tests/support/beta_checks.py
+
+      - name: Build the package
+        id: build
+        run: |
+          dest="$RUNNER_TEMP/omni-beta-$(git show -s --format=%ct HEAD)"
+          bash native/scripts/beta.sh build "$dest" --sign - --core-from-source > "$RUNNER_TEMP/report.json"
+          cat "$RUNNER_TEMP/report.json"
+          {
+            echo "dest=$dest"
+            echo "build=$(plutil -extract build raw -o - "$RUNNER_TEMP/report.json")"
+            echo "version=$(plutil -extract version raw -o - "$RUNNER_TEMP/report.json")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEST: ${{ steps.build.outputs.dest }}
+          BUILD: ${{ steps.build.outputs.build }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          tag="beta-$BUILD"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already published."
+            exit 0
+          fi
+          previous="$(gh release list --limit 100 --json tagName --jq '[.[] | select(.tagName | test("^beta-[0-9]+$"))][0].tagName // ""')"
+          since=""
+          if [ -n "$previous" ]; then
+            since="$(gh release view "$previous" --json targetCommitish --jq .targetCommitish)"
+          fi
+          {
+            echo "Omni Beta $VERSION"
+            echo
+            if [ -n "$since" ] && git cat-file -e "$since^{commit}" 2> /dev/null; then
+              git log --no-merges --format='- %s' -n 30 "$since..HEAD"
+            else
+              git log --no-merges --format='- %s' -n 10 HEAD
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          cp "$DEST.update.json" "$RUNNER_TEMP/update.json"
+          gh release create "$tag" "$DEST.zip" "$RUNNER_TEMP/update.json" \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Omni Beta $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
