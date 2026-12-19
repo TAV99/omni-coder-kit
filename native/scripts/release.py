@@ -18,8 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 AUDIT = ROOT.parent / "scripts/core-reliability"
 # Reviewed source snapshots containing the release evidence. Update both pins
 # only after a new offline matrix and independent review of the binary hashes.
-CURRENT = "c9cf945a28c962de6e07604d5a2c6c15758a0596"
-OLD = "1237abe1e1cd4461a866a492ebefde8ec36dd093"
+CURRENT = "25071f455990598ce74af3396664204f1eeadf54"
+OLD = "c9cf945a28c962de6e07604d5a2c6c15758a0596"
+# Audit report prefix for each pin, read at that pin's revision. Both are
+# post-fix candidates, so both must report no findings.
+EVIDENCE = {CURRENT: "candidate", OLD: "fixed"}
 BUILD = ["Cargo.toml", "Cargo.lock", "src", "tools/package-lock.json", "tools/package.json",
          "../templates/workflows/superpower-sdlc.md"]
 FIXTURES = ["tests/fixtures", "tests/e2e.rs", "tests/scenarios", "tests/support/mod.rs",
@@ -55,16 +58,15 @@ def clean_inputs():
 
 
 def evidence(revision):
-    require(revision in (CURRENT, OLD))
-    prefix = "fixed" if revision == CURRENT else "run"
+    require(revision in EVIDENCE)
+    prefix = EVIDENCE[revision]
     rows = [json.loads(command("git", "show",
             f"{revision}:scripts/core-reliability/{prefix}-{i}.json")) for i in (1, 2)]
     for row in rows:
         require(row["cleanup"] is True and row["arch"] == platform.machine() == "arm64")
         require(re.fullmatch("[a-f0-9]{64}", row["sha256"]))
         require(row["audit_sha256"] == sha(AUDIT / "audit.py"))
-        if revision == CURRENT:
-            require(row["findings"] == [])
+        require(row["findings"] == [])
     require(rows[0]["sha256"] == rows[1]["sha256"])
     return rows[0]["sha256"]
 

@@ -18,10 +18,11 @@ from release import require
 import soak
 
 EVIDENCE = r.ROOT / "evidence/p16"
-# Reviewed reports from the A-C commit. Rotate together with the release pair.
+# Reviewed release and restore reports for the pinned pair. Rotate together with
+# the release pins; the previous pair's reports are kept under evidence/p16/c9cf945.
 PINS = {
-    "candidate": "0977261b9244e1294d5be4fd04be46d225349652826470bda9cd9531958f7a4a",
-    "restore": "49408494a6d9446f106676e67c395011e4c14b6cdd36dd0430a6ff088d015d5a",
+    "candidate": "a1986a0fd3c7ed818e2d09b1da657212a88da37ade400336e7ddf01ed3a3b019",
+    "restore": "67dca69d91b2a43e55cabbc7e3a03c300eac2e2cab63a37bd0d17ba7375b667b",
 }
 LIMIT = 65536
 INVALID = {"status": "invalid_evidence"}

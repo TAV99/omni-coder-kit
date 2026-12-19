@@ -1,6 +1,6 @@
 # Core security and privacy review · 2026-12-15
 
-Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
+Scope covers the existing Rust controls at `c9cf945` and the offline verification tools in this worktree. The release pins moved to `25071f4` on 2026-12-19. Controls added since `c9cf945` are not reviewed here: run budgets, W5 worker tools, worker workspaces and CLI exit evidence. See the [P16 checklist](P16.md#outstanding-release-checks). The exercise uses synthetic projects, local SQLite and compiled provider doubles. It covers the listed behaviors only. No customer data, real provider prompts, GitHub requests, third-party server sessions or GUI interactions were part of the review.
 
 ## Evidence by boundary
 

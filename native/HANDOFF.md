@@ -1,5 +1,14 @@
 # Omni Native Core handoff · 2026-12-19
 
+## P16 release pair rotation · 2026-12-19
+
+The release pins in `scripts/release.py` now name candidate `25071f4` and prior `c9cf945`. The candidate is Core `62985616`, the release build of `2283af0c` and the I5B executable.
+
+- **Evidence lookup.** `EVIDENCE` maps each pin to its audit files: `candidate-1/2.json` and `fixed-1/2.json`. Both pins must report no findings.
+- **Diagnostics.** The report digests in `scripts/diagnostics.py` were repinned. The previous reports moved to `evidence/p16/c9cf945/`.
+- **Results.** Audit runs 1 and 3 were clean. Run 2 has a scheduling-noise flag, kept and explained in [CANDIDATE.md](../scripts/core-reliability/CANDIDATE.md). The release check (12/12 P15) and the rollback drill from `c9cf945` passed, and so did the 15-minute soak and diagnostics. Desktop upgrade, reconnect and rollback passed on an offline fixture. See [P16](P16.md).
+- **Still open.** Signing, notarization, a security review of the controls added since `c9cf945`, release approval, and the deferred keyboard and VoiceOver checks.
+
 ## I5B trials and CLI exit evidence · 2026-12-19
 
 **Trial 3 passed.** The trial ran on the rebuilt package `6ce93fef…` with Claude Code 2.1.353 and the same scope. It reached `awaiting_human` in 8 of 10 run calls with zero retries. Both editors completed, isolated tests passed and the Codex review approved with no findings. The project was unchanged and nothing was accepted. Trials 1 and 2 failed on Claude Code 2.1.347, and that failure is now attributed to that CLI release. See the [I5B results](plans/workers/I5B-scope.md#trial-3-result--2026-12-19--passed).

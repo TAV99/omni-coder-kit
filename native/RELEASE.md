@@ -6,15 +6,15 @@ These CLI checks run offline in a dedicated checkout. They never take an applica
 
 | Role | Reviewed source and evidence | Platform | Protocol | SQLite |
 | --- | --- | --- | --- | --- |
-| Prior | `1237abe` and the two [baseline runs](../scripts/core-reliability/README.md) | macOS arm64 | v1 | v3 |
-| Candidate | `c9cf945` and the two [fixed runs](../scripts/core-reliability/FIX.md) | macOS arm64 | v1 | v3 |
+| Prior | `c9cf945` and the two [fixed runs](../scripts/core-reliability/FIX.md), executable `0a751c29…` | macOS arm64 | v1 | v3 |
+| Candidate | `25071f4` and the two [candidate runs](../scripts/core-reliability/CANDIDATE.md), executable `62985616…` built from `2283af0c` | macOS arm64 | v1 | v3 |
 | Migration fixture | [Synthetic pre-memory store](tests/fixtures/v2.sql) | macOS arm64 | n/a | v2 → v3 |
 
-Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
+Both executables identify as 0.1.0. Distinguish them by full SHA-256. The verifier reads matching hashes from two reports at each pinned Git revision: `candidate-1/2.json` at the candidate pin and `fixed-1/2.json` at the prior pin. Both must report no findings. The pair rotated on 2026-12-19; the earlier pair was `1237abe` → `c9cf945`. It checks the candidate source, lockfiles, build profiles, embedded workflow and offline fixture inputs against that revision. The build input identifier hashes Git tree entries. Compiler and dependency versions in the report describe the verification host. For a new pair, review the new source and offline evidence first, then update the pins and manifest expectations together. A different compiler or build path can yield a different executable. Do not substitute an unreviewed hash.
 
 ## Qualified provider CLIs
 
-Live qualification is recorded separately from the Core pair above. These CLI versions do not change the release pins, and the Core build they ran on is not the pinned candidate.
+Live qualification is recorded separately from the Core pair above. The trial ran on the executable that is now the pinned candidate. These CLI versions do not change the release pins.
 
 | Role | CLI version | Model | Core build | Result |
 | --- | --- | --- | --- | --- |
@@ -78,7 +78,7 @@ cargo test --locked --offline --test release p16_release -- --include-ignored --
 OLD_CORE="$OLD_CORE" cargo test --locked --offline --test release p16_restore -- --include-ignored --test-threads=1
 cargo test --locked --offline --release --test privacy
 OLD_CORE="$OLD_CORE" cargo test --locked --offline --release --all-features --no-fail-fast \
-  -- --include-ignored --skip local_version_report --test-threads=2
+  -- --include-ignored --skip local_version_report --skip developer_sandbox --test-threads=2
 ```
 
-The two-binary drill requires `OLD_CORE`. Run it with the scoped filter above. Keep the separate installed-provider version probe opt-in. For known limits and support data handling, see the [privacy review](SECURITY-PRIVACY.md).
+The two-binary drill requires `OLD_CORE`. Run it with the scoped filter above. Keep the separate installed-provider version probe opt-in. `developer_sandbox` runs only through `dev-sandbox.sh`. For known limits and support data handling, see the [privacy review](SECURITY-PRIVACY.md).

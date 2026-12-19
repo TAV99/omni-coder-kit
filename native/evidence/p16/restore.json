@@ -7,7 +7,7 @@
     "notarization",
     "release_approval"
   ],
-  "build_inputs_sha256": "40c3c0aec3e7359f864cf9adc246f0425ce2cbf79ac9b405b7b6da52bd3316d9",
+  "build_inputs_sha256": "d7c7c04cd3ede0b5821a8cd6e6f882e4ed351a8d4af05aa9ac5c4a0ca6451755",
   "core": "0.1.0",
   "corrupt_refused": true,
   "desktop_checks": "missing",
@@ -18,9 +18,9 @@
   "limited_write_refused": true,
   "migration_from": 2,
   "notarization": "unverified",
-  "old_revision": "1237abe1e1cd4461a866a492ebefde8ec36dd093",
+  "old_revision": "c9cf945a28c962de6e07604d5a2c6c15758a0596",
   "old_schema": 3,
-  "old_sha256": "97557b0605ed6d671cb50a232f69ea73bde81ea7d51650e5d941954cd754a4d8",
+  "old_sha256": "0a751c29e2de8536f8a63ba11e75f12344f4b24e8cf4db229fa20c11920ede7d",
   "profile": "release",
   "protocol": 1,
   "receipt_replay": true,
@@ -28,8 +28,8 @@
   "rollback_matches": true,
   "runs": 2,
   "schema": 3,
-  "sha256": "0a751c29e2de8536f8a63ba11e75f12344f4b24e8cf4db229fa20c11920ede7d",
+  "sha256": "62985616d4bca813498d2390880915d41f1ffbedca2c00ab6e3b40a44ef9441a",
   "signing": "unverified",
-  "source_revision": "c9cf945a28c962de6e07604d5a2c6c15758a0596",
+  "source_revision": "25071f455990598ce74af3396664204f1eeadf54",
   "source_unchanged": true
 }
