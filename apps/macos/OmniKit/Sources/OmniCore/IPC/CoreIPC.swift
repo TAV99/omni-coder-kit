@@ -12,8 +12,11 @@ public enum CoreIPC {
         public let workerCapabilities: WorkerCapabilities?
         /// Health carried a capability object that did not decode.
         public let workerCapabilitiesMalformed: Bool
+        /// Run budget support. Nil when omitted or unreadable; a bad object never fails health.
+        public let runBudgetCapabilities: RunBudgetCapabilities?
+        public let runBudgetCapabilitiesMalformed: Bool
 
-        enum CodingKeys: String, CodingKey { case `protocol`, pid, running, version, methods, workerCapabilities }
+        enum CodingKeys: String, CodingKey { case `protocol`, pid, running, version, methods, workerCapabilities, runBudgetCapabilities }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,6 +32,14 @@ public enum CoreIPC {
             } else {
                 workerCapabilities = nil
                 workerCapabilitiesMalformed = false
+            }
+            if container.contains(.runBudgetCapabilities), (try? container.decodeNil(forKey: .runBudgetCapabilities)) == false {
+                let capabilities = try? container.decode(RunBudgetCapabilities.self, forKey: .runBudgetCapabilities)
+                runBudgetCapabilities = capabilities
+                runBudgetCapabilitiesMalformed = capabilities == nil
+            } else {
+                runBudgetCapabilities = nil
+                runBudgetCapabilitiesMalformed = container.contains(.runBudgetCapabilities)
             }
         }
 

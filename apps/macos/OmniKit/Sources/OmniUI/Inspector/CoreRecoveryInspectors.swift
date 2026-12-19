@@ -17,7 +17,16 @@ struct RunRetryInspector: View {
     /// so a new reviewed run is the primary action and the plain retry loses ⌘↩.
     private var limitHit: Bool { model.desktop?.endedOnPolicyRefusal == true }
     private var byteLimitHit: Bool { model.desktop?.runErrorCode == "worker_context_limit" }
+    /// A reviewed limit (bytes or run budget) stopped the run: the way out is a new run with other limits.
+    private var newLimitsHit: Bool { model.desktop?.runErrorCode.map(WorkerText.limitRefusals.contains) ?? false }
+    private var budgetHit: Bool { newLimitsHit && !byteLimitHit }
     private var retryKeepsPolicy: Bool { model.desktop?.retryKeepsPolicy ?? true }
+
+    /// A retry child gets fresh counters but the very limits that stopped this run.
+    static func budgetRetryNote(_ budget: CoreIPC.RunBudget?) -> String {
+        let limits = budget.map { " \($0.maxCalls) lượt gọi và \(RunBudgetText.retries($0.maxAutoRetries)) lần tự thử lại" } ?? ""
+        return "Chạy lại tạo run con có bộ đếm mới nhưng giữ nguyên giới hạn\(limits). Lead lập lại kế hoạch và cũng dùng lượt gọi; checkpoint đã xong, còn khớp được dùng lại. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới."
+    }
 
     var body: some View {
         let desktop = model.desktop
@@ -85,7 +94,11 @@ struct RunRetryInspector: View {
                     Label("Chạy lại giữ nguyên giới hạn đầu vào\(desktop.executionPolicy?.maxWorkerBytes.map { " " + ExecutionText.exactBytes($0) } ?? "") với cùng mục tiêu và đội, nên worker nhiều khả năng lại bị chặn. Để đổi giới hạn, tạo run mới: bạn sửa lịch rồi duyệt kế hoạch mới.", systemImage: "ruler")
                         .font(.callout).foregroundStyle(Tone.attention.text)
                 }
-                if limitHit, !byteLimitHit, let reason = desktop.runErrorCode.flatMap(ExecutionText.failure) {
+                if budgetHit {
+                    Label(Self.budgetRetryNote(desktop.executionPolicy?.runBudget), systemImage: "number.circle")
+                        .font(.callout).foregroundStyle(Tone.attention.text)
+                }
+                if limitHit, !newLimitsHit, let reason = desktop.runErrorCode.flatMap(ExecutionText.failure) {
                     Label("\(reason) Chạy lại giữ nguyên lịch đã duyệt nên nhiều khả năng bị từ chối lần nữa.", systemImage: "hand.raised")
                         .font(.callout).foregroundStyle(Tone.attention.text)
                 }
@@ -100,12 +113,12 @@ struct RunRetryInspector: View {
         } actions: {
             // After a byte refusal the way out is a new reviewed run; ⌘↩ never repeats the refused input.
             if limitHit {
-                Button(byteLimitHit ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") { model.requestRepeatedRun() }
+                Button(newLimitsHit ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") { model.requestRepeatedRun() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(model.desktop == nil)
             }
-            Button(limitHit ? (byteLimitHit ? "Chạy lại với giới hạn cũ" : "Chạy lại với lịch cũ") : "Chạy lại run") {
+            Button(limitHit ? (newLimitsHit ? "Chạy lại với giới hạn cũ" : "Chạy lại với lịch cũ") : "Chạy lại run") {
                 if shareHandoff { confirmsShare = true } else { Task { await workspace?.retryRun(shareHandoff: false) } }
             }
             .modifier(RetryButtonStyle(primary: !limitHit))

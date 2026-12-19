@@ -45,7 +45,7 @@ Keep I5B blocked if the required internal retry limit is zero or the chosen whol
 
 ### Budget support after I5A
 
-The integration branch adds an opt-in [run budget](../../LEAD-EXECUTION.md#run-budget) after the I4D build. The selected `c6c65dff` package and its I5A receipt do **not** include this control. Keep that evidence unchanged. A trial depending on this feature needs a newly reviewed binary, refreshed offline evidence, client support and explicit approval.
+The [integration branch](../../HANDOFF.md#run-budget-and-i6-integration) combines the opt-in [run budget](../../LEAD-EXECUTION.md#run-budget) with the desktop client after the I4D build. The selected `c6c65dff` package and its I5A receipt do **not** include this control. Keep that evidence unchanged. A trial depending on this feature needs a newly reviewed binary, refreshed offline evidence, client support and explicit approval.
 
 For zero automatic retries require `max_auto_retries` equal to zero and an explicitly approved `max_calls`. Verify both in the assembly and plan. Two four-call editors, one planning call and one review can consume ten slots before any additional turn. This example grants no allowance. Discovery before launch, version probes, actual spend and duration still require separate monitoring. Do not start another run to reset a limit.
 
@@ -77,4 +77,4 @@ Stop on an unexpected provider, unapproved cost, unresolved receipt, pin drift, 
 | Editor B | Pending | Pending | Handshake, scope, calls and proof | Not run |
 | Reviewer | Pending | Pending | Test result, verdict and human gate | Not run |
 
-Attach the source commit, executable hashes, OS, test identifiers, cleanup outcome and redacted blockers. Use pass, fail, blocked or untested for each approved route. A failed or missing route remains unqualified. I6 still requires [target reconciliation](INTEGRATION-MERGE.md), fresh verification on the resulting tree and the [P16 release process](../P16-production-readiness.md).
+Attach the source commit, executable hashes, OS, test identifiers, cleanup outcome and redacted blockers. Use pass, fail, blocked or untested for each approved route. A failed or missing route remains unqualified. The [I6 branch](INTEGRATION-MERGE.md#resolution--2026-12-19) resolved the target conflicts at `7d4ded53`. Verify the final candidate and follow the [P16 release process](../P16-production-readiness.md) before distribution.

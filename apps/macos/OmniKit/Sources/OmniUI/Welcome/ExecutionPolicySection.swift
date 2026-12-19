@@ -47,18 +47,22 @@ struct ExecutionPolicySection: View {
             .disabled(mode != .coordinate && policy == nil)
             Text(mode == .coordinate
                  ? (policy == nil
-                    ? "Tắt: Core chạy theo lịch mặc định như trước. Bật để chọn thứ tự, số tác vụ song song, ngữ cảnh worker và nơi worker làm việc. Bạn xem lại lịch này trước khi duyệt kế hoạch."
+                    ? "Tắt: Core chạy theo lịch mặc định như trước. Bật để chọn thứ tự, số tác vụ song song, ngữ cảnh worker, nơi worker làm việc và ngân sách toàn run. Bạn xem lại lịch này trước khi duyệt kế hoạch."
                     : "Core áp dụng lịch này sau khi bạn duyệt kế hoạch. Lead không đổi được các giới hạn.")
                  : "Chỉ có ở chế độ Điều phối, khi run tương tác và có test.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
             if mode == .coordinate, let current = policy {
                 controls
                 if current.isIsolated || current.workerTools != nil { toolControls(current) }
+                budgetControls(current)
                 ForEach(support.issues(current, team: team), id: \.self) { issue in
                     Label(issue, systemImage: "exclamationmark.circle").foregroundStyle(Tone.error.text)
                 }
             }
             if mode == .coordinate, policy != nil, let note = support.note {
+                Text(note).font(.callout).foregroundStyle(Palette.secondaryText)
+            }
+            if mode == .coordinate, policy != nil, policy?.runBudget == nil, let note = support.runBudgetNote {
                 Text(note).font(.callout).foregroundStyle(Palette.secondaryText)
             }
         } header: {
@@ -180,6 +184,46 @@ struct ExecutionPolicySection: View {
         }
     }
 
+    /// Run budget: off by default, both limits explicit when on. Typed values are kept exactly, even
+    /// outside the advertised range, so the refusal below explains them instead of a silent clamp.
+    @ViewBuilder
+    private func budgetControls(_ current: CoreIPC.ExecutionPolicy) -> some View {
+        Toggle(RunBudgetText.title, isOn: Binding {
+            policy?.runBudget != nil
+        } set: { on in
+            policy?.runBudget = on ? .suggested(calls: support.budgetCallsRange, retries: support.budgetRetriesRange) : nil
+        })
+        .disabled(!support.runBudget && current.runBudget == nil)
+        .accessibilityHint("Giới hạn tổng lượt gọi mô hình và số lần tự thử lại cho cả run")
+        if let budget = current.runBudget {
+            budgetField(RunBudgetText.callsLabel, \.maxCalls, range: support.budgetCallsRange ?? CoreIPC.RunBudget.callsRange,
+                        shown: "\(budget.maxCalls) lượt")
+            Text(RunBudgetText.scope).font(.callout).foregroundStyle(Palette.secondaryText)
+            budgetField(RunBudgetText.retriesLabel, \.maxAutoRetries, range: support.budgetRetriesRange ?? CoreIPC.RunBudget.retriesRange,
+                        shown: RunBudgetText.retries(budget.maxAutoRetries))
+            Text(RunBudgetText.retryScope).font(.callout).foregroundStyle(Palette.secondaryText)
+        } else {
+            Text("Tắt: run không có giới hạn chung về lượt gọi hay số lần tự thử lại, như trước.")
+                .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    private func budgetField(_ title: String, _ path: WritableKeyPath<CoreIPC.RunBudget, Int>, range: ClosedRange<Int>,
+                             shown: String) -> some View {
+        let value = Binding { policy?.runBudget?[keyPath: path] ?? range.lowerBound } set: { policy?.runBudget?[keyPath: path] = $0 }
+        return LabeledContent(title) {
+            HStack(spacing: Metrics.sm) {
+                TextField(title, value: value, format: .number.grouping(.never))
+                    .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
+                    .frame(width: 64)
+                Stepper(title, value: value, in: range).labelsHidden()
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityValue(shown)
+        }
+        .help("Từ \(range.lowerBound) đến \(range.upperBound)")
+    }
+
     @ViewBuilder
     private func pinRows(_ tools: CoreIPC.WorkerTools) -> some View {
         let check = workspace?.currentWorkerPins
@@ -281,6 +325,7 @@ struct ExecutionPolicySummary: View {
             rows.append(("Công cụ worker", "tắt"))
         }
         rows.append(("Artifact riêng", policy.usesArtifacts ? "bật · lưu trong Core" : "tắt"))
+        rows += RunBudgetText.rows(policy.runBudget)
         if !policy.isRepresentable {
             rows.append(("Không hiểu", policy.unrepresentable.joined(separator: ", ")))
         }
@@ -291,6 +336,9 @@ struct ExecutionPolicySummary: View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
             ForEach(Self.rows(policy), id: \.0) { row in
                 LabeledContent(row.0, value: row.1)
+            }
+            if policy.runBudget != nil {
+                Text(RunBudgetText.planNote).foregroundStyle(Palette.secondaryText)
             }
             if !policy.isRepresentable {
                 Label("Bản app này không hiểu một phần lịch thực thi nên không duyệt, chạy lại hay gửi lại lịch này.",

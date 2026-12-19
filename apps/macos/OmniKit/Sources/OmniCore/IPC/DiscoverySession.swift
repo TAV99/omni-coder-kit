@@ -501,6 +501,17 @@ public final class DiscoverySession {
             problem = "Yêu cầu chưa rõ không thuộc hội thoại hiện tại."
             return false
         }
+        // Both replay entry points must respect the current connection's bounds.
+        // A newer assembly cannot stand in for the one identified by the saved digest.
+        if case .designStartPlan(let digest) = saved.payload,
+           let assembly = snapshot?.assembly, assembly.digest == digest,
+           let policy = assembly.executionPolicy {
+            let issues = client.workerSupport.issues(policy, team: assembly.team)
+            guard issues.isEmpty else {
+                problem = issues.joined(separator: " ")
+                return false
+            }
+        }
         var request = saved
         request.problem = nil
         let clearDraft: Bool = if case .text(let text) = request.payload { draft == text } else { false }

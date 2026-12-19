@@ -126,6 +126,9 @@ public struct RunDraft: Sendable, Equatable {
             if !(policy.providerLimits ?? [:]).allSatisfy({ Runtime(rawValue: $0.key) != nil && CoreIPC.ExecutionPolicy.parallelRange.contains($0.value) }) {
                 issues.append("Giới hạn theo CLI phải từ 1 đến 4 tác vụ.")
             }
+            if let budget = policy.runBudget, !budget.isValid {
+                issues.append("\(RunBudgetText.title) cần \(CoreIPC.RunBudget.callsRange.lowerBound)–\(CoreIPC.RunBudget.callsRange.upperBound) lượt gọi và \(CoreIPC.RunBudget.retriesRange.lowerBound)–\(CoreIPC.RunBudget.retriesRange.upperBound) lần tự thử lại.")
+            }
             if !policy.isRepresentable {
                 issues.append("Lịch thực thi có thiết lập bản app này không hiểu: \(policy.unrepresentable.joined(separator: ", ")).")
             }

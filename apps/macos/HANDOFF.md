@@ -1,4 +1,100 @@
-# OmniKit desktop handoff · 2026-12-18
+# OmniKit desktop handoff · 2026-12-19
+
+## Run Budget · SwiftUI · 2026-12-19
+
+### Integration · `codex/run-budget-integration`
+
+The integration combines Core `402c9113`, this SwiftUI work (`d1c2eb20`) and the I6 resolution `884a6d9d`. It is a pending merge, not yet committed. The Rust sources, tests and `Cargo.*` match `402c9113` exactly. Changes made during integration:
+- **Approval** (`RustSession.requireApprovable`) now also refuses a missing or unreadable run policy, any gate that differs from the run's normalized policy, and a budgeted gate outside the bounds of the current connection after a reconnect.
+- **Replays.** `retryOutstanding` checks the full policy of the assembly with the saved digest for both `design_start_plan` replay entry points. This replaces the budget-only check in `retryStartPlan`.
+- **Counters.** `RunBudgetUsage.matches` bounds the counters before any arithmetic, so oversized counters mark the report malformed instead of trapping.
+- **Tests.**
+  - New mock cases: `approvalRejectsMissingOrUnreadableRunAndNarrowerConnection` and `reportRejectsOverflowWithoutLosingOtherUsage`.
+  - New real-Core case `routingPreservesZeroRetriesThroughPlanApprovalGate` for `v1.team_route`. It uses one rule per worker, like Core's contract case. A single rule selected only Backend, and the P15 Lead double then failed the run with "Unknown task worker".
+  - A trailing blank line was dropped from `RustRunBudgetTests.swift`.
+
+Verified on the integrated working tree. Core `ada213836075d49e02ecea7e59489b9d45f00ffa93a82ac904f49bc1bc5e8bdb` was built offline from it.
+
+| Check | Result |
+| --- | --- |
+| Rust | fmt and release Clippy (`-D warnings`) passed. The six I6 sign-in regressions passed 3/3 per command. The release suite passed 354 tests with 0 failures and 8 ignored. 28 Python support tests passed. |
+| Swift | Strict build with 0 warnings. `swift test` passed 359 tests (102+26+231). |
+| Contract `--require-i4b` | Exit 0. P15B 10/10 across 97 passing tests, I3 8/8, I4B 6/6, `RustRunBudgetTests` 8/8 |
+| `LegacyCoreRunBudgetTests` (I6 Core `a714867d…`) | 1/1 passed |
+| Release `xcodebuild`, signing off | Succeeded. Executable `2d45677cca8c38c408fad0664e006d89f2228b58d4fa39303fadb076a6ee318b` |
+| `npm test`, normal and loaded runs | 3,437 tests each: 3,425 passed, 12 skipped, 0 failed |
+| `git diff --check`, `git diff --cached --check` | Clean |
+
+**Uncommitted, for review.** Branch `codex/run-budget-ui` from `402c9113` (`codex/worker-i4-integration`), worktree `~/.codex/worktrees/run-budget-ui`. Only `apps/macos/` changed. Rust, contract runners, fixtures and pins are untouched. No live provider, GUI automation, I5B, merge or commit. The spec is `native/target/budget/Run-Budget-SwiftUI.md`, with the [Run budget](../../native/LEAD-EXECUTION.md#run-budget) contract.
+
+### What changed
+
+- **Wire.** `CoreIPC.RunBudget` (`max_calls`, `max_auto_retries`) is a new optional `ExecutionPolicy.runBudget`. It is omitted when off, and zero retries is kept as 0.
+  - Decoding is strict but never fatal. A null, a missing field, a fraction, an overflow, a string or an unknown field keeps the run readable.
+  - The raw value stays visible (for example `run_budget={maxCalls=1}`), and `isRepresentable` blocks approval, retry and resubmission.
+  - `isValid`, `submitted`, `normalized` and `matchesReview` include the budget, so a gate without it, or with other numbers, never matches the review.
+- **Per-connection support.**
+  - `Health.runBudgetCapabilities` and `WorkerSupport.runBudget` take the advertised bounds intersected with Core v1 (calls 1–1024, retries 0–1024). They also need `v1.execution_report`.
+  - A missing, malformed, wrong-version or incoherent capability turns the controls off.
+  - It also makes `issues()` refuse any budgeted write and name the kept limits. Nothing is clamped, stripped or raised.
+  - Support is rebuilt from each connection's health.
+- **Every write path.**
+  - `v1.start` (New Run), `v1.team_route` and `v1.team_propose`, `design_start_plan` and retries already go through `WorkerSupport.issues`. `design_start_plan` stays digest-only, and the app injects no policy there.
+  - Key replays after an uncertain reply now recheck the connection before resending: `retryRun` with a pending child and `retryStartPlan`.
+  - Plan approval (`requireApprovable`) refuses an unrepresentable policy, a gate that differs from the run's stored policy, and a budgeted gate on a connection without support. Requesting changes or cancelling still works.
+- **Editor.** `ExecutionPolicySection` is shared by New Run and Team Review. It has an opt-in toggle, "Ngân sách toàn run", off by default, with separate controls:
+  - "Tổng lượt gọi mô hình" and "Số lần tự thử lại", each a text field plus a stepper. Typed values are kept exactly.
+  - Notes on what shares the allowance and what is outside it, and on how retries are charged.
+- **Review.** `ExecutionPolicySummary` (Team Review, plan approval, plan inspector and run tasks) shows both exact integers, for example "0 (không tự thử lại)". It adds a note that planning already reserved calls before approval.
+- **Usage.** `ExecutionReport.runBudget` reads Core's `calls_reserved`, `remaining_calls`, `auto_retries_reserved` and `remaining_auto_retries`, shown beside the limits.
+  - Missing counters show "chưa biết".
+  - Malformed or inconsistent counters show "không đọc được". Inconsistent means reserved plus remaining does not equal the limit, or a value is negative.
+  - Nothing is inferred from calls or events.
+- **Failures.**
+  - `run_call_limit` and `auto_retry_limit` have distinct Vietnamese messages and task reasons. Each says it is a local limit and not account quota, sign-in or the W5 per-dispatch limit.
+  - Both are in `WorkerText.policyRefusals` and the new `limitRefusals`.
+  - The retry pane makes "Run mới với giới hạn khác…" primary, with editable prefilled settings and a fresh review. It explains that a retry child gets fresh counters but the same limits.
+
+### Verification
+
+Core `0f8df9ac8a259801374215fbd7105160361fc9f926098168b93f0690c4572004`, built offline from this worktree's unchanged `native/`. macOS 26.6.2 arm64. Checks ran one at a time.
+
+| Check | Result |
+| --- | --- |
+| `swift build --build-tests -Xswiftc -warnings-as-errors` | 0 warnings |
+| `swift test` | 356 passed (102+26+228). Real-Core suites skip without `OMNI_CONTRACT_NATIVE` |
+| `bash native/test-swift-contract.sh --require-i4b apps/macos/OmniKit` | Exit 0. P15B 10/10 across 96 passing tests, I3 8/8, I4B 6/6, `RustRunBudgetTests` 7/7 |
+| `LegacyCoreRunBudgetTests` with `OMNI_RUN_BUDGET_LEGACY_CORE` = I6 Core `a714867d…` | 1/1 passed |
+| Release `xcodebuild` (`CODE_SIGNING_ALLOWED=NO`, `native/target/desktop-budget`) | Succeeded. Executable `3cea6b2260fa33bfab40e6fa37d4a3d9b6e542b7c2bedc309431eecdd8fbeaca` |
+| `npm test`, normal and loaded runs | 3,437 tests each: 3,424 passed, 13 skipped, 0 failed |
+| `git diff --check` | Clean |
+
+**Real Core with isolated doubles (`RustRunBudgetTests`).**
+
+| Case | Observed |
+| --- | --- |
+| Health | v1 bounds 1–1024 and 0–1024. Invalid budgets are refused locally, with zero CLI launches. |
+| `w5-claude`, isolated, task context, no fallback, four calls per editor, 10 calls and 0 retries | 1 call reserved at the plan gate. Tasks used 4+4, review took the tenth, and the run reached `awaiting_human` with 0 calls and 0 retries left. A SIGKILL and relaunch kept the counters exactly. Project unchanged. |
+| Same with 9 calls | Both tasks completed, then `run_call_limit` with 9 reserved and 1 blocked. No replan. |
+| `sum`, Backend as fallback for B, 6 calls and 0 retries | `auto_retry_limit` with 3 reserved, task A completed once, no replan. An explicit retry child kept 6/0, restored the plan without a Lead call (0 reserved, 6 left), and the parent's counters were unchanged. |
+| `sum`, 6 calls and 1 retry | One replan. A ran once and B twice, 6 calls in all, `awaiting_human`. |
+| Key replay | The same key returned the same run (`replayed`). The same key with 7 calls was refused. One run and one Lead launch. |
+| Team Review → `design_start_plan`, two windows | The budget is in the assembly. Changing it changed the digest, and the stale window could not start the old digest. The gate carried 2/0. One approval succeeded and the second window's was refused. `run_call_limit` with 2 reserved and one editor launched. |
+| I6 Core (legacy) | No `run_budget_capabilities`. New Run refused with the kept limits, and history stayed empty with 0 launches. A raw budgeted `v1.start` was refused by that Core. The same draft without a budget started normally. |
+
+**Mock-only.**
+- `RunBudgetTests` (9): omitted versus zero, the exact round trip, the boundaries, malformed stored budgets, capability downgrade, reconnect, future and narrowed bounds, approval mismatch, retry retention and refusal, wording and report counters.
+- `RunBudgetPresentationTests` (4): summary rows, usage rows, the retry note, and the editor and summary in the narrow detail column, with and without support.
+
+### Not covered, limits and Core needs
+
+- No desktop walkthrough, VoiceOver, keyboard pass or live qualification. Tab, Shift-Tab and VoiceOver remain deferred until after release.
+- The two-window case is client-level (two `RustSession`s and two Discovery sessions), not two app windows.
+- `v1.team_route` now has a real-Core case (integration above).
+- Swift's `JSONDecoder` may accept an integral float such as `1.0`, which Core's serde rejects. Core never emits one.
+- **Core needs:**
+  - Chat refused by the budget only returns the generic "Lead could not answer this message." with no code, so the desktop cannot name the budget there.
+- The new `LegacyCoreRunBudgetTests` lives outside the contract runner's `Rust…Tests` filter, because the runner treats a skipped case as a failure.
 
 ## I4 recheck · Lock fix and exact limits · 2026-12-18
 

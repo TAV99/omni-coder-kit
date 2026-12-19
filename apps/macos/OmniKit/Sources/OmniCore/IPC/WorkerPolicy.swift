@@ -139,6 +139,10 @@ public struct WorkerSupport: Sendable, Equatable {
     public let capabilities: CoreIPC.WorkerCapabilities?
     /// Health carried a capability object this build could not use.
     public let capabilitiesRejected: Bool
+    /// Run budget support of this connection. Nil when omitted, malformed or of another version.
+    public let runBudgetCapabilities: CoreIPC.RunBudgetCapabilities?
+    /// Health carried a run budget object this build could not use.
+    public let runBudgetRejected: Bool
 
     public init(health: CoreIPC.Health) {
         executionPolicy = RustCoreClient.supportsExecutionPolicy(health)
@@ -147,6 +151,9 @@ public struct WorkerSupport: Sendable, Equatable {
         let usable = health.workerCapabilities.flatMap { $0.version == CoreIPC.WorkerCapabilities.supportedVersion ? $0 : nil }
         capabilities = health.protocol == 1 ? usable : nil
         capabilitiesRejected = health.workerCapabilitiesMalformed || (health.workerCapabilities != nil && usable == nil)
+        let budget = health.runBudgetCapabilities.flatMap { $0.version == CoreIPC.RunBudgetCapabilities.supportedVersion ? $0 : nil }
+        runBudgetCapabilities = health.protocol == 1 ? budget : nil
+        runBudgetRejected = health.runBudgetCapabilitiesMalformed || (health.runBudgetCapabilities != nil && budget == nil)
     }
 
     /// The method-name checks of builds before I2. No worker capability object.
@@ -156,6 +163,8 @@ public struct WorkerSupport: Sendable, Equatable {
         self.probe = probe
         capabilities = nil
         capabilitiesRejected = false
+        runBudgetCapabilities = nil
+        runBudgetRejected = false
     }
 
     public static let none = WorkerSupport(executionPolicy: false, taskWorktrees: false)
@@ -186,6 +195,25 @@ public struct WorkerSupport: Sendable, Equatable {
         let bound = CoreIPC.ExecutionPolicy.workerBytesRange
         guard let limits = capabilities?.limits else { return bound }
         return Self.range(limits.minWorkerBytes ?? bound.lowerBound, limits.maxWorkerBytes ?? bound.upperBound, within: bound) ?? bound
+    }
+
+    /// Run budget bounds: the advertised ones inside Core v1's. Nil when missing or incoherent.
+    public var budgetCallsRange: ClosedRange<Int>? {
+        runBudgetCapabilities.flatMap { Self.range($0.minCalls, $0.maxCalls, within: CoreIPC.RunBudget.callsRange) }
+    }
+
+    public var budgetRetriesRange: ClosedRange<Int>? {
+        runBudgetCapabilities.flatMap { Self.range($0.minAutoRetries, $0.maxAutoRetries, within: CoreIPC.RunBudget.retriesRange) }
+    }
+
+    /// Whether this connection may receive a new or resent `run_budget`. Needs the usage report too,
+    /// since Core only exposes the counters there.
+    public var runBudget: Bool { executionPolicy && budgetCallsRange != nil && budgetRetriesRange != nil }
+
+    /// Why the budget controls are unavailable, or nil when they are offered.
+    public var runBudgetNote: String? {
+        guard executionPolicy, !runBudget else { return nil }
+        return runBudgetRejected ? RunBudgetText.rejected : RunBudgetText.unsupported
     }
 
     /// CLIs Core accepts a pin for, in the app's order.
@@ -254,8 +282,27 @@ public struct WorkerSupport: Sendable, Equatable {
             if policy.workerTools == nil { issues.append("Artifact riêng cần bật công cụ worker.") }
             if !workerArtifacts { issues.append("Core này chưa hỗ trợ artifact riêng (worker_artifacts).") }
         }
+        if let budget = policy.runBudget {
+            issues += budgetIssues(budget)
+        }
         if issues.isEmpty, !policy.isValid {
             issues.append("Lịch thực thi có giá trị ngoài phạm vi Core chấp nhận.")
+        }
+        return issues
+    }
+
+    /// The requested limits stay as they are: a connection without support refuses, never strips them.
+    private func budgetIssues(_ budget: CoreIPC.RunBudget) -> [String] {
+        guard runBudget, let calls = budgetCallsRange, let retries = budgetRetriesRange else {
+            return [(runBudgetRejected ? RunBudgetText.rejected : RunBudgetText.unsupported)
+                    + " Giới hạn đang giữ: \(budget.maxCalls) lượt gọi, \(budget.maxAutoRetries) lần tự thử lại."]
+        }
+        var issues: [String] = []
+        if !calls.contains(budget.maxCalls) {
+            issues.append("\(RunBudgetText.callsLabel) phải từ \(calls.lowerBound) đến \(calls.upperBound); đang là \(budget.maxCalls).")
+        }
+        if !retries.contains(budget.maxAutoRetries) {
+            issues.append("\(RunBudgetText.retriesLabel) phải từ \(retries.lowerBound) đến \(retries.upperBound); đang là \(budget.maxAutoRetries).")
         }
         return issues
     }
@@ -365,9 +412,14 @@ public enum WorkerText {
         }
     }
 
-    /// Codes that come from the reviewed policy. Retrying the same request cannot change them.
+    /// Codes that come from the reviewed policy. Retrying the same request cannot raise them.
+    /// The run budget codes are local limits too: a retry child gets fresh counters but the same limits.
     public static let policyRefusals: Set<String> = ["worker_tools_unavailable", "worker_tool_denied", "worker_tool_limit",
-                                                     "worker_context_limit", "workspace_failed"]
+                                                     "worker_context_limit", "workspace_failed",
+                                                     "run_call_limit", "auto_retry_limit"]
+
+    /// Refusals whose way out is a new run with different limits rather than a different schedule.
+    public static let limitRefusals: Set<String> = ["worker_context_limit", "run_call_limit", "auto_retry_limit"]
 
     public static func receipt(_ receipt: CoreIPC.ArtifactReceipt) -> String {
         "Artifact riêng \(ExecutionText.bytes(receipt.bytes)) · SHA-256 \(receipt.sha256.prefix(12))…"

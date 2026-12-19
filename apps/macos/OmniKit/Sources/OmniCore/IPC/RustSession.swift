@@ -936,6 +936,20 @@ public actor RustSession: OmniCore {
         throw IPCError.workerPolicy("Kế hoạch dùng lịch thực thi có thiết lập bản app này không hiểu: \(policy.unrepresentable.joined(separator: ", ")). Không duyệt được ở đây; bạn vẫn có thể yêu cầu sửa hoặc hủy run.")
     }
 
+    /// Approval also needs the gate to show the run's own policy and, for a budgeted run, a connection
+    /// that advertises run budgets. A request for changes or a cancel stays possible either way.
+    static func requireApprovable(gate: CoreIPC.ExecutionPolicy?, run: CoreIPC.ExecutionPolicy?, support: WorkerSupport) throws {
+        try requireReviewable(gate)
+        try requireReviewable(run)
+        if run?.normalized != gate?.normalized {
+            throw IPCError.workerPolicy("Lịch thực thi ở bước duyệt khác với lịch run đã lưu. Không duyệt được; yêu cầu sửa hoặc hủy run.")
+        }
+        if let gate, gate.runBudget != nil {
+            let issues = support.issues(gate)
+            guard issues.isEmpty else { throw IPCError.workerPolicy(issues.joined(separator: " ")) }
+        }
+    }
+
     /// I2: what this connection accepts for new worker policies.
     public nonisolated var workerSupport: WorkerSupport { client.workerSupport }
 
@@ -1363,7 +1377,7 @@ public actor RustSession: OmniCore {
         guard s.gate?.kind == "plan", s.gate?.version == version else {
             throw CoreError.invalidState("Kế hoạch đã đổi phiên bản. Xem bản mới trước khi quyết định")
         }
-        if note == nil { try Self.requireReviewable(s.gate?.executionPolicy) }
+        if note == nil { try Self.requireApprovable(gate: s.gate?.executionPolicy, run: s.run.executionPolicy, support: client.workerSupport) }
         if let note { try await client.requestPlanChange(s.run.id, version: version, note: note) }
         else { try await client.approvePlan(s.run.id, version: version) }
     }
@@ -1375,7 +1389,7 @@ public actor RustSession: OmniCore {
     public func approvePlan(runID: String) async throws {
         let s = try current(runID)
         guard let gate = s.gate, gate.kind == "plan" else { throw IPCError.invalidRequest }
-        try Self.requireReviewable(gate.executionPolicy)
+        try Self.requireApprovable(gate: gate.executionPolicy, run: s.run.executionPolicy, support: client.workerSupport)
         try await client.approvePlan(s.run.id, version: gate.version)
     }
 
@@ -1420,7 +1434,14 @@ public actor RustSession: OmniCore {
         guard !busy, ["interrupted", "failed", "cancelled"].contains(run.status) else {
             throw CoreError.invalidState("Chỉ chạy lại run đã lỗi, bị ngắt hoặc đã hủy")
         }
-        if let pending, pending.parent == run.id, pending.shareHandoff == shareHandoff { return try await launch(pending) }
+        if let pending, pending.parent == run.id, pending.shareHandoff == shareHandoff {
+            // Same key and payload after an uncertain reply, but only to a connection that still accepts it.
+            if let policy = pending.executionPolicy {
+                let issues = client.workerSupport.issues(policy, team: pending.team)
+                guard issues.isEmpty else { throw IPCError.workerPolicy(issues.joined(separator: " ")) }
+            }
+            return try await launch(pending)
+        }
         let job = try Self.retryJob(for: run, key: UUID().uuidString, shareHandoff: shareHandoff,
                                     questions: supportsQuestions, support: client.workerSupport)
         return try await launch(job)

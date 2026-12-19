@@ -1,5 +1,19 @@
 # Omni Native Core handoff · 2026-12-19
 
+## Run Budget and I6 integration
+
+**2026-12-19 · codex/run-budget-integration.** The integration combines Core `402c9113`, the 16-path SwiftUI handoff from `codex/run-budget-ui` based on the same commit and [I6](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19) at `884a6d9d`. The only merge conflict concerned the I4C walkthrough in this file. Keep the completed retest and the accessibility deferral. The target `3.2.0` remains at `7d4ded53`.
+
+See the [desktop handoff](../apps/macos/HANDOFF.md) and [run budget contract](LEAD-EXECUTION.md#run-budget). Keep the older I4D package and I5A receipt as historical evidence. No live I5B check, distribution approval, P16 pin change or merge into the target is included.
+
+Offline verification of the integrated tree:
+- Core `ada21383…`.
+- fmt and Clippy passed. The six sign-in regressions passed 3/3 per command. 354 Rust tests passed with 8 ignored. 28 Python support tests passed.
+- 359 Swift tests passed. `--require-i4b` matched P15B 10/10 across 97 tests, I3 8/8 and I4B 6/6, with `RustRunBudgetTests` 8/8.
+- The legacy I6 Core case and the Release app build passed. `npm test` had 0 failures in both runs.
+
+Details are in the [desktop handoff](../apps/macos/HANDOFF.md#integration--codexrun-budget-integration).
+
 ## Run budget · Integration branch after I5A
 
 **2026-12-19 · codex/worker-i4-integration.** Commit `3d0047c4` records I4D and I5A. The subsequent Core changes add [per-run limits](LEAD-EXECUTION.md#run-budget) to the reviewed execution policy. Start with [the socket tests](tests/e2e/run_budget.rs), [counter](src/run_budget.rs) and [report](src/store/usage.rs). Read the capability on each connection. The same policy covers planning, workers, Lead chat and review. Automatic retry decisions share a separate counter. A new child starts a fresh allowance. Discovery before launch is outside the run.
@@ -8,7 +22,7 @@ Offline checks on the working tree passed formatting, Clippy with warnings denie
 
 The isolated Core at `native/target/budget/release/omni-core` had SHA-256 `6c633c7b953dba9146d30ddf43fe9c132b4475407cb8cfbdc302fae06830ebd9`. A temporary copy of the Swift contract runner redirected only source and target paths. Its `--require-i4b` check matched 10/10 P15B scenarios across 89 passing tests. This verifies the existing desktop contract. It does not exercise new desktop controls or qualify the binary for release.
 
-**I5B remains on hold.** Keep the frozen I4D pair separate. It lacks run budgets. Follow the [updated I5 plan](plans/workers/I5-live.md#budget-support-after-i5a) before considering a replacement. Desktop work remains separate. Show both limits before start and approval, preserve them on retry, display remaining counts and distinguish local refusals from provider quota. Never silently remove unsupported limits.
+**I5B remains on hold.** Keep the frozen I4D pair separate. It lacks run budgets. Follow the [updated I5 plan](plans/workers/I5-live.md#budget-support-after-i5a) before considering a replacement. See the [combined desktop handoff](../apps/macos/HANDOFF.md) for the new controls and offline checks.
 
 ## I4D and I5A · Frozen integration baseline
 
@@ -16,7 +30,30 @@ The isolated Core at `native/target/budget/release/omni-core` had SHA-256 `6c633
 
 The [offline preflight](evidence/i5a/preflight.json) validated the private service, four profiles and a synthetic plan cancelled before approval. The inventory found three executable CLI names, including two candidate paths for Codex. The real account, model, version pins and quota remain unverified. Do not use the offline preset for a live run. It has a replacement worker, mock pins and a different timeout.
 
-**I5B is on hold.** No signed-in probe, model call or target merge was authorized. Resolve the [automatic retry and correction limits](plans/workers/I5-live.md#retry-and-budget-decision) before any live run. Review the [five target conflicts](plans/workers/INTEGRATION-MERGE.md) at I6. P16 pins and distribution approval stay separate.
+**I5B is on hold.** No signed-in probe, model call or target merge was authorized. Resolve the [automatic retry and correction limits](plans/workers/I5-live.md#retry-and-budget-decision) before any live run. The [I6 resolution](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19) below records the five target conflicts. P16 pins and distribution approval stay separate.
+
+## I6 · Target reconciliation with 3.2.0
+
+**2026-12-19 · codex/i6-target · merge `4e15fd95`.** The merge brings 3.2.0 (`7d4ded53`) into the integrated worker branch at `e5129947` and keeps the target's history. The 3.2.0 branch itself is unchanged. See the [resolution](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19).
+
+- **Conflicts:** the five expected files. The integration side already implemented the sign-in fix with broader checks, so each conflict kept that side. Git also auto-merged an unreachable second sign-in check into `parse_reply`; it was removed.
+- **Result:** the merged tree `018bf1b0` equals `e5129947`.
+- **Checks on this checkout:**
+  - the six sign-in regressions passed three times per command;
+  - fmt and release Clippy passed;
+  - the Rust release suite passed 341 tests with 8 ignored;
+  - 335 Swift tests passed with zero warnings;
+  - `--require-i4b` matched P15B 10/10 across 89 tests;
+  - 28 Python support tests passed.
+- **Not repeated:** npm and the five readiness modes. They passed on the identical code at `c6c65dff`.
+- **Core identity:** Core built here hashes to `a714867d…`, against `3597904d…` at `c6c65dff`. Both binaries have the same size. Their strings match once the embedded checkout path is normalized. Record the release Core hash from the checkout that produces the candidate.
+
+Still pending, each needing the owner:
+- P16 pin review and rotation after independent review of this candidate.
+- Desktop checks in the release verifier, signing, notarization and the release decision.
+- I5 live qualification, paused.
+
+Tab, Shift-Tab and VoiceOver are deferred until after release.
 
 ## Core restart after a provider fork
 
@@ -38,9 +75,9 @@ cargo test --locked --offline --release --no-fail-fast -- --test-threads=2
 
 ## I4C · Integrated offline handoff
 
-**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. See I4D above for the completed walkthrough and deferred accessibility work.
+**2026-12-18 · codex/worker-i4-integration · `364700c6`.** I4B `504ad113` and desktop fixes `e0a69222` are combined. Read the [pair identities, offline results and desktop prompt](plans/workers/I4C-handoff.md). Use the private local copy under `native/target/i4c-364700c6` on the build Mac. Verify the manifest before each walkthrough. The earlier [screen check](../apps/macos/HANDOFF.md) used the I2 Core image. The frozen-pair retest passed and was repeated on `c6c65dff`. See the [desktop handoff](../apps/macos/HANDOFF.md). Keyboard navigation and VoiceOver are deferred until after release.
 
-Two parallel Rust runs hit a lock error on immediate daemon restart in different tests. The initial stress run reported two failures. Its repeat passed 21 checks. Preserve the original observations and repeats in the linked test notes. Do not relax the single-writer lock. The [I5 plan](plans/workers/I5-live.md) is ready for scope review. No signed-in calls were made. Leave the [five target conflicts](plans/workers/INTEGRATION-MERGE.md), historical P16 pins, signing and distribution for their separate decisions.
+Two parallel Rust runs hit a lock error on immediate daemon restart in different tests. The initial stress run reported two failures. Its repeat passed 21 checks. Preserve the original observations and repeats in the linked test notes. Do not relax the single-writer lock. The [I5 plan](plans/workers/I5-live.md) is ready for scope review. No signed-in calls were made. The [I6 resolution](plans/workers/INTEGRATION-MERGE.md#resolution--2026-12-19) covers all five conflicts. Historical P16 pins, signing and distribution remain separate decisions.
 
 ## I4A and I4B · Offline integration
 
