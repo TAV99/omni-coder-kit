@@ -32,6 +32,15 @@ struct ShellStatusTests {
         #expect(RunWindow.runSymbol(for: [task(.waiting)]) == "clock")
     }
 
+    @Test func emptyWindowAsksForAChoiceWhenRunsExist() {
+        #expect(RunWindow.emptyRunState(hasRuns: false, discovery: true).title == "Chưa có run")
+        #expect(RunWindow.emptyRunState(hasRuns: false, discovery: false).detail == "Tạo run mới để giao việc cho đội.")
+        let chosen = RunWindow.emptyRunState(hasRuns: true, discovery: true)
+        #expect(chosen.title == "Chưa chọn run")
+        #expect(chosen.detail.contains("thanh bên") && chosen.detail.contains("CLI Lead"))
+        #expect(RunWindow.emptyRunState(hasRuns: true, discovery: false).detail == "Chọn một run ở thanh bên hoặc tạo run mới.")
+    }
+
     @Test func tabsAreTasksActivityAndLead() {
         #expect(RunTab.allCases.map(\.title) == ["Tác vụ", "Hoạt động", "AI Lead"])
     }

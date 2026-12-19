@@ -1,5 +1,36 @@
 # OmniKit desktop handoff · 2026-12-19
 
+## Empty window wording and resize check · 2026-12-19
+
+**What changed.** A window whose project already has runs, with none selected, no longer says "Chưa có run".
+- The main pane now says "Chưa chọn run". Its description asks you to pick a run in the sidebar, talk to the CLI Lead or create a new run.
+- The inspector also says "Chưa chọn run".
+- A project with no runs keeps "Chưa có run" and its existing description.
+- `RunWindow.emptyRunState(hasRuns:discovery:)` chooses the wording, keyed on whether the workspace history is empty. `ShellStatusTests.emptyWindowAsksForAChoiceWhenRunsExist` covers it.
+- The sidebar's "Chưa có run nào." row is unchanged. It only appears for a project that has no runs.
+
+**Verification**
+- `swift build --build-tests -Xswiftc -warnings-as-errors` reported 0 warnings.
+- `swift test` passed 103 + 26 + 231 tests.
+- The Release `xcodebuild` succeeded with signing off and bundle `dev.omni.native.emptyresize`. Executable SHA-256: `cea902b7ea49e191e6b01cf06ea4b92b0050e68a89d29d27c35aa4ebdd2847b4`.
+
+**Screen check**
+- **Setup.** The app ran against Core `62985616…` from the I5B package on an isolated offline fixture (`prepare.py small`, CLI double, no real CLI). One run waited at the plan gate. The window was driven in the background.
+
+| Item | Result |
+| --- | --- |
+| Launch with runs and no selection | Pass. The main pane and the inspector both say "Chưa chọn run", with "Trao đổi với Lead" and "Run mới…". |
+| Second window (File › New › Omni window) | Pass. Same wording. |
+| Resize without a selection | Pass. Window widths 1024 → 1440 (Zoom) → 1202 → 1198 → minimum each settled exactly, with no growth. The minimum width is 1024. Below 1200 pt the sidebar hides; showing it at 1024 pt keeps the window at 1024 pt. |
+| Resize with run #1 selected | Pass. At 1024 pt with the sidebar and inspector open, the Tasks and AI Lead tabs fit without shifting or clipping, and the toolbar keeps every control. Zoom to 1440 and back to 1024 settled exactly. |
+
+- **Animation.** One capture taken while the sidebar was sliding in showed clipped inspector text. The settled frame was correct.
+- **Not covered on screen.**
+  - The no-runs wording, which the test covers.
+  - Discovery at narrow widths, which was checked on 2026-12-18.
+  - Keyboard access and VoiceOver, which are deferred.
+- **Cleanup.** The fixture run was cancelled after the check, Core stopped and its socket was removed.
+
 ## Run Budget · SwiftUI · 2026-12-19
 
 ### Integration · `codex/run-budget-integration`

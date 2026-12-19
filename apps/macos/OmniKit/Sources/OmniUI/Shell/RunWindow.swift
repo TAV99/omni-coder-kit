@@ -302,12 +302,11 @@ public struct RunWindow: View {
                 ContentUnavailableView("Chưa có nhà cung cấp", systemImage: "server.rack")
             }
         case nil:
+            let empty = Self.emptyRunState(hasRuns: hasRuns, discovery: workspace?.supportsDiscovery == true)
             ContentUnavailableView {
-                Label("Chưa có run", systemImage: "square.stack.3d.up")
+                Label(empty.title, systemImage: "square.stack.3d.up")
             } description: {
-                Text(workspace?.supportsDiscovery == true
-                     ? "Trao đổi mục tiêu với một CLI Lead hoặc tạo run mới trực tiếp."
-                     : "Tạo run mới để giao việc cho đội.")
+                Text(empty.detail)
             } actions: {
                 if workspace?.supportsDiscovery == true {
                     Button("Trao đổi với Lead") { selection = .discovery }
@@ -436,10 +435,26 @@ public struct RunWindow: View {
                             || (desktop?.canReadExecutionReport == true && desktop?.facts.mode != .rehearse):
             RunQuotaInspector(model: model)
         case (_, nil) where model.run == nil:
-            ContentUnavailableView("Chưa có run", systemImage: "sidebar.trailing", description: Text("Kế hoạch, lệnh và bằng chứng của run hiện ở đây."))
+            ContentUnavailableView(hasRuns ? "Chưa chọn run" : "Chưa có run", systemImage: "sidebar.trailing",
+                                   description: Text("Kế hoạch, lệnh và bằng chứng của run hiện ở đây."))
         default:
             ContentUnavailableView("Chọn một tác vụ", systemImage: "sidebar.trailing", description: Text("Chi tiết, phạm vi và lệnh hiện ở đây."))
         }
+    }
+
+    /// Whether the open project already has runs, so an empty window asks for a choice instead of a first run.
+    private var hasRuns: Bool { workspace?.history.isEmpty == false }
+
+    /// Wording for the main pane when no run is selected.
+    nonisolated static func emptyRunState(hasRuns: Bool, discovery: Bool) -> (title: String, detail: String) {
+        if hasRuns {
+            return ("Chưa chọn run", discovery
+                    ? "Chọn một run ở thanh bên, trao đổi với CLI Lead hoặc tạo run mới."
+                    : "Chọn một run ở thanh bên hoặc tạo run mới.")
+        }
+        return ("Chưa có run", discovery
+                ? "Trao đổi mục tiêu với một CLI Lead hoặc tạo run mới trực tiếp."
+                : "Tạo run mới để giao việc cho đội.")
     }
 
     /// The sidebar icon for a run: a person when it needs you, otherwise what the squad is doing.
