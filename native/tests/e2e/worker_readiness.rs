@@ -14,6 +14,25 @@ fn checkpoint_after_exit(f: &Fixture, id: i64) -> Value {
         .map(|e| {
             let observation: Value = serde_json::from_str(e["message"].as_str().unwrap()).unwrap();
             assert_eq!(observation["provider"], "agy");
+            // A failed call carries redacted process facts only.
+            if observation["outcome"] == "provider_error" {
+                let exit = observation["exit"].as_object().unwrap();
+                let keys: Vec<_> = exit.keys().map(String::as_str).collect();
+                assert_eq!(
+                    keys,
+                    [
+                        "api_status",
+                        "code",
+                        "signal",
+                        "stderr",
+                        "stderr_bytes",
+                        "stdout_bytes"
+                    ]
+                );
+                assert!(exit["code"].is_i64() || exit["signal"].is_i64());
+            } else {
+                assert!(observation.get("exit").is_none());
+            }
             observation["outcome"].clone()
         })
         .collect();

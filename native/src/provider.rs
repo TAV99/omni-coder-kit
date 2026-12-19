@@ -422,7 +422,9 @@ fn parse_reply(provider: &str, text: &str, worker: bool) -> Result<String> {
         if v["is_error"] == true && v["result"].as_str().is_some_and(quota_error) {
             bail!("Claude CLI usage limit reached. Check the account reset time")
         }
-        ensure!(v["is_error"] == false, "Claude failed the turn");
+        if v["is_error"] != false {
+            return Err(CliExit::reported(&v, text.len(), "Claude failed the turn").into());
+        }
         return value_text(&v["result"]);
     }
     let mut reply = None;
@@ -697,6 +699,104 @@ fn capture_live(
     }
 }
 
+/// Redacted facts about a failed CLI call for run evidence. It never holds
+/// provider output: only the exit status or signal, a fixed stderr category,
+/// byte counts and a numeric API status that the CLI reported as JSON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CliExit {
+    code: Option<i32>,
+    signal: Option<i32>,
+    stderr: &'static str,
+    stderr_bytes: usize,
+    stdout_bytes: usize,
+    api_status: Option<u64>,
+    message: String,
+}
+
+impl CliExit {
+    fn from_process(
+        status: std::process::ExitStatus,
+        stdout: &[u8],
+        stderr: &[u8],
+        message: String,
+    ) -> Self {
+        use std::os::unix::process::ExitStatusExt;
+        Self {
+            code: status.code(),
+            signal: status.signal(),
+            stderr: stderr_class(stderr),
+            stderr_bytes: stderr.len(),
+            stdout_bytes: stdout.len(),
+            api_status: serde_json::from_slice::<Value>(stdout)
+                .ok()
+                .and_then(|v| api_status(&v)),
+            message,
+        }
+    }
+
+    fn reported(reply: &Value, stdout_bytes: usize, message: &str) -> Self {
+        Self {
+            code: Some(0),
+            signal: None,
+            stderr: "unread",
+            stderr_bytes: 0,
+            stdout_bytes,
+            api_status: api_status(reply),
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn evidence(&self) -> Value {
+        json!({"code":self.code,"signal":self.signal,"stderr":self.stderr,
+            "stderr_bytes":self.stderr_bytes,"stdout_bytes":self.stdout_bytes,"api_status":self.api_status})
+    }
+}
+
+impl std::fmt::Display for CliExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CliExit {}
+
+fn api_status(reply: &Value) -> Option<u64> {
+    reply["api_error_status"]
+        .as_u64()
+        .filter(|s| (100..600).contains(s))
+}
+
+fn stderr_class(stderr: &[u8]) -> &'static str {
+    if stderr.iter().all(u8::is_ascii_whitespace) {
+        return "empty";
+    }
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if ["not logged in", "/login", "authentication", "auth", "login"]
+        .iter()
+        .any(|w| text.contains(w))
+    {
+        "sign_in"
+    } else if quota_error(&text) || text.contains("quota") || text.contains("rate limit") {
+        "quota"
+    } else if text.contains("eperm") || text.contains("operation not permitted") {
+        "permission"
+    } else if text.contains("model") {
+        "model"
+    } else if text.contains("timed out") || text.contains("timeout") {
+        "timeout"
+    } else {
+        "other"
+    }
+}
+
+/// The owner reports a signal-terminated provider as 128 plus the signal, as a shell does.
+pub(crate) fn owner_code(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status
+        .code()
+        .unwrap_or_else(|| status.signal().map_or(1, |signal| 128 + signal))
+}
+
 fn execute(cmd: Command, input: &str, cancelled: &AtomicBool, timeout: Duration) -> Result<String> {
     execute_observed(cmd, input, cancelled, timeout, None, None)
 }
@@ -723,30 +823,31 @@ fn execute_observed(
         // Classify known diagnostics only. Never persist the provider payload.
         let diagnostic = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
         let output = String::from_utf8_lossy(&stdout).to_ascii_lowercase();
-        if output.contains("not logged in")
+        let message = if output.contains("not logged in")
             || output.contains("please run /login")
             || serde_json::from_slice::<Value>(&stdout).is_ok_and(|v| sign_in_rejected(&v))
             || diagnostic.contains("authentication required")
         {
-            bail!("Check CLI sign-in")
-        }
-        if quota_error(&diagnostic) || quota_error(&output) {
-            bail!("CLI usage limit reached. Check the account reset time")
-        }
-        let message = diagnostic.as_str();
-        if message.contains("eperm") || message.contains("operation not permitted") {
-            bail!("Provider filesystem access denied. Check sandbox and temporary directory")
-        }
-        if message.contains("quota") || message.contains("rate limit") {
-            bail!("Provider quota or rate limit reached")
-        }
-        if message.contains("model") {
-            bail!("CLI rejected the request. Check model availability")
-        }
-        if message.contains("auth") || message.contains("login") || message.contains("logged in") {
-            bail!("Check CLI sign-in")
-        }
-        bail!("Provider exited with {status}. Check CLI installation, login, model and access")
+            "Check CLI sign-in".to_owned()
+        } else if quota_error(&diagnostic) || quota_error(&output) {
+            "CLI usage limit reached. Check the account reset time".to_owned()
+        } else if diagnostic.contains("eperm") || diagnostic.contains("operation not permitted") {
+            "Provider filesystem access denied. Check sandbox and temporary directory".to_owned()
+        } else if diagnostic.contains("quota") || diagnostic.contains("rate limit") {
+            "Provider quota or rate limit reached".to_owned()
+        } else if diagnostic.contains("model") {
+            "CLI rejected the request. Check model availability".to_owned()
+        } else if diagnostic.contains("auth")
+            || diagnostic.contains("login")
+            || diagnostic.contains("logged in")
+        {
+            "Check CLI sign-in".to_owned()
+        } else {
+            format!(
+                "Provider exited with {status}. Check CLI installation, login, model and access"
+            )
+        };
+        return Err(CliExit::from_process(status, &stdout, &stderr, message).into());
     }
     String::from_utf8(stdout).map_err(|_| anyhow::anyhow!("Provider output was not UTF-8"))
 }
@@ -754,6 +855,83 @@ fn execute_observed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn failed(script: &str) -> CliExit {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        let error = execute(cmd, "", &AtomicBool::new(false), Duration::from_secs(10)).unwrap_err();
+        error
+            .downcast_ref::<CliExit>()
+            .cloned()
+            .expect("typed CLI exit")
+    }
+
+    #[test]
+    fn failed_cli_records_exit_facts_without_provider_text() {
+        let exit = failed("printf 'token=abc123 secret project text' >&2; exit 3");
+        assert_eq!(
+            exit.to_string(),
+            "Provider exited with exit status: 3. Check CLI installation, login, model and access"
+        );
+        let evidence = exit.evidence();
+        assert_eq!(
+            evidence,
+            json!({"code":3,"signal":null,"stderr":"other","stderr_bytes":32,"stdout_bytes":0,"api_status":null})
+        );
+        assert!(
+            !evidence.to_string().contains("abc123") && !evidence.to_string().contains("project")
+        );
+        assert_eq!(crate::routes::failure(&exit.to_string()), "provider_error");
+    }
+
+    #[test]
+    fn failed_cli_keeps_existing_messages_and_classifies_stderr() {
+        let model = failed("echo 'Unknown model: nope' >&2; exit 1");
+        assert_eq!(
+            model.to_string(),
+            "CLI rejected the request. Check model availability"
+        );
+        assert_eq!(model.evidence()["stderr"], "model");
+        let empty = failed("exit 2");
+        assert_eq!(empty.evidence()["stderr"], "empty");
+        let api =
+            failed(r#"printf '{"is_error":true,"api_error_status":529,"result":"busy"}'; exit 1"#);
+        assert_eq!(api.evidence()["api_status"], 529);
+        assert_eq!(api.evidence()["stdout_bytes"], 56);
+        let bogus = failed(r#"printf '{"api_error_status":"529"}'; exit 1"#);
+        assert_eq!(bogus.evidence()["api_status"], Value::Null);
+    }
+
+    #[test]
+    fn signal_termination_is_visible_through_the_owner() {
+        use std::os::unix::process::ExitStatusExt;
+        let killed = failed("kill -KILL $$");
+        assert_eq!(
+            (
+                killed.evidence()["code"].clone(),
+                killed.evidence()["signal"].clone()
+            ),
+            (Value::Null, json!(9))
+        );
+        assert_eq!(owner_code(std::process::ExitStatus::from_raw(9)), 137);
+        assert_eq!(owner_code(std::process::ExitStatus::from_raw(3 << 8)), 3);
+    }
+
+    #[test]
+    fn claude_reported_failure_keeps_only_the_numeric_api_status() {
+        let error = parse_reply(
+            "claude",
+            r#"{"is_error":true,"api_error_status":500,"result":"private detail"}"#,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Claude failed the turn");
+        let exit = error.downcast_ref::<CliExit>().unwrap();
+        assert_eq!(
+            exit.evidence(),
+            json!({"code":0,"signal":null,"stderr":"unread","stderr_bytes":0,"stdout_bytes":66,"api_status":500})
+        );
+    }
 
     #[test]
     fn worker_contract_only_complete_single_line_versions_are_eligible() {

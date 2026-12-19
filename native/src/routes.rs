@@ -53,6 +53,17 @@ pub(crate) fn failure(error: &str) -> &'static str {
     }
 }
 
+/// Attach redacted process facts to a failed observation. Provider text is never copied.
+fn exit_evidence<T>(event: &mut Value, result: &Result<T>) {
+    if let Some(exit) = result
+        .as_ref()
+        .err()
+        .and_then(|e| e.downcast_ref::<crate::provider::CliExit>())
+    {
+        event["exit"] = exit.evidence();
+    }
+}
+
 fn retryable(outcome: &str) -> bool {
     matches!(
         outcome,
@@ -149,8 +160,9 @@ impl Routes {
                 Ok(_) => "response",
                 Err(e) => failure(&e.to_string()),
             };
-            let event = json!({"role":a.role,"provider":provider,"model":model,"index":index,
+            let mut event = json!({"role":a.role,"provider":provider,"model":model,"index":index,
                 "outcome":outcome,"skipped":skipped,"elapsed_ms":start.elapsed().as_millis()});
+            exit_evidence(&mut event, &result);
             emit(phase, &a.name, "cli_observation", &event.to_string());
             active(cancel)?;
             // Publish a quota observation before any sibling can record a skip.
@@ -198,7 +210,9 @@ impl Routes {
                         .as_ref()
                         .err()
                         .map_or("response", |e| failure(&e.to_string()));
-                    emit(phase,&a.name,"cli_observation",&json!({"role":a.role,"provider":provider,"model":model,"index":index,"outcome":retry_outcome,"skipped":false,"elapsed_ms":start.elapsed().as_millis()}).to_string());
+                    let mut event = json!({"role":a.role,"provider":provider,"model":model,"index":index,"outcome":retry_outcome,"skipped":false,"elapsed_ms":start.elapsed().as_millis()});
+                    exit_evidence(&mut event, &retry);
+                    emit(phase, &a.name, "cli_observation", &event.to_string());
                     if !success {
                         self.exhausted.lock().unwrap().insert(provider.into());
                     }

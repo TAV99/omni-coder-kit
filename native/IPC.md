@@ -296,6 +296,13 @@ A failed CLI call can advance to the next listed provider for quota, timeout, au
 
 - `snapshot.roles.lead` and `snapshot.roles.reviewer` include name, connection, provider, model, switches, remaining and nullable last_outcome. The original submitted team remains available in run.team.
 - `cli_observation` carries role, provider, model, index, outcome, skipped and elapsed_ms. Index 0 is the primary. A skipped exhausted route has no provider call. A response records transport success only. Review evidence remains separate.
+- A failed CLI call can add `exit` with these redacted fields:
+  - `code` and `signal`. The provider owner reports a signal as code 128 plus the signal, as a shell does.
+  - `stderr`, one of `empty`, `sign_in`, `quota`, `permission`, `model`, `timeout`, `other` or `unread`.
+  - `stderr_bytes` and `stdout_bytes`.
+  - `api_status`, a numeric HTTP status that the CLI reported in its own JSON, or null.
+
+  Provider text is never copied. A Claude turn that exits 0 but reports `is_error` has code 0 and `stderr` `unread`.
 - `role_switched` records role, from_provider, provider, model, index, reason and remaining. Replay validates the failed attempt, target and order against the stored job. A reviewer with configured fallback routes must have a fresh response for each verdict.
 - `v1.providers` maps codex, claude and agy to available, version, observations, last_outcome, last_model, requested_models, auth and quota. Version probes run concurrently outside the database lock. Availability means a current version probe succeeded. All other evidence comes from the optional run ID. Observations exclude skips. Requested models are explicit IDs tried in the run, not a catalog. Empty last_model means CLI default. Null means unobserved. Auth is unknown, sign_in_required or response_observed. Quota is unknown or exhausted for this run. No login check, quota balance or reset time is inferred from a version or a successful response.
 

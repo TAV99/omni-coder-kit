@@ -428,6 +428,7 @@ impl Timeline {
                     "outcome",
                     "skipped",
                     "elapsed_ms",
+                    "exit",
                 ],
             ),
             "turn_finished" => fields(

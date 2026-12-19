@@ -125,5 +125,5 @@ pub fn provider_owner(args: &[String]) -> Result<i32> {
     let mut child = cmd.process_group(0).spawn()?;
     let status = supervise(&mut child, fd)?;
     scratch.close()?;
-    Ok(status.code().unwrap_or(1))
+    Ok(super::owner_code(status))
 }
