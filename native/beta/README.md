@@ -20,13 +20,13 @@ You install once by hand. Later versions arrive through the app (see [Update](#u
    bash install.sh
    ```
 
-   The script checks every file in the package against its checksums. It installs the app to `~/Applications/Omni Beta.app`, and Core and the `omni-beta` tool under `~/Library/Application Support/OmniNative`.
+   The script checks every file in the package against its checksums. It installs the app to `~/Applications/Omni Beta.app`, and Core and the `omni-beta` tool under `~/Library/Application Support/OmniNative`. Then it starts Core with this Terminal's PATH and opens Omni Beta.
 3. **macOS quarantine.** The beta is not signed or notarized by Apple, so macOS marks the download as quarantined and would refuse to open it. The script explains this and asks you to type `yes` before it removes the quarantine from the package folder. Answer `yes` only for a package you downloaded from the link the beta owner gave you.
 4. If you already used another Omni build on this Mac, the script stops and explains. Rerun it with `--adopt-existing-store` to let this beta use that data. It takes a verified backup first.
 
 ## Start Omni
 
-Core is a small background service the app talks to. Start it from Terminal, so it can find your AI CLIs on PATH:
+Core is a small background service the app talks to. The installer starts it the first time. After a restart of your Mac, start it from Terminal, so it can find your AI CLIs on PATH:
 
 ```sh
 "$HOME/Library/Application Support/OmniNative/Beta/omni-beta" start

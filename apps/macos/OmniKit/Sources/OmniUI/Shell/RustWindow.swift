@@ -43,6 +43,9 @@ public struct RustWindow: View {
                     Label("Chưa kết nối Rust Core", systemImage: "exclamationmark.triangle")
                 } description: {
                     Text(failure)
+                    if Bundle.main.bundleIdentifier == LaunchStart.betaBundleID {
+                        Text(LaunchStart.betaCoreHint).textSelection(.enabled)
+                    }
                 } actions: {
                     Button("Thử lại") { self.failure = nil; attempt += 1 }
                 }

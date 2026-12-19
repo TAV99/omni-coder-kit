@@ -113,7 +113,6 @@ fi
 
 # Stop the Core that serves ~/.omni-native, whichever build it is, and back up its store.
 tool stop-for-install "$PKG/omni-core"
-core_was="$(cat "$tool_out")"
 tool backup-for-install "before-$version"
 backup="$(cat "$tool_out")"
 if [ -n "$backup" ]; then echo "Backed up the Core store to $backup"; fi
@@ -166,10 +165,10 @@ mv -f "$tmp" "$STATE_FILE"
 rm -f "$BETA/update-error"
 echo
 echo "Omni Beta $version is installed."
-if [ "$core_was" = stopped ]; then
-    "$BETA/omni-beta" restart-after-update || die "Installed, but Core did not start again. Run: omni-beta start"
-else
-    echo "Start it from Terminal, where your codex, claude or agy CLIs are on PATH:"
-    echo "  \"$BETA/omni-beta\" start"
-fi
+# Start Core with the PATH of the last Terminal start, or with this Terminal's PATH on a first install,
+# so it finds the codex, claude or agy CLIs. The app cannot connect until Core runs.
+"$BETA/omni-beta" restart-after-update || die "Installed, but Core did not start. Run: \"$BETA/omni-beta\" start"
+echo "After a restart of your Mac, start Core again with: \"$BETA/omni-beta\" start"
 if [ -n "$previous_version" ]; then echo "Roll back to $previous_version with: \"$BETA/omni-beta\" rollback"; fi
+# With --open, the exit handler opens the app.
+if [ "$open_after" = no ]; then open "$APP"; fi

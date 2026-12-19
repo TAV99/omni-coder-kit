@@ -80,7 +80,7 @@ The app's update code is `OmniUI/Update/` (`BetaUpdater`, `UpdatePrompt`). It ru
    - waits for the app to exit;
    - stops Core and backs up the store;
    - installs, keeping the previous app and Core for `omni-beta rollback`;
-   - restarts Core with the saved PATH if it was running;
+   - starts Core with the saved PATH (a first install from Terminal uses that Terminal's PATH);
    - opens the app.
 4. **Failure.** If a step fails after the app quit, `install.sh` reopens whichever app is installed and writes `Beta/update-error`. The app shows that message at its next launch and removes the file.
 

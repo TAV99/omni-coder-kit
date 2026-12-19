@@ -11,6 +11,8 @@ public enum LaunchStart: Equatable {
 
     /// Bundle ID of the internal beta build (`native/scripts/beta.py`).
     public static let betaBundleID = "dev.omni.native.beta"
+    /// How a beta tester starts Core, shown where the app cannot connect.
+    public static let betaCoreHint = "Core chưa chạy? Mở Terminal, chạy lệnh dưới đây rồi bấm Thử lại:\n\"$HOME/Library/Application Support/OmniNative/Beta/omni-beta\" start --no-open"
 
     public static func resolve(bundleID: String?, environment: [String: String]) -> LaunchStart {
         if environment["OMNI_NATIVE_PROJECT"] != nil || environment["OMNI_NATIVE_RUN_ID"] != nil { return .launchVariables }
@@ -43,7 +45,8 @@ public struct ProjectStartView: View {
                     .foregroundStyle(Palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Nếu cửa sổ dự án báo chưa kết nối Rust Core, mở Terminal, chạy omni-beta start rồi bấm Thử lại.")
+            Text(LaunchStart.betaCoreHint)
+                .textSelection(.enabled)
                 .font(.callout)
                 .foregroundStyle(Palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

@@ -102,6 +102,10 @@ class Package(unittest.TestCase):
         core = self.support / "Core" / v1["core"] / "omni-core"
         self.assertEqual(core.stat().st_mode & 0o777, 0o500)
         self.assertTrue((self.home / "Applications/Omni Beta.app/Contents/MacOS/OmniNative").is_file())
+        # A first install starts Core with this PATH and opens the app, so the app can connect at once.
+        self.assertTrue((self.home / ".omni-native/stub-running").exists())
+        self.assertEqual((self.home / "stub-path").read_text(), self.path + "\n")
+        self.assertEqual((self.home / "opened").read_text(), f"{self.home}/Applications/Omni Beta.app\n")
 
         self.tool("start", "--no-open")
         self.assertIn("Core running", self.tool("status").stdout)
@@ -184,7 +188,7 @@ class Package(unittest.TestCase):
         self.assertNotEqual(subprocess.run(["/bin/kill", "-0", app], capture_output=True).returncode, 0)
         self.assertTrue(self.state()["version"].endswith(".bbbbbbb"))
         self.assertTrue((self.home / ".omni-native/stub-running").exists())
-        self.assertEqual((self.home / "opened").read_text(), f"{self.home}/Applications/Omni Beta.app\n")
+        self.assertEqual((self.home / "opened").read_text(), f"{self.home}/Applications/Omni Beta.app\n" * 2)
         self.assertFalse((self.support / "Beta/update-error").exists())
 
         # A failure after the app quit leaves the installed app, reopens it and tells the app why.
@@ -193,7 +197,7 @@ class Package(unittest.TestCase):
         self.assertTrue(self.state()["version"].endswith(".bbbbbbb"))
         self.assertEqual((self.support / "Beta/update-error").read_text(),
                          "Core has 2 active run(s). Finish or cancel them in the app, then try again.\n")
-        self.assertEqual((self.home / "opened").read_text().count("Omni Beta.app"), 2)
+        self.assertEqual((self.home / "opened").read_text().count("Omni Beta.app"), 3)
         self.assertEqual((self.home / "Applications/Omni Beta.app/Contents/MacOS/OmniNative").read_text(), "app b\n")
 
     def test_quarantined_download_needs_the_tester(self):
