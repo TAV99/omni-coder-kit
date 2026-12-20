@@ -168,6 +168,11 @@ pub(crate) fn libraries(exe: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Node reads OpenSSL's default `openssl.cnf` at startup. A Homebrew build looks under
+/// `/opt/homebrew/etc`, which the sandboxes deny, and an unreadable file is fatal. Both profiles
+/// allow `/dev/null`, an empty configuration every Node version accepts.
+pub(crate) const OPENSSL_CONF: (&str, &str) = ("OPENSSL_CONF", "/dev/null");
+
 /// A profile suffix allowing reads of every library in [`libraries`], plus its `-D` parameters.
 pub(crate) fn sandbox_reads(exe: &Path) -> Result<(String, Vec<(String, PathBuf)>)> {
     let mut rule = String::new();
@@ -259,6 +264,47 @@ mod tests {
             &src,
         );
         (dir, tool, dep, inner)
+    }
+
+    #[test]
+    fn node_starts_when_the_default_openssl_config_is_unreadable() {
+        let node = crate::workspace::executable(false).unwrap();
+        let dir = crate::private_scratch().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (work, outside) = (root.join("work"), root.join("etc"));
+        fs::create_dir(&work).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let denied = outside.join("openssl.cnf");
+        fs::write(&denied, "nodejs_conf = node_init\n[node_init]\n").unwrap();
+        let (rule, params) = sandbox_reads(&node).unwrap();
+        let run = |conf: &Path| {
+            let mut cmd = Command::new("/usr/bin/sandbox-exec");
+            cmd.env_clear()
+                .env("OPENSSL_CONF", conf)
+                .arg("-D")
+                .arg(format!("WORK={}", work.display()))
+                .arg("-D")
+                .arg(format!("EXE={}", node.display()));
+            for (key, path) in &params {
+                cmd.arg("-D").arg(format!("{key}={}", path.display()));
+            }
+            cmd.args(["-p", &format!("{}{rule}", include_str!("test.sb"))])
+                .arg(&node)
+                .args(["-e", "process.stdout.write('ok')"])
+                .current_dir(&work)
+                .output()
+                .unwrap()
+        };
+        let refused = run(&denied);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("OpenSSL configuration error"));
+        let out = run(Path::new(OPENSSL_CONF.1));
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"ok");
     }
 
     #[test]

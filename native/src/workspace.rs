@@ -548,6 +548,7 @@ pub(crate) fn run_suite(root: &Path, test: &str, cancel: &AtomicBool) -> Result<
     cmd.env_clear()
         .env("HOME", root)
         .env("PATH", "/usr/bin:/bin")
+        .env(crate::dylibs::OPENSSL_CONF.0, crate::dylibs::OPENSSL_CONF.1)
         .current_dir(root)
         .arg("-D")
         .arg(format!("WORK={}", root.display()))

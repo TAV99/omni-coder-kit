@@ -74,6 +74,7 @@ fn sandbox(root: &Path, out: &Path, params: &[(&str, &Path)], policy: &str) -> C
         .env("HOME", out)
         .env("TMPDIR", out)
         .env("PATH", "/usr/bin:/bin")
+        .env(crate::dylibs::OPENSSL_CONF.0, crate::dylibs::OPENSSL_CONF.1)
         .current_dir(root);
     for (key, value) in [("ROOT", root), ("OUT", out)].iter().chain(params) {
         cmd.arg("-D").arg(format!("{key}={}", value.display()));
