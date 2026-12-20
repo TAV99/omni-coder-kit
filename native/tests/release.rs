@@ -74,7 +74,7 @@ fn p16_release_manifest() {
     let restored: Value =
         serde_json::from_str(include_str!("../evidence/p16/restore.json")).unwrap();
     let candidate: Value = serde_json::from_str(include_str!(
-        "../../scripts/core-reliability/candidate-1.json"
+        "../../scripts/core-reliability/candidate-22d4effe/candidate-1.json"
     ))
     .unwrap();
     let prior: Value =
