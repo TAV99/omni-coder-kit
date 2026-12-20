@@ -540,7 +540,11 @@ pub(crate) fn executable(py: bool) -> Result<PathBuf> {
 pub(crate) fn run_suite(root: &Path, test: &str, cancel: &AtomicBool) -> Result<(bool, String)> {
     let py = language(test)? == Language::Python;
     let exe = executable(py)?;
+    let (libraries, library_params) = crate::dylibs::sandbox_reads(&exe)?;
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    for (key, path) in &library_params {
+        cmd.arg("-D").arg(format!("{key}={}", path.display()));
+    }
     cmd.env_clear()
         .env("HOME", root)
         .env("PATH", "/usr/bin:/bin")
@@ -549,7 +553,7 @@ pub(crate) fn run_suite(root: &Path, test: &str, cancel: &AtomicBool) -> Result<
         .arg(format!("WORK={}", root.display()))
         .arg("-D")
         .arg(format!("EXE={}", exe.display()))
-        .args(["-p", include_str!("test.sb")])
+        .args(["-p", &format!("{}{libraries}", include_str!("test.sb"))])
         .arg(exe);
     if py {
         cmd.args([

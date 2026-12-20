@@ -264,6 +264,8 @@ fn private_scratch() -> std::io::Result<tempfile::TempDir> {
 }
 
 mod build;
+#[cfg(target_os = "macos")]
+mod dylibs;
 
 mod graph;
 mod interaction;

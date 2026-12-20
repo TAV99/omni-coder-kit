@@ -169,12 +169,15 @@ fn typescript(
     let tools = scratch.path().canonicalize()?.join("node_modules");
     stage_typescript(&tool_source(&std::env::current_exe()?)?, &tools)
         .context("Reinstall Omni or run bash setup.sh to restore the pinned TypeScript tools")?;
-    let mut cmd = sandbox(
-        root,
-        out,
-        &[("NODE", &node), ("TOOLS", &tools)],
-        include_str!("typescript.sb"),
+    let (libraries, library_params) = crate::dylibs::sandbox_reads(&node)?;
+    let mut params: Vec<(&str, &Path)> = vec![("NODE", &node), ("TOOLS", &tools)];
+    params.extend(
+        library_params
+            .iter()
+            .map(|(k, p)| (k.as_str(), p.as_path())),
     );
+    let policy = format!("{}{libraries}", include_str!("typescript.sb"));
+    let mut cmd = sandbox(root, out, &params, &policy);
     cmd.arg(node).arg(tools.join("typescript/bin/tsc"));
     if root.join("tsconfig.json").exists() {
         cmd.args(["--project", "tsconfig.json"]);
