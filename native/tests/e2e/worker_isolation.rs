@@ -9,8 +9,9 @@ fn isolated(f: &Fixture, key: &str, goal: &str) -> Value {
     job
 }
 
+/// Core keeps private views under its locked state directory, never in TMPDIR.
 fn views(f: &Fixture) -> Vec<PathBuf> {
-    fs::read_dir(f.home.join("tmp"))
+    fs::read_dir(f.home.join("state/scratch"))
         .unwrap()
         .flatten()
         .filter(|e| e.file_name().to_string_lossy().starts_with("omni-worker-"))
@@ -185,7 +186,7 @@ fn worker_isolation_cancel_and_restart_never_reuse_scratch_or_approval() {
         f.gate(child, "plan")["execution_policy"]["workspace"],
         "isolated"
     );
-    assert_eq!(views(&f), vec![orphan.clone()]);
+    assert!(views(&f).is_empty());
     assert_eq!(f.get("task_workspaces", child)["items"], json!([]));
     f.approve(child);
     f.gate(child, "recovery");
@@ -195,7 +196,7 @@ fn worker_isolation_cancel_and_restart_never_reuse_scratch_or_approval() {
     assert_ne!(proof["isolation_digest"], parent["isolation_digest"]);
     assert_eq!(f.launches(".claude"), calls_before_parent + 1);
     f.cancel(child);
-    assert_eq!(views(&f), vec![orphan.clone()]);
+    assert!(views(&f).is_empty());
     assert_eq!(fs::read_to_string(orphan.join("a.js")).unwrap(), "PRIVATE");
 }
 
@@ -257,6 +258,8 @@ fn worker_isolation_restart_during_staging_requires_a_new_plan() {
     f.interrupt();
     fs::write(dir.join("a.js"), "untrusted crash residue").unwrap();
     f.launch().unwrap();
+    // The next Core clears what the crash left before it serves anyone.
+    assert!(!dir.exists());
     f.status(id, "interrupted");
     let child = f.rpc("recover", json!({"id":id,"key":"staged-restart"}))["id"]
         .as_i64()
@@ -265,10 +268,7 @@ fn worker_isolation_restart_during_staging_requires_a_new_plan() {
     assert_eq!(f.get("task_workspaces", child)["items"], json!([]));
     f.approve(child);
     f.status(child, "awaiting_human");
-    assert_eq!(
-        fs::read_to_string(dir.join("a.js")).unwrap(),
-        "untrusted crash residue"
-    );
+    assert!(!dir.exists());
     assert_eq!(f.changed_projects(), 0);
 }
 

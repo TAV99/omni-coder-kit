@@ -23,6 +23,9 @@ static int w5(const char *prompt,int argc,char **argv) {
     if(!header || sscanf(header,"W5 snapshot %64[a-f0-9]",token)!=1) return 84;
     int a=strstr(prompt,"a.js")!=NULL;
     if(a==!!strstr(prompt,"b.js") || strstr(prompt,a?"BASE_B":"BASE_A")) return 85;
+    // Parity with the legacy p10-steer branch: the release audit cancels or crashes Core while
+    // Claude still holds task a.
+    if(a && mode==0 && strstr(prompt,"Goal: p10-steer")) sleep(2);
     if(!a && mode==2){
         long long reset=0;
         const char *at=strstr(prompt,"w5-reset-");
@@ -30,7 +33,9 @@ static int w5(const char *prompt,int argc,char **argv) {
             printf("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":{\"code\":\"RESOURCE_EXHAUSTED\",\"resets_at\":%lld}}}\n",reset);
             return 0;
         }
-        if(strstr(prompt,"w5-replace")){
+        // Parity with the legacy branch, where agy always reports quota: the release audit's
+        // "sum" runs expect Frontend to fail so Backend takes task b.
+        if(strstr(prompt,"w5-replace") || strstr(prompt,"Goal: sum\\nTask") || strstr(prompt,"Goal: sum\nTask")){
             puts("{\"event\":\"result\",\"result\":{\"status\":\"FAILED\",\"error\":\"RESOURCE_EXHAUSTED PRIVATE_FIXTURE_MARKER\"}}");
             return 0;
         }

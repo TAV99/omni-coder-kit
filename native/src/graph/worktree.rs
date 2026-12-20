@@ -94,7 +94,7 @@ pub(super) struct Prepared {
 pub(super) fn prepare(snapshot: &str, task: &Task, cancel: &AtomicBool) -> Result<Prepared> {
     active(cancel)?;
     let data: Value = serde_json::from_str(snapshot)?;
-    let scratch = OwnedDir::new(crate::private_scratch()?)?;
+    let scratch = OwnedDir::new(crate::held_scratch("omni-")?)?;
     // macOS may spell TMPDIR through /var. Resolve the private root once
     // so O_NOFOLLOW_ANY still rejects links under the workspace.
     let root = scratch.path()?;

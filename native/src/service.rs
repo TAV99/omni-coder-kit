@@ -977,6 +977,7 @@ fn acquire(home: &Path) -> Result<File> {
 
 pub fn serve(home: &Path) -> Result<()> {
     let _lock = acquire(home)?;
+    crate::claim_scratch(home)?;
     let path = home.join("core.sock");
     if let Ok(meta) = path.symlink_metadata() {
         ensure!(

@@ -263,6 +263,102 @@ fn private_scratch() -> std::io::Result<tempfile::TempDir> {
         .tempdir()
 }
 
+/// Folders Core itself holds during a run (worker workspaces, wave worktrees). The serving Core
+/// keeps them under its state directory, so the next start can clear what a crash left behind.
+static HELD_SCRATCH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn reset_scratch(home: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let root = home.join("scratch");
+    match root.symlink_metadata() {
+        Ok(meta) => {
+            // Never follow a link out of the state directory.
+            anyhow::ensure!(meta.file_type().is_dir(), "Unsafe Core scratch folder");
+            std::fs::remove_dir_all(&root)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+    Ok(root)
+}
+
+/// Called once by `serve` after it holds the state directory lock.
+pub(crate) fn claim_scratch(home: &std::path::Path) -> anyhow::Result<()> {
+    let root = reset_scratch(home)?;
+    anyhow::ensure!(HELD_SCRATCH.set(root).is_ok(), "Scratch already claimed");
+    Ok(())
+}
+
+fn held_scratch_in(
+    root: Option<&std::path::Path>,
+    prefix: &str,
+) -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut builder = tempfile::Builder::new();
+    builder
+        .prefix(prefix)
+        .permissions(std::fs::Permissions::from_mode(0o700));
+    match root {
+        Some(root) => builder.tempdir_in(root),
+        None => builder.tempdir(),
+    }
+}
+
+/// A private folder Core holds for the length of one operation. Outside `serve` it falls back
+/// to the system temporary directory.
+pub(crate) fn held_scratch(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    held_scratch_in(HELD_SCRATCH.get().map(|p| p.as_path()), prefix)
+}
+
+#[cfg(test)]
+mod held_scratch_tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    #[test]
+    fn start_clears_what_a_crash_left_and_keeps_new_folders_private() {
+        let dir = private_scratch().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let left = home.join("scratch/omni-worker-old");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("a.js"), "x").unwrap();
+        fs::write(home.join("core.sqlite3"), "keep").unwrap();
+        let root = reset_scratch(&home).unwrap();
+        assert_eq!(root, home.join("scratch"));
+        assert!(!left.exists());
+        assert_eq!(
+            fs::read_to_string(home.join("core.sqlite3")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            fs::metadata(&root).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let held = held_scratch_in(Some(&root), "omni-worker-").unwrap();
+        assert!(held.path().starts_with(&root));
+        assert_eq!(
+            fs::metadata(held.path()).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+
+    #[test]
+    fn a_linked_scratch_folder_is_refused_and_left_alone() {
+        let dir = private_scratch().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let elsewhere = home.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("keep"), "x").unwrap();
+        symlink(&elsewhere, home.join("scratch")).unwrap();
+        assert!(reset_scratch(&home).is_err());
+        assert!(elsewhere.join("keep").exists());
+    }
+}
+
 mod build;
 #[cfg(target_os = "macos")]
 mod dylibs;

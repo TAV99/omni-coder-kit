@@ -3,9 +3,9 @@
 use super::*;
 use crate::{Agent, graph::Task, workspace::Files};
 use std::{
-    fs::{self, Permissions},
+    fs,
     io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
 };
 use tempfile::TempDir;
@@ -171,10 +171,7 @@ impl Workspace {
                     .all(|name| source.contains_key(name) || creates.contains(name)),
             "Task grant mismatch"
         );
-        let dir = tempfile::Builder::new()
-            .prefix("omni-worker-")
-            .permissions(Permissions::from_mode(0o700))
-            .tempdir()?;
+        let dir = crate::held_scratch("omni-worker-")?;
         let dir = OwnedDir::new(dir)?;
         let root = dir.path()?;
         for (name, text) in &source {
