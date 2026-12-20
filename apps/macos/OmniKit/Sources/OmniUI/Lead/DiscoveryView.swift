@@ -18,6 +18,12 @@ struct DiscoveryView: View {
         VStack(spacing: 0) {
             headerBar
             Divider()
+            // Where this conversation sits in Think → Plan → Cook → Check → Review → Ship.
+            StageLine(office: session.snapshot.map(OfficeStage.discovery) ?? .think)
+                .padding(.horizontal, Metrics.lg)
+                .padding(.vertical, Metrics.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
             if let problem = session.problem {
                 problemBanner(problem)
                 Divider()

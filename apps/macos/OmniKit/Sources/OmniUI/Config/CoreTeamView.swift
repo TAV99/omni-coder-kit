@@ -11,6 +11,8 @@ struct CoreTeamView: View {
     @State private var team: [CoreIPC.Agent] = []
     @State private var saved: [CoreIPC.Agent] = []
     @State private var status: String?
+    /// What the last applied template left for the person to fill.
+    @State private var templateNote: String?
 
     var body: some View {
         // The save bar sits below the form, not over it, so it is always in view and takes its own clicks.
@@ -31,6 +33,12 @@ struct CoreTeamView: View {
                 }
                 TextField("Tên preset", text: $name)
                     .disabled(selection != nil)
+                if selection == nil {
+                    templateMenu
+                    if let templateNote {
+                        Text(templateNote).font(.callout).foregroundStyle(Palette.secondaryText)
+                    }
+                }
                 if let lead {
                     Label(DiscoveryText.leadRequirement(lead), systemImage: "info.circle")
                         .font(.callout)
@@ -64,6 +72,29 @@ struct CoreTeamView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// Ready-made multi-model teams. A template whose CLI is not ready, or whose Lead differs
+    /// from the conversation's, stays listed with the reason.
+    private var templateMenu: some View {
+        LabeledContent("Mẫu đội") {
+            Menu("Dùng mẫu đội") {
+                ForEach(TeamTemplate.all) { template in
+                    let reason = template.unavailable(lead: lead, status: workspace.cliStatus)
+                    Button(reason.map { "\(template.title) — \($0)" } ?? template.title) { apply(template) }
+                        .disabled(reason != nil)
+                }
+            }
+            .fixedSize()
+        }
+    }
+
+    private func apply(_ template: TeamTemplate) {
+        team = template.team(lead: lead)
+        if name.trimmingCharacters(in: .whitespaces).isEmpty, !workspace.teams.contains(template.presetName) {
+            name = template.presetName
+        }
+        templateNote = "Đã điền mẫu “\(template.title)”. Điền Tệp chính cho mỗi worker rồi lưu."
     }
 
     private var saveBar: some View {
@@ -126,13 +157,14 @@ struct CoreTeamView: View {
         }
     }
 
-    static func validName(_ text: String) -> Bool {
+    nonisolated static func validName(_ text: String) -> Bool {
         !text.isEmpty && text.utf8.count <= 80 && text == text.trimmingCharacters(in: .whitespaces)
             && text.allSatisfy { $0.isLetter || $0.isNumber || $0 == " " || $0 == "-" || $0 == "_" }
     }
 
     private func load() async {
         status = nil
+        templateNote = nil
         guard let selection else {
             name = ""
             var leadAgent = CoreIPC.Agent(name: "Lead", role: .lead, provider: lead?.provider ?? .codex)

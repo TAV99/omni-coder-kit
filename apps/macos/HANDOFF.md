@@ -1,5 +1,36 @@
 # OmniKit desktop handoff · 2026-12-19
 
+## B2 · Think–plan–cook surface and team templates · 2026-12-20
+
+Roadmap item B2 from the research branch (`guides/upgrade-roadmap-agent-reference.md`). It is SwiftUI only, on branch `claude/b2-office-surface`. It avoids every file Codex was editing for Phase A in the main checkout, and there is no Core change.
+
+**What changed**
+- **Six SDLC steps.** `OmniCore/Run/OfficeStage.swift` folds Core's eight run stages into Think → Plan → Cook → Check → Review → Ship: skill joins Plan, fix joins Cook, and accept becomes Review. `OfficeStage.discovery(snapshot)` places a Lead conversation:
+  - talking is Think;
+  - a design, approval or team is Plan;
+  - a started run is Cook.
+- **The bar.** `StageLine` and `StageProgress` now show six marks, with a person glyph at Plan, Review and Ship. The run header uses it as before, and the Lead page shows it under its header.
+- **Team templates.** `Config/TeamTemplates.swift` and the "Mẫu đội › Dùng mẫu đội" menu on a new preset offer three templates:
+  - Codex dẫn · Claude làm · Codex duyệt;
+  - Claude dẫn · Codex + AGY làm · Claude duyệt;
+  - Một CLI · Codex.
+
+  Templates fill roles, CLIs and edit permission for workers; models and effort stay at the CLI default. A template stays listed but disabled, with the reason, when a CLI is not ready or when the template's Lead differs from the conversation Lead. Applying one suggests a valid preset name and notes that each worker still needs its main file.
+
+**Limits:**
+- Core needs exact editor paths and a test file, so templates cannot reach "goal only, under 60 s" until A2 lands.
+- Skills are not pre-wired, because pins are made in the terminal.
+- There is no default budget (owner decision 2026-12-19).
+- Quick model swaps on the team bar wait for Codex's edits to `TeamReviewView` and `CoreNewRunSheet`.
+
+**Verification**
+- Swift: 128 + 26 + 249 tests with warnings as errors (`StageLineTests` 6, `TeamTemplateTests` 4); the contract test passes.
+- Screen check in the scratch trial app:
+  - the Lead page shows "Think · bước 1 trên 6 · tiếp theo Plan" and the sidebar stays in place;
+  - the template menu listed the two Claude templates as disabled ("Claude Code chưa đăng nhập");
+  - the Codex template filled "Chỉ Codex" and blocked saving until the worker had a main file, then Core saved it.
+- The pull-down menu needs foreground control, which the owner approved for that step.
+
 ## CLI check page and model picker · 2026-12-20
 
 Owner decisions (interview 2026-12-20):

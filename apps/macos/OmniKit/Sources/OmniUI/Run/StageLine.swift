@@ -1,12 +1,18 @@
 import OmniCore
 import SwiftUI
 
-/// Signature stage track: 7 pt dots for agent stages, a person glyph at the three human stops.
+/// Signature Think → Ship track: 7 pt dots for agent steps, a person glyph at the three human stops.
 public struct StageLine: View {
     let progress: StageProgress
 
+    /// A run's Core stage, shown as its SDLC step.
     public init(current: Stage) {
-        progress = StageProgress(current: current)
+        progress = StageProgress(run: current)
+    }
+
+    /// An SDLC step directly, as for a Lead conversation before its run.
+    public init(office: OfficeStage) {
+        progress = StageProgress(current: office)
     }
 
     public var body: some View {
