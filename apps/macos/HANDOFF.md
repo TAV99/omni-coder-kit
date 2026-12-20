@@ -1,5 +1,46 @@
 # OmniKit desktop handoff · 2026-12-19
 
+## CLI check page and model picker · 2026-12-20
+
+Owner decisions (interview 2026-12-20):
+- A "Kiểm tra CLI" page replaces "Nhà cung cấp".
+- Sign-in runs in Terminal.
+- Models come only from the list the CLI returns.
+- Core owns the checks and the catalog cache (approach A).
+- Effort is chosen next to the model, from that model's levels.
+
+Spec and plan: `.omni/sdlc/design-spec.md` and `todo.md`, both gitignored.
+
+**What changed**
+- **Kiểm tra CLI.** `Config/CLICheckView.swift` has one section per CLI: Codex, Claude Code, Antigravity.
+  - States: ready, signed out, not installed, unknown.
+  - Each section has the install page, the sign-in guide, "Đăng nhập trong Terminal" and a model list you can expand. The list shows each model's efforts, the scan time and source, and "Quét lại".
+  - The page opens by itself on a project's first launch (`CLICheckText.opensFirst`). The sidebar shows a warning when a CLI the loaded preset uses is not ready (`needsAttention`).
+- **Sign-in.** `SignInLauncher` writes a 0700 `.command` that runs only fixed argv words (`[a-z-]+`) and opens it in Terminal. It was not clicked in the screen check, because it would run the real `claude auth login`.
+- **Pickers.** `Config/ModelPicker.swift` (`CatalogModelPicker`) handles the Lead, Worker and Reviewer in Đội & preset, each fallback CLI, and the discovery start screen.
+  - Choices are "Mặc định của CLI" plus the catalog models; free text is not allowed. Effort offers the model's default plus its levels.
+  - When a saved choice is no longer listed, the picker shows it as "· không dùng được" with a red line, and the save bar blocks saving.
+  - Changing the model keeps the effort only if the new model allows it.
+- **Lead and team review.** The discovery thread stores the Lead effort. Thread rows, the inspector and the composer show "CLI · model (effort)". Team review blocks proposing a preset with a stale choice and offers "Sửa preset".
+- **Old Core.** `supportsCLICheck` and `supportsModelCatalog` gate everything. Without them the app keeps the Nhà cung cấp page and the free-text model field.
+
+**Sidebar regression found and fixed.** In the screen check, the catalog pickers on the discovery start screen narrowed the sidebar by about 11 pt. A `Form` wrapper, and later the fixed-size popups, reached the split view. The picker stack now sets `frame(minWidth: 0, idealWidth: 320, maxWidth: .infinity)`. After rebuilding, the sidebar sat at its normal place with the pickers both empty and filled.
+
+**Screen check** (scratch Core with C doubles, renamed trial app `dev.omni.native.clitest`). Passed:
+- first-launch auto-open, and none on the second launch;
+- the three states;
+- the model list expanding and rescanning;
+- the sidebar warning with preset Pool;
+- picker options;
+- effort reset on a model change;
+- the stale-effort block, then a successful save after fixing it;
+- discovery start pickers and the provider reset;
+- the thread stored with effort "high" (read back over RPC), and its labels.
+
+The team-review warning is covered by unit tests only, because it needs an approved design.
+
+**Not done:** the live read-only check on the owner's Mac, and P16 qualification of the effort flags. Testers get the new Core only after a pin rotation.
+
 ## Beta launch window and in-app updates · 2026-12-19
 
 The beta bundle (`dev.omni.native.beta`) no longer shows the sample preview.

@@ -1,5 +1,22 @@
 # Omni Native Core handoff · 2026-12-19
 
+## CLI check and model catalog · 2026-12-20
+
+Core owns the CLI checks, the model catalog and validation (owner choice A). See `IPC.md` › "Choosing from the catalog".
+- **Methods.**
+  - `v1.cli_status {refresh}` returns per-CLI state, version, sign-in command and model count. With `refresh: false` it returns the last saved check without running CLIs.
+  - `v1.models {provider, refresh}` returns the cached catalog: id, label, default, resolved model, efforts and default effort.
+  - Both run through the sandbox owner in fixed-argv `status`/`models` modes. In status mode, CLI exit 1 is remapped to 81.
+- **Files.** `provider/catalog.rs` (parsers, `valid_effort`, `agy_efforts`), `provider/check.rs` and `catalog_cache.rs` (`check_choice`, `check_team`, `check_lead`).
+- **Effort.**
+  - `Agent.effort` and `FallbackCli.effort` are stored. The discovery thread stores its Lead effort, with an additive `ALTER TABLE` migration.
+  - `guard::command(provider, model, effort, mode)` passes effort to the owner, which validates it again.
+  - Flags: Codex `-c model_reasoning_effort="<e>"`, Claude `--effort`, agy `--effort` (skipped for suffixed ids).
+  - Replies include `effort` only when one was chosen (`with_effort`), so the existing contracts and snapshots keep their shape.
+- **Validation.** `save_team`, `team_propose` and `discovery_open` reject a model or effort that is not in the catalog, using the messages listed in `IPC.md`. The preset Lead must keep the thread's provider, model and effort.
+- **Tests.** `effort_flags_follow_each_cli`; e2e `cli_catalog.rs`, including `cli_catalog_discovery_lead_keeps_its_effort`; the C double `fixtures/check.h`. E2E tests that save presets now seed catalogs.
+- **Still open (owner approval).** A live read-only check on the owner's Mac (status and model scans, no model turn). P16 qualification of the effort flags on the pinned CLI versions, then a pin rotation; the beta builds Core from pinned source.
+
 ## Beta updates from GitHub · 2026-12-19
 
 Owner decisions: no Apple Developer account, so packages are ad-hoc signed and testers accept an unsigned install once. GitHub Actions builds every push to `main`, and the prereleases are public. The app reports a newer beta and installs it only when the tester clicks. Core in GitHub builds is built from the pinned sources rather than the pinned binary, because that binary contains build-machine paths. See [BETA.md](BETA.md).
