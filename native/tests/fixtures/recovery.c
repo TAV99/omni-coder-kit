@@ -72,11 +72,14 @@ static int structural(const char *prompt,const char *exe) {
 #include "w5.h"
 #include "w7.h"
 #include "w8.h"
+#include "check.h"
 #endif
 
 int main(int argc, char **argv) {
 #ifdef P15
     track(argv[0]);
+    int checked = cli_check(argc, argv);
+    if (checked >= 0) return checked;
 #endif
     if (argc == 2 && !strcmp(argv[1], "--version")) {
         puts("offline 1.0");

@@ -13,6 +13,7 @@ use std::{
 pub(super) fn command(
     provider: &str,
     model: &str,
+    effort: &str,
     mode: &str,
 ) -> Result<(Command, io::PipeWriter)> {
     binary(provider)?;
@@ -22,7 +23,7 @@ pub(super) fn command(
         .env_clear()
         .arg("__provider_owner")
         .arg(reader.as_raw_fd().to_string())
-        .args([provider, model, mode]);
+        .args([provider, model, effort, mode]);
     for key in ["HOME", "USER", "PATH", "TMPDIR"] {
         if let Some(value) = env::var_os(key) {
             command.env(key, value);
@@ -93,10 +94,11 @@ pub(super) fn supervise(child: &mut Child, fd: i32) -> io::Result<ExitStatus> {
 // scratch directory, process ID or prompt as an argument to the owner.
 #[doc(hidden)]
 pub fn provider_owner(args: &[String]) -> Result<i32> {
-    let [fd, provider, model, mode] = args else {
+    let [fd, provider, model, effort, mode] = args else {
         anyhow::bail!("Invalid provider owner")
     };
     ensure!(crate::valid_model(model), "Invalid model ID");
+    ensure!(super::catalog::valid_effort(effort), "Invalid effort");
     let fd: i32 = fd.parse()?;
     let mut marker = 0u8;
     // SAFETY: the descriptor is validated by the kernel. The marker is a
@@ -118,12 +120,31 @@ pub fn provider_owner(args: &[String]) -> Result<i32> {
             cmd.arg("--version");
         }
         "turn" | "stream" => {
-            cli_request_mode(&mut cmd, provider, model, scratch.path(), mode == "stream")?;
+            cli_request_mode(
+                &mut cmd,
+                provider,
+                model,
+                effort,
+                scratch.path(),
+                mode == "stream",
+            )?;
+        }
+        "status" | "models" if model.is_empty() && effort.is_empty() => {
+            cmd.args(if mode == "status" {
+                super::check::status_args(provider)?
+            } else {
+                super::check::models_args(provider)?
+            });
         }
         _ => anyhow::bail!("Invalid provider mode"),
     }
     let mut child = cmd.process_group(0).spawn()?;
     let status = supervise(&mut child, fd)?;
     scratch.close()?;
-    Ok(super::owner_code(status))
+    let code = super::owner_code(status);
+    Ok(if mode == "status" {
+        super::check::status_code(code)
+    } else {
+        code
+    })
 }

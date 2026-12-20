@@ -19,6 +19,8 @@ pub struct FallbackCli {
     pub provider: String,
     #[serde(default)]
     pub model: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub effort: String,
 }
 
 fn target(a: &Agent, index: usize) -> Result<(&str, &str)> {
@@ -147,6 +149,7 @@ impl Routes {
                 let mut routed = a.clone();
                 routed.provider = provider.into();
                 routed.model = model.into();
+                routed.effort = a.fallback_clis[index - 1].effort.clone();
                 invoke(&routed, prompt)
             };
             active(cancel)?;
@@ -403,8 +406,14 @@ impl RouteReplay {
         for a in team.iter().filter(|a| a.role != "worker") {
             let i = *self.positions.get(&a.name).unwrap_or(&0);
             let (provider, model) = target(a, i)?;
+            let effort = if i == 0 {
+                &a.effort
+            } else {
+                &a.fallback_clis[i - 1].effort
+            };
             out[&a.role] = json!({"name":a.name,"provider":provider,"model":model,"connection":a.connection,
                 "switches":i,"remaining":a.fallback_clis.len()-i,"last_outcome":self.last.get(&a.name)});
+            out[&a.role] = crate::with_effort(out[&a.role].take(), effort);
         }
         Ok(out)
     }
@@ -446,10 +455,12 @@ mod tests {
                 FallbackCli {
                     provider: "agy".into(),
                     model: "backup".into(),
+                    effort: String::new(),
                 },
                 FallbackCli {
                     provider: "claude".into(),
                     model: "last".into(),
+                    effort: String::new(),
                 },
             ];
         }

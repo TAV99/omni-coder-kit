@@ -229,6 +229,7 @@ fn concurrent_edits_and_preset_drift_cannot_replace_the_reviewed_plan() {
     let start = assemble(&f, t, &edited);
     let reviewed = settled(&f, t);
     let before = f.launches(".codex");
+    f.seed_catalog("claude", &["other-model"]);
     for field in ["provider", "model", "scope", "review", "fallback"] {
         let mut team = f.team.clone();
         match field {

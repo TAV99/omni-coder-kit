@@ -754,6 +754,7 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     let mut reviewers = json!(team);
     reviewers[3]["provider"] = json!("claude");
     reviewers[3]["fallback_clis"] = json!([{"provider":"codex","model":"test-model"}]);
+    common::seed_catalog(&state, "codex", &["test-model"]);
     request(
         &state,
         "save_team",
@@ -1175,6 +1176,7 @@ fn skill_preflight_covers_delegation_and_combined_limits() {
         report["agents"]["Lead"]["fallback_clis"],
         team[0]["fallback_clis"]
     );
+    common::seed_catalog(h, "claude", &["sonnet"]);
     let save = |team: &Value| request(h, "save_team", json!({"name":"Demo","team":team})).unwrap();
     let pin = || {
         Command::new(env!("CARGO_BIN_EXE_omni-core"))
@@ -2104,6 +2106,7 @@ fn p09_reviewer_routes_remain_distinct_from_verdicts() {
         team[index].fallback_clis.push(omni_native::FallbackCli {
             provider: "codex".into(),
             model: String::new(),
+            effort: String::new(),
         });
     }
     let _daemon = start_recovery_daemon(&home);
@@ -2191,6 +2194,7 @@ fn p10_streaming_is_transient_and_final_answer_wins() {
     team[0].fallback_clis.push(omni_native::FallbackCli {
         provider: "codex".into(),
         model: String::new(),
+        effort: String::new(),
     });
     let _daemon = start_recovery_daemon(&home);
     let h = home.join("state");

@@ -17,6 +17,9 @@ pub struct Agent {
     pub provider: String,
     #[serde(default)]
     pub model: String,
+    /// Reasoning effort for this CLI model; empty means the CLI default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub effort: String,
     pub connection: String,
     pub permission: String,
     #[serde(default)]
@@ -63,6 +66,7 @@ pub fn default_team() -> Vec<Agent> {
         role: role.into(),
         provider: provider.into(),
         model: String::new(),
+        effort: String::new(),
         connection: "cli".into(),
         permission: "prompt".into(),
         instructions: String::new(),
@@ -83,6 +87,14 @@ pub fn label(s: &str) -> bool {
         && s.len() <= 80
         && s == s.trim()
         && s.chars().all(|c| c.is_alphanumeric() || " _-".contains(c))
+}
+
+/// Adds `effort` to a reply only when one was chosen, so replies without one keep their earlier shape.
+pub(crate) fn with_effort(mut v: serde_json::Value, effort: &str) -> serde_json::Value {
+    if !effort.is_empty() {
+        v["effort"] = serde_json::json!(effort);
+    }
+    v
 }
 
 fn valid_model(model: &str) -> bool {
@@ -145,6 +157,11 @@ fn validate_recorded_team(team: &[Agent]) -> Result<()> {
             "API requires an explicit model"
         );
         ensure!(valid_model(&a.model), "Invalid model identifier");
+        ensure!(
+            provider::catalog::valid_effort(&a.effort),
+            "Invalid effort for {}",
+            a.name
+        );
         let mut providers = HashSet::from([a.provider.as_str()]);
         for cli in &a.fallback_clis {
             context::check_text(&cli.model)?;
@@ -153,7 +170,8 @@ fn validate_recorded_team(team: &[Agent]) -> Result<()> {
                     && matches!(a.role.as_str(), "lead" | "reviewer")
                     && matches!(cli.provider.as_str(), "codex" | "claude" | "agy")
                     && providers.insert(&cli.provider)
-                    && valid_model(&cli.model),
+                    && valid_model(&cli.model)
+                    && provider::catalog::valid_effort(&cli.effort),
                 "Role fallbacks require distinct CLI providers and valid models for a Lead or reviewer"
             );
         }
@@ -256,6 +274,7 @@ mod stream;
 
 mod steering;
 
+mod catalog_cache;
 mod quota;
 mod strict_json;
 mod tools;

@@ -8,6 +8,7 @@ fn recommendation_cannot_publish_an_obsolete_preset() {
     let t = open(&f, "drift");
     let design = draft(&f, t);
     // Only the recommendation sees this worker model. The P15 double holds its reply.
+    f.seed_catalog("claude", &["slow-discovery", "updated-model"]);
     f.team[1].model = "slow-discovery".into();
     let previous = assemble(&f, t, &design);
     let request =

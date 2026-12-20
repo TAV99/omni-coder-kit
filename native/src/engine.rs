@@ -209,10 +209,14 @@ impl WorkerTurn<'_> {
         let mut turn_id = None;
         let result = ui.worker_identified(self.id, cancel, |stop, id| {
             turn_id = Some(id);
-            let started = json!({
+            let mut started = json!({
                 "id": self.id, "turn_id": id,
                 "provider": self.executor.provider, "model": self.executor.model
             });
+            // Only an explicit effort is recorded, so earlier runs replay unchanged.
+            if !self.executor.effort.is_empty() {
+                started["effort"] = json!(self.executor.effort);
+            }
             emit(
                 self.stage,
                 &self.executor.name,
@@ -295,10 +299,13 @@ impl WorkerTurn<'_> {
                 ask(prompt)
             }
         });
-        let meta = json!({
+        let mut meta = json!({
             "id":self.id,"turn_id":turn_id,"provider":self.executor.provider,"model":self.executor.model,
             "skills":self.owner.skills,"input_files":files,"elapsed_ms":started.elapsed().as_millis()
         });
+        if !self.executor.effort.is_empty() {
+            meta["effort"] = json!(self.executor.effort);
+        }
         emit(
             self.stage,
             &self.executor.name,
@@ -1216,6 +1223,7 @@ mod tests {
             role: role.into(),
             provider: "codex".into(),
             model: String::new(),
+            effort: String::new(),
             connection: "cli".into(),
             permission: "prompt".into(),
             scope: String::new(),

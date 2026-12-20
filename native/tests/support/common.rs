@@ -77,3 +77,24 @@ pub fn structural_project(home: &Path, team: &mut [Agent]) {
     std::fs::write(home.join("project/test.js"),"require('node:test')('sum',()=>require('node:assert').equal(require('./a.js')+require('./b.js')+require('./c.js')+require('./d.js'),10));").unwrap();
     std::fs::write(home.join("team.json"), serde_json::to_vec(team).unwrap()).unwrap();
 }
+
+/// A cached model catalog for one CLI in a Core data directory, as a scan
+/// would leave it. Each entry is `id` or `id:effort,effort`.
+pub fn seed_catalog(state: &Path, provider: &str, models: &[&str]) {
+    let dir = state.join("catalog");
+    fs::create_dir_all(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let rows: Vec<_> = models
+        .iter()
+        .map(|entry| {
+            let (id, efforts) = entry.split_once(':').unwrap_or((entry, ""));
+            let efforts: Vec<_> = efforts.split(',').filter(|e| !e.is_empty()).collect();
+            json!({"id": id, "label": id, "efforts": efforts})
+        })
+        .collect();
+    let catalog = json!({"provider": provider, "source": "cli", "cli_version": "offline 1.0",
+        "scanned_at": 4_102_444_800i64, "models": rows});
+    let file = dir.join(format!("{provider}.json"));
+    fs::write(&file, catalog.to_string()).unwrap();
+    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+}

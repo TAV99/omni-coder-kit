@@ -219,6 +219,12 @@ impl Fixture {
         value
     }
 
+    /// Writes a cached model catalog for one CLI, as a scan would leave it.
+    /// Each entry is `id` or `id:effort,effort`.
+    pub fn seed_catalog(&self, provider: &str, models: &[&str]) {
+        common::seed_catalog(&self.home.join("state"), provider, models);
+    }
+
     pub fn launches(&self, config: &str) -> usize {
         let path = self.home.join(config).join("pids");
         if path.exists() {

@@ -780,3 +780,6 @@ mod worker_contract;
 
 #[path = "e2e/worker_readiness.rs"]
 mod worker_readiness;
+
+#[path = "e2e/cli_catalog.rs"]
+mod cli_catalog;

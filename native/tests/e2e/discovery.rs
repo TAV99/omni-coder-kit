@@ -189,6 +189,7 @@ fn discovery_preset_drift_and_invalid_worker_choices() {
     assert_eq!(p["assembly"]["team"].as_array().unwrap().len(), 3);
     assert_eq!(f.launches(".codex"), 2);
     let start = json!({"thread":t,"version":4,"key":"launch","digest":p["assembly"]["digest"]});
+    f.seed_catalog("claude", &["different"]);
     f.team[1].model = "different".into();
     f.rpc("save_team", json!({"name":"Pool","team":f.team}));
     assert!(f.try_rpc("design_start_plan", start).is_err());
@@ -387,6 +388,8 @@ fn discovery_rejects_forged_rosters_and_private_material() {
     forged["workers"] = Value::Null;
     assert!(f.try_rpc("team_propose", forged).is_err());
     let mut team = f.team.clone();
+    f.seed_catalog("codex", &["rogue"]);
+    f.seed_catalog("claude", &["invalid-selection"]);
     team[0].model = "rogue".into();
     f.rpc("save_team", json!({"name":"Pool","team":team}));
     assert!(f.try_rpc("team_propose", proposal.clone()).is_err());

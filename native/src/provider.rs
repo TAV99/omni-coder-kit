@@ -1,6 +1,9 @@
+pub(crate) mod catalog;
+mod check;
 mod guard;
 use crate::{Agent, ProviderInfo};
 use anyhow::{Context, Result, bail, ensure};
+pub(crate) use check::{CliStatusRow, cli_status, scan_models};
 pub use guard::provider_owner;
 use serde_json::{Value, json};
 use std::{
@@ -57,7 +60,7 @@ pub(crate) fn installed(provider: &str) -> bool {
 }
 
 pub(crate) fn probe_version(provider: &str, cancel: &AtomicBool) -> Result<String> {
-    let (cmd, owner) = guard::command(provider, "", "probe")?;
+    let (cmd, owner) = guard::command(provider, "", "", "probe")?;
     execute_observed(cmd, "", cancel, Duration::from_secs(4), None, Some(owner))
 }
 
@@ -73,7 +76,7 @@ fn display_version(text: &str) -> Result<(String, bool)> {
     Ok((first.chars().take(64).collect(), eligible))
 }
 
-fn probe_one(provider: &str) -> ProviderInfo {
+pub(crate) fn probe_one(provider: &str) -> ProviderInfo {
     let result =
         probe_version(provider, &AtomicBool::new(false)).and_then(|text| display_version(&text));
     let (version, available, worker_pin_eligible, detail) = match result {
@@ -151,10 +154,11 @@ fn invoke_timed(
     let provider = agent.provider.as_str();
     let model = &agent.model;
     ensure!(crate::valid_model(model), "Invalid model ID");
+    let effort = &agent.effort;
     let text = match agent.connection.as_str() {
         "cli" => {
             let mode = if preview.is_some() { "stream" } else { "turn" };
-            let (cmd, owner) = guard::command(provider, model, mode)?;
+            let (cmd, owner) = guard::command(provider, model, effort, mode)?;
             let input = cli_input(provider, prompt);
             let output = execute_observed(
                 cmd,
@@ -292,16 +296,18 @@ fn cli_request(
     prompt: &str,
     cwd: &Path,
 ) -> Result<String> {
-    cli_request_mode(cmd, provider, model, cwd, false)?;
+    cli_request_mode(cmd, provider, model, "", cwd, false)?;
     Ok(cli_input(provider, prompt))
 }
 fn cli_request_mode(
     cmd: &mut Command,
     provider: &str,
     model: &str,
+    effort: &str,
     cwd: &Path,
     preview: bool,
 ) -> Result<()> {
+    ensure!(catalog::valid_effort(effort), "Invalid effort");
     match provider {
         "codex" => {
             cmd.args([
@@ -354,6 +360,19 @@ fn cli_request_mode(
     }
     if !model.is_empty() {
         cmd.args(["--model", model]);
+    }
+    if !effort.is_empty() {
+        match provider {
+            "codex" => {
+                cmd.arg("-c")
+                    .arg(format!("model_reasoning_effort=\"{effort}\""));
+            }
+            // A level suffix in an agy model id already fixes the effort.
+            "agy" if catalog::agy_efforts(model).0.len() == 1 => {}
+            _ => {
+                cmd.args(["--effort", effort]);
+            }
+        }
     }
     if provider == "codex" {
         cmd.arg("-");
@@ -1187,6 +1206,47 @@ mod tests {
             execute(cat(), "input", &flag, Duration::from_secs(2)).unwrap(),
             "input"
         );
+    }
+
+    #[test]
+    fn effort_flags_follow_each_cli() {
+        let args = |provider: &str, model: &str, effort: &str| {
+            let mut cmd = Command::new(provider);
+            cli_request_mode(&mut cmd, provider, model, effort, Path::new("/tmp"), false).unwrap();
+            cmd.get_args()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let codex = args("codex", "gpt-6.1-sol", "high");
+        assert!(
+            codex
+                .windows(2)
+                .any(|w| w == ["-c", "model_reasoning_effort=\"high\""])
+        );
+        assert_eq!(codex.last().unwrap(), "-", "the prompt stays on stdin");
+        assert!(
+            args("claude", "opus", "low")
+                .windows(2)
+                .any(|w| w == ["--effort", "low"])
+        );
+        assert!(
+            args("agy", "gemini-3.1-pro", "max")
+                .windows(2)
+                .any(|w| w == ["--effort", "max"])
+        );
+        let fixed = args("agy", "gemini-3.8-flash-high", "high");
+        assert!(
+            !fixed.iter().any(|a| a == "--effort"),
+            "the id already fixes the level"
+        );
+        for provider in ["codex", "claude", "agy"] {
+            let none = args(provider, "m", "");
+            assert!(
+                !none
+                    .iter()
+                    .any(|a| a == "--effort" || a.contains("reasoning_effort"))
+            );
+        }
     }
 
     #[test]

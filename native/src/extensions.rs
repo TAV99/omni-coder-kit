@@ -160,12 +160,15 @@ pub(crate) fn inspect(q: Query) -> Result<Value> {
         }
         agents.insert(
             &a.name,
-            json!({
-                "provider":a.provider, "model":a.model, "role":a.role,
-                "fallback_workers":a.fallback_workers, "fallback_clis":a.fallback_clis,
-                "skills":a.skills, "skill_pins":pins, "bytes":bytes,
-                "ready":issues.is_empty(), "issues":issues,
-            }),
+            crate::with_effort(
+                json!({
+                    "provider":a.provider, "model":a.model, "role":a.role,
+                    "fallback_workers":a.fallback_workers, "fallback_clis":a.fallback_clis,
+                    "skills":a.skills, "skill_pins":pins, "bytes":bytes,
+                    "ready":issues.is_empty(), "issues":issues,
+                }),
+                &a.effort,
+            ),
         );
     }
     let (mcp_status, mcp) = source(config(root, ".mcp.json", "mcpServers"));

@@ -169,8 +169,8 @@ impl Store {
                     questions: (!questions.is_null()).then_some(questions),
                     ..Default::default()
                 };
-                tx.execute("INSERT INTO discovery_threads(project,identity,provider,model,open_key,snapshot)
-                    VALUES(?1,?2,?3,?4,?5,?6)",params![t.project,t.identity,t.provider,t.model,
+                tx.execute("INSERT INTO discovery_threads(project,identity,provider,model,effort,open_key,snapshot)
+                    VALUES(?1,?2,?3,?4,?5,?6,?7)",params![t.project,t.identity,t.provider,t.model,t.effort,
                     format!("fork-{}-{}",t.id,step.version),serde_json::to_string(&child)?])?;
                 output = json!({"child":tx.last_insert_rowid()});
                 receipt["child"] = output["child"].clone();

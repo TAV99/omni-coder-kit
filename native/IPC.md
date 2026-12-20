@@ -306,6 +306,54 @@ A failed CLI call can advance to the next listed provider for quota, timeout, au
 - `role_switched` records role, from_provider, provider, model, index, reason and remaining. Replay validates the failed attempt, target and order against the stored job. A reviewer with configured fallback routes must have a fresh response for each verdict.
 - `v1.providers` maps codex, claude and agy to available, version, observations, last_outcome, last_model, requested_models, auth and quota. Version probes run concurrently outside the database lock. Availability means a current version probe succeeded. All other evidence comes from the optional run ID. Observations exclude skips. Requested models are explicit IDs tried in the run, not a catalog. Empty last_model means CLI default. Null means unobserved. Auth is unknown, sign_in_required or response_observed. Quota is unknown or exhausted for this run. No login check, quota balance or reset time is inferred from a version or a successful response.
 
+### CLI check and model catalog
+
+Both methods run outside the service lock. They start CLIs only through the provider owner and sandbox, with fixed arguments and no caller text. Neither runs a model turn, and neither stores raw CLI output.
+
+- `v1.cli_status {refresh}`:
+  - With `refresh: false` (the default), it returns the last saved check without running anything.
+  - With `refresh: true`, it checks codex, claude and agy in parallel. Each check is a 4 s version probe, then a 10 s sign-in command:
+    - `codex login status`;
+    - `claude auth status`, read from its `loggedIn` field;
+    - `agy login --status`, which exits 0 when signed in and 1 when not.
+
+    The result is saved as `cli_status.json` (mode 0600) in the data directory.
+
+  The reply is `{has_checked, checked_at, rows[]}`. `has_checked` is false and `checked_at` null before the first check. Each row has:
+  - `provider`;
+  - `state`: `not_installed`, `signed_out`, `ready` or `unknown`;
+  - `version`;
+  - `worker_pin_eligible`;
+  - `reason`: empty, or one of `timeout`, `keyring_locked`, `unrecognized_output`, `start_failed` and `interrupted`;
+  - `sign_in_command`, the fixed argv the desktop may open in Terminal (`codex login`, `claude auth login` or `agy login`).
+
+  A missing binary is `not_installed` and starts no process. In status mode the owner reports the CLI's exit 1 as 81 and other exits as 82. An owner failure, which exits 1, is therefore never read as signed out.
+- `v1.models {provider, refresh}`:
+  - **Reply:** `{provider, source, cli_version, scanned_at, models[], error}`.
+  - **Sources:**
+    - Codex uses a short-lived read-only `codex app-server`: `initialize`, then paged `model/list` with `includeHidden`, up to 20 pages. Hidden rows are dropped. The source is `app-server`.
+    - Claude Code receives one `list_models` control request on stream-json stdin and no user message. The source is `list_models`.
+    - agy uses `agy models`. The source is `cli`.
+  - **Bounds:** each scan stops after 20 s or 1 MiB.
+  - **Rows:** each row has `id`, the value passed as `--model`, plus `label`, `is_default`, `resolved_model` (Claude aliases only), `efforts[]` and `default_effort`. Rows are dropped when the id is not a valid model id or anything in them fails credential screening.
+
+    Effort levels:
+    - an agy id ending in a level such as `-high` has only that level;
+    - an agy `claude-…` id has none;
+    - other agy ids offer `low`, `medium`, `high`, `xhigh` and `max` with no default.
+  - **Cache:** the catalog is stored as `catalog/<provider>.json` (directory 0700, file 0600). It is rescanned when `refresh` is true, when the probed CLI version differs from `cli_version`, or after 24 h.
+  - **Errors:** a failed or empty scan keeps the last good catalog, and `error` is one of `timeout`, `output_limit`, `scan_failed` or `empty_catalog`. A missing CLI returns its cached catalog, if any, with `error` `not_installed`. `source` is `none` when no catalog was ever scanned.
+
+**Choosing from the catalog.** A CLI agent and each of its `fallback_clis` may carry an optional `effort` beside `model`. It is omitted when empty, and empty means the CLI default. Core checks every choice against the cached catalog when it saves a team (`v1.save_team`), loads a preset for team assembly and starts a design plan:
+
+- an empty `model` (the CLI default) must have an empty `effort`;
+- a non-empty `model` must be a catalog id, otherwise `Unknown model for <agent>: <provider> <model>`;
+- a non-empty `effort` must be one of that model's `efforts`, otherwise `Unsupported effort for <agent>: <model> <effort>` (or `default <effort>` for the CLI default).
+
+`v1.discovery_open` takes an optional `effort` and checks the Lead the same way. `v1.discovery_read` and `v1.discovery_list` return `effort` only when one was chosen. A preset used for team assembly must keep the thread's Lead provider, model and effort, otherwise `Preset must retain the discovery Lead provider, model and effort`.
+
+At invocation the owner passes the effort to the CLI: `-c model_reasoning_effort="<e>"` for Codex and `--effort <e>` for Claude Code and agy, except for an agy id whose suffix already fixes the level. Worker turn events, `roles` and the extension inventory add `effort` only when one was chosen.
+
 ## Cross-language verification
 
 From the repository root, run `bash native/test-swift-contract.sh /path/to/apps/macos/OmniKit`. Omit the argument when both source trees share a checkout. The test builds the Rust binary and compiles three CLI doubles under a private temporary HOME. Swift starts a disposable service and exercises the real socket, idempotent submission, quota recovery, graph replay, test evidence, cursor bounds, reconnect and run controls. No subscription prompts or integration commands are sent.

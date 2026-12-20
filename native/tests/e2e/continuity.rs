@@ -267,9 +267,11 @@ fn passive_routing_refreshes_grants_without_adding_access() {
         f.rpc("save_team", json!({"name":"Pool","team":f.team}));
         f.rpc("provider_registry", json!({"thread":t,"preset":"Pool"}))
     };
+    f.seed_catalog("agy", &["alternate"]);
     f.team[0].fallback_clis.push(omni_native::FallbackCli {
         provider: "agy".into(),
         model: "alternate".into(),
+        effort: String::new(),
     });
     let registry = save(&f);
     assert_eq!(

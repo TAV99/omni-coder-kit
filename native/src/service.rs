@@ -76,12 +76,28 @@ rpc_methods! {
     Ship => "v1.ship", ExportPatch => "v1.export_patch",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
     Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
+    CliStatus => "v1.cli_status", Models => "v1.models",
     Extensions => "v1.extensions",
     Providers => "v1.providers", Projects => "v1.projects", Timeline => "v1.timeline",
     History => "v1.history", Events => "v1.events", Graph => "v1.graph",
     Run => "v1.run", Snapshot => "v1.snapshot", Handoff => "v1.handoff",
     Teams => "v1.teams", Team => "v1.team", SaveTeam => "v1.save_team",
     Pause => "v1.pause", Resume => "v1.resume", Cancel => "v1.cancel", Start => "v1.start",
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CliStatusQuery {
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelsQuery {
+    provider: String,
+    #[serde(default)]
+    refresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -309,6 +325,15 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     let method = Method::parse(method)?;
     if matches!(method, Method::Probe) {
         return Ok(json!(provider::probe()));
+    }
+    // CLI checks and catalog scans run CLIs: keep them outside the service lock.
+    if matches!(method, Method::CliStatus) {
+        let query: CliStatusQuery = from_value(params)?;
+        return crate::catalog_cache::cli_status(query.refresh);
+    }
+    if matches!(method, Method::Models) {
+        let query: ModelsQuery = from_value(params)?;
+        return crate::catalog_cache::models(&query.provider, query.refresh);
     }
     if matches!(method, Method::Extensions) {
         return crate::extensions::inspect(from_value(params)?);
@@ -656,6 +681,8 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         }
         Method::SaveTeam => {
             let preset: Preset = from_value(params)?;
+            crate::validate_team(&preset.team)?;
+            crate::catalog_cache::check_team(&preset.team)?;
             state.db.save(&preset.name, &preset.team)?;
             Ok(json!({"saved":preset.name}))
         }
@@ -808,7 +835,11 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             }
             Ok(json!({"id":id,"replayed":false}))
         }
-        Method::Probe | Method::Extensions | Method::Health => {
+        Method::Probe
+        | Method::Extensions
+        | Method::Health
+        | Method::CliStatus
+        | Method::Models => {
             unreachable!("discovery runs outside the service lock")
         }
     }
