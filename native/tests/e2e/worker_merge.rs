@@ -293,3 +293,42 @@ fn worker_merge_rolls_back_partial_publication_and_collects_only_orphans() {
     assert_eq!(f.get("changes", live), changes);
     assert_eq!(f.get("changes", legacy), before);
 }
+
+#[test]
+fn private_wave_rewinds_only_to_verified_outputs_in_a_new_child() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    let mut j = job(&f, "w5-w7-hold");
+    j["execution_policy"]["max_parallel"] = json!(1);
+    let id = f.start(j);
+    f.approve(id);
+    let db = f.db();
+    f.wait("run", json!({"id":id}), |_| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE run_id=?1 AND kind='tests_passed')",
+            [id],
+            |r| r.get::<_, bool>(0),
+        )
+        .unwrap()
+    });
+    drop(db);
+    f.interrupt();
+    f.launch_workers(false).unwrap();
+    let status = f.get("recovery_status", id);
+    assert_eq!(status["waves"].as_array().unwrap().len(), 2);
+    let point = &status["waves"][0];
+    let mut req = json!({"id":id,"key":"rewind-one","wave":point});
+    req["wave"]["digest"] = json!("forged");
+    assert!(f.try_rpc("recover", req.clone()).is_err());
+    req["wave"] = point.clone();
+    let child = f.rpc("recover", req.clone())["id"].as_i64().unwrap();
+    assert_eq!(f.rpc("recover", req)["id"], child);
+    f.approve(child);
+    f.status(child, "awaiting_human");
+    let events = f.events(child);
+    assert_eq!(count(&events, "task_reused"), 1);
+    assert_eq!(count(&events, "tests_passed"), 1);
+    assert_eq!(count(&events, "review_approved"), 1);
+    assert_eq!(f.get("ship", child)["state"], "pending_decision");
+    assert_eq!(f.changed_projects(), 0);
+}

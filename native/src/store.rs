@@ -61,7 +61,13 @@ pub(crate) struct Launch {
     pub handoff: String,
     pub resume: Option<Box<crate::engine::Resume>>,
 }
+enum Editing<'a> {
+    Preserve,
+    Fresh(Option<&'a crate::worker::providers::Pins>),
+}
+
 pub(crate) enum Started {
+    Probe(Vec<Agent>),
     Existing(i64),
     New(Box<Launch>),
 }
@@ -434,6 +440,13 @@ impl Store {
        status TEXT NOT NULL, phase TEXT NOT NULL, output TEXT, error TEXT, started INTEGER NOT NULL DEFAULT(unixepoch()),
        finished INTEGER, parent INTEGER REFERENCES runs(id));
 
+    CREATE TABLE IF NOT EXISTS mcp_calls(
+        run_id INTEGER NOT NULL REFERENCES runs(id), ordinal INTEGER NOT NULL,
+        role TEXT NOT NULL, server_id TEXT NOT NULL, operation TEXT NOT NULL,
+        mode TEXT NOT NULL, state TEXT NOT NULL, started INTEGER NOT NULL DEFAULT(unixepoch()),
+        PRIMARY KEY(run_id,ordinal));
+    CREATE TABLE IF NOT EXISTS worker_requests(
+        run_id INTEGER PRIMARY KEY REFERENCES runs(id), digest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events(
        seq INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id), phase TEXT NOT NULL, agent TEXT NOT NULL,
        message TEXT NOT NULL, at INTEGER NOT NULL DEFAULT(unixepoch()));
@@ -447,6 +460,10 @@ impl Store {
         if version < 3 {
             memory::migrate(&tx)?;
         }
+        tx.execute(
+            "UPDATE mcp_calls SET state='interrupted' WHERE state IN ('pending','running')",
+            [],
+        )?;
         discovery::migrate(&tx)?;
         artifacts::migrate(&tx)?;
         tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) SELECT id,phase,'Core','interrupted',?1 FROM runs WHERE status IN ('running','paused','cancelling')",[INTERRUPTED])?;
@@ -486,16 +503,32 @@ impl Store {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
+    #[cfg(test)]
     pub fn start(&mut self, job: Job, capacity: bool) -> Result<Started> {
-        self.start_with_session(job, capacity, None, None)
+        self.start_with_session(job, capacity, None, None, Editing::Preserve)
+    }
+
+    pub(crate) fn start_request(
+        &mut self,
+        job: Job,
+        capacity: bool,
+        pins: Option<&crate::worker::providers::Pins>,
+    ) -> Result<Started> {
+        let mode = if job.test.is_some() && !crate::worker::providers::legacy() {
+            Editing::Fresh(pins)
+        } else {
+            Editing::Preserve
+        };
+        self.start_with_session(job, capacity, None, None, mode)
     }
 
     fn start_with_session(
         &mut self,
-        job: Job,
+        mut job: Job,
         capacity: bool,
         session: Option<(i64, Box<crate::engine::Resume>)>,
         link: Option<discovery::Step>,
+        editing: Editing<'_>,
     ) -> Result<Started> {
         ensure!(
             !job.allow_paid || job.team.iter().all(|a| a.fallback_clis.is_empty()),
@@ -545,7 +578,7 @@ impl Store {
                     && job.team.iter().all(|a| a.connection == "cli")),
             "Lead notes require live CLI-only execution"
         );
-        let raw = serde_json::to_string(&job)?;
+        let mut raw = serde_json::to_string(&job)?;
         let existing: Option<(i64, String)> = self
             .0
             .query_row("SELECT id,job FROM runs WHERE key=?1", [&job.key], |r| {
@@ -557,8 +590,18 @@ impl Store {
                 .0
                 .prepare("SELECT 1 FROM events WHERE run_id=?1 AND kind='session_recovered'")?
                 .exists([id])?;
+            let original: Option<String> = self
+                .0
+                .query_row(
+                    "SELECT digest FROM worker_requests WHERE run_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let same =
+                original.map_or_else(|| raw == saved, |digest| workspace::hash(&raw) == digest);
             ensure!(
-                link.is_none() && session.is_none() && !recovered && raw == saved,
+                link.is_none() && session.is_none() && !recovered && same,
                 "Request key already used for different input"
             );
             return Ok(Started::Existing(id));
@@ -586,6 +629,21 @@ impl Store {
             job.rehearsal || job.allow_paid || !job.team.iter().any(|a| a.connection == "api"),
             "Paid API use requires explicit consent on each run"
         );
+        let mut request_digest = None;
+        if let Editing::Fresh(check) = editing {
+            let Some(pins) = check else {
+                return Ok(Started::Probe(job.team));
+            };
+            request_digest = Some(workspace::hash(&raw));
+            job.execution_policy = Some(crate::graph::Policy::fresh(
+                job.execution_policy,
+                &job.team,
+                pins,
+            )?);
+            job.interactive = true;
+            job.coordinated = true;
+            raw = serde_json::to_string(&job)?;
+        }
         let mut handoff = String::new();
         let source = session.as_ref().map(|(id, _)| *id);
         let mut resume = session.map(|(_, resume)| resume);
@@ -632,6 +690,12 @@ impl Store {
         tx.execute("INSERT INTO runs(key,project,job,parent,status,phase) VALUES(?1,?2,?3,?4,'running','think')",
         params![job.key,job.project.to_str(),raw,job.parent]).context("Cannot start another run on this project while one is active")?;
         let id = tx.last_insert_rowid();
+        if let Some(digest) = request_digest {
+            tx.execute(
+                "INSERT INTO worker_requests(run_id,digest) VALUES(?1,?2)",
+                (id, digest),
+            )?;
+        }
         let mode = if job.rehearsal {
             "Local rehearsal. No providers called."
         } else {
@@ -649,8 +713,12 @@ impl Store {
             tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','handoff','Previous activity shared with the new Lead by request.')",[id])?;
         }
         if let Some(source) = source {
+            let mut receipt = json!({"parent":job.parent,"source":source});
+            if let Some(point) = resume.as_ref().and_then(|r| r.rewind.as_ref()) {
+                receipt["wave"] = json!(point);
+            }
             tx.execute("INSERT INTO events(run_id,phase,agent,kind,message) VALUES(?1,'think','Core','session_recovered',?2)",
-                (id,json!({"parent":job.parent,"source":source}).to_string()))?;
+                (id,receipt.to_string()))?;
         }
         if let Some(step) = link {
             step.link(&tx, id)?;

@@ -2,9 +2,11 @@
 
 The [W4 plan](plans/workers/W4-isolation.md) extends [task worktrees](LEAD-WORKTREES.md) and the [W3 patch engine](WORKER-PREVIEW.md#checked-edits). This mode prepares a private directory for each editing task **before** dispatch. Core processes the worker's response as data. The provider still receives a scoped prompt and has no new filesystem or shell permissions.
 
-## Enable explicitly
+## New runs
 
-Choose [isolated.json](examples/coordinate/isolated.json) in a W4-capable Core build. Desktop clients must [negotiate isolated_workspace](WORKER-IPC.md) before offering this option. Existing jobs retain their policies. Avoid opening isolated runs in older clients that cannot decode the workspace value. Use a separate data directory for trials.
+A Core advertising [isolated_default](WORKER-IPC.md) uses W4–W7 for fresh `develop` and `coordinate` jobs. No policy file is needed. Core checks the submitted mode and grants first, including the restriction on shared paths in `develop`. It then builds an interactive coordinated run. The user reviews the task graph, exact CLI pins and limits before any editor runs. No worker can change the source repository.
+
+The following table explains older saved policies and diagnostic behavior. Start a separate test daemon with `OMNI_LEGACY_WORKERS=1` only to reproduce the previous protocol. It does not advertise `isolated_default`. SwiftUI requires the feature when creating an editing run.
 
 | Reviewed workspace | Timing | Input and evidence |
 | --- | --- | --- |
@@ -28,7 +30,7 @@ omni-core task-workspaces "$id"
 omni-core task-diff "$id" "$seq" "$path"
 ```
 
-For the optional [W5 worker protocol](WORKER-PROVIDERS.md), Core mediates requests for source and accepts only a final checked patch with any declared creations. The following W4 response formats apply when `worker_tools` is omitted.
+For the default [W5 worker protocol](WORKER-PROVIDERS.md), Core mediates requests for source and accepts only a final checked patch with any declared creations. The following W4 response formats apply when `worker_tools` is omitted.
 
 ## Data flow and verification
 
@@ -45,4 +47,4 @@ W4 uses the macOS CLI sandbox, Unix file identity and permissions, and `/usr/bin
 
 Successful imports close their temporary directories before merge. Cancellation and ordinary errors drop the owned directories. A hard kill, failed cleanup or renamed directory can leave private source data in temporary storage. There is no automatic age-based deletion or prefix sweep. Treat residue as sensitive. Core never resumes from it. An operator can remove positively identified, abandoned data after its owning service has stopped. The tests confine such cases to disposable fixture roots.
 
-The coordinated path still reads the legacy 32 KiB editor source budget and reconstructs full file outputs for checkpoint, review and delivery. [Preview](WORKER-PREVIEW.md) has separate large-file limits. W4 supplies isolation and checked edits. [W5](plans/workers/W5-providers.md) owns native provider operations, [W6](plans/workers/W6-context.md) owns context selection, and [W7](plans/workers/W7-merge.md) owns large artifacts and durable merge evidence.
+The legacy coordinated path still reads the legacy 32 KiB editor source budget and reconstructs full file outputs for checkpoint, review and delivery. [Preview](WORKER-PREVIEW.md) has separate large-file limits. W4 supplies isolation and checked edits. [W5](plans/workers/W5-providers.md) owns native provider operations, [W6](plans/workers/W6-context.md) owns context selection, and [W7](plans/workers/W7-merge.md) owns large artifacts and durable merge evidence.

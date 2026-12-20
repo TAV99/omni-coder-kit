@@ -11,6 +11,7 @@ struct RunRetryInspector: View {
     @State private var handoff: String?
     @State private var confirmsShare = false
     @State private var confirmsRecover = false
+    @State private var selectedWave: CoreIPC.RecoveryWave?
 
     /// The worker input limit stopped the run: the same input under the same limit would stop again.
     /// A refusal of the reviewed policy (byte limit, worker tools, isolation). Repeating it cannot help,
@@ -57,6 +58,18 @@ struct RunRetryInspector: View {
                     ExecutionUsageSection(model: model, explainsLimit: false, offersNewRun: !limitHit)
                 }
                 if let status = desktop.sessionRecovery {
+                    if status.isAvailable, let waves = status.waves, !waves.isEmpty {
+                        Picker("Điểm khôi phục", selection: $selectedWave) {
+                            Text("Mới nhất").tag(CoreIPC.RecoveryWave?.none)
+                            ForEach(waves, id: \.self) { point in
+                                Text("Lần \(point.attempt) · Wave \(point.wave)").tag(Optional(point))
+                            }
+                        }.onChange(of: status.id) { selectedWave = nil }
+                        if selectedWave != nil {
+                            Text("Chỉ dùng lại kết quả đến hết wave đã chọn. Các tác vụ sau đó sẽ chạy lại.")
+                                .font(.callout).foregroundStyle(Palette.secondaryText)
+                        }
+                    }
                     SessionRecoverySection(status: status, problem: desktop.recoveryProblem,
                                            enabled: workspace != nil && model.canSendCommands,
                                            recover: { confirmsRecover = true },
@@ -130,7 +143,7 @@ struct RunRetryInspector: View {
             }
         }
         .confirmationDialog("Khôi phục phiên này thành một run con?", isPresented: $confirmsRecover) {
-            Button("Khôi phục") { Task { await workspace?.recoverSession() } }
+            Button("Khôi phục") { Task { await workspace?.recoverSession(wave: selectedWave) } }
         } message: {
             Text("Core tạo một run con từ kế hoạch đã lưu, kiểm tra lại đầu vào rồi chạy lại build, test và review. Việc này có thể dùng hạn mức của các CLI đã đăng nhập. Bạn sẽ duyệt kế hoạch của run con từ đầu.")
         }

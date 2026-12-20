@@ -29,7 +29,7 @@ fn expect(f: &Fixture, changes: [(&str, &str, &str); 2]) -> Vec<(String, String)
 
 const SIZES: [usize; 3] = [32769, 200 * 1024, 2 * 1024 * 1024];
 
-fn synthetic(bytes: usize) -> (Fixture, Vec<(String, String)>) {
+fn synthetic(bytes: usize, legacy: bool) -> (Fixture, Vec<(String, String)>) {
     let mut f = Fixture::new();
     for name in ["a", "b"] {
         let mut text = format!(
@@ -50,7 +50,7 @@ fn synthetic(bytes: usize) -> (Fixture, Vec<(String, String)>) {
             ("b.js", "// BASE_B", "module.exports=2;"),
         ],
     );
-    f.launch().unwrap();
+    f.launch_workers(legacy).unwrap();
     (f, expected)
 }
 
@@ -64,7 +64,7 @@ fn policy() -> Value {
 #[test]
 fn worker_large_legacy_refuses_before_dispatch() {
     for n in SIZES {
-        let (f, _) = synthetic(n);
+        let (f, _) = synthetic(n, true);
         let mut job = f.job("baseline", "w5-w7-large");
         let mut legacy = policy();
         legacy.as_object_mut().unwrap().remove("worker_artifacts");
@@ -84,7 +84,7 @@ fn worker_large_legacy_refuses_before_dispatch() {
 #[test]
 fn worker_large_approved_grants() {
     for n in SIZES {
-        let (f, expected) = synthetic(n);
+        let (f, expected) = synthetic(n, true);
         let trial = Trial::begin(&f);
         let mut job = f.job("accept", "w5-w7-large");
         job["execution_policy"] = policy();
@@ -356,7 +356,7 @@ impl Trial {
 
 #[test]
 fn worker_large_quota_restart() {
-    let (mut f, expected) = synthetic(200 * 1024);
+    let (mut f, expected) = synthetic(200 * 1024, true);
     let mut job = f.job("interrupt", "w5-w7-hold w5-replace");
     job["execution_policy"] = policy();
     let trial = Trial::begin(&f);
@@ -406,4 +406,14 @@ fn worker_large_quota_restart() {
     assert_eq!(recovered["reused_tasks"], 2);
     assert_eq!(recovered["by_task"], json!({}));
     trial.finish(f, "quota_restart", &[parent, child], &expected);
+}
+
+#[test]
+fn isolated_default_large_checked_patch_and_exact_export() {
+    let (f, expected) = synthetic(200 * 1024, false);
+    let trial = Trial::begin(&f);
+    let id = f.start(f.job("default", "w5-w7-large"));
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    trial.finish(f, "isolated-default", &[id], &expected);
 }

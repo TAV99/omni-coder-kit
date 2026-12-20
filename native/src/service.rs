@@ -53,6 +53,7 @@ rpc_methods! {
     ExecutionReport => "v1.execution_report",
     ContextBudget => "v1.context_budget", Memory => "v1.memory", SaveNote => "v1.save_note", ForgetNote => "v1.forget_note",
     ProposeReplan => "v1.propose_replan", Replan => "v1.replan", DecideReplan => "v1.decide_replan",
+    McpInventory => "v1.mcp_inventory", McpConfigure => "v1.mcp_configure",
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     WorkerDialogue => "v1.worker_dialogue", WorkerAnswer => "v1.worker_answer",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
@@ -72,7 +73,7 @@ rpc_methods! {
     RecoveryOptions => "v1.recovery_options", Changes => "v1.changes", Diff => "v1.diff",
     DecideCandidate => "v1.decide_candidate",
     GithubStatus => "v1.github_status", GithubTracking => "v1.github_tracking",
-    GitStatus => "v1.git_status", ShipDraft => "v1.ship_draft",
+    GitDelivery => "v1.git_delivery", GitStatus => "v1.git_status", ShipDraft => "v1.ship_draft",
     Ship => "v1.ship", ExportPatch => "v1.export_patch",
     Evidence => "v1.evidence", Patch => "v1.patch", IntegrationStatus => "v1.integration_status",
     Health => "v1.health", Probe => "v1.probe", Stop => "v1.stop",
@@ -117,6 +118,7 @@ struct RunQuery {
 #[serde(deny_unknown_fields)]
 struct Recover {
     id: i64,
+    wave: Option<crate::graph::Wave>,
     key: String,
 }
 
@@ -146,6 +148,7 @@ struct State {
 // The accept loop and health readers must not queue behind a SQLite writer.
 struct Service {
     state: Mutex<State>,
+    delivery: Mutex<()>,
     stopping: AtomicBool,
     // Includes reserved slots for runs retrying a terminal transaction.
     running: AtomicUsize,
@@ -364,6 +367,10 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     );
     match method {
         Method::Stop => {
+            let _idle = shared
+                .delivery
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Finish the local Git confirmation first"))?;
             ensure!(
                 shared.running.load(Ordering::Acquire) == 0,
                 "Wait for active runs or cancel them first"
@@ -597,6 +604,29 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             Ok(view)
         }
         Method::DecideCandidate => state.db.decide(id()?, &params),
+        Method::McpInventory => {
+            let home = state.home.clone();
+            drop(state);
+            crate::gateway::inventory(&home, params)
+        }
+        Method::McpConfigure => {
+            let _single = shared
+                .delivery
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("A local confirmation is pending"))?;
+            let home = state.home.clone();
+            drop(state);
+            crate::gateway::configure(&home, params)
+        }
+        Method::GitDelivery => {
+            let _single = shared
+                .delivery
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Another local Git confirmation is pending"))?;
+            let home = state.home.clone();
+            drop(state);
+            crate::integration::shipping::deliver(&home, from_value(params)?)
+        }
         Method::GitStatus => {
             ensure!(
                 params.as_object().is_some_and(|o| o.len() == 1),
@@ -763,44 +793,75 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         | Method::TeamRoute
         | Method::TeamPropose
         | Method::DesignStartPlan => {
-            let started = if matches!(method, Method::Recover) {
-                let query: Recover = from_value(params)?;
-                let mut recovery = state.db.recovery(query.id)?;
-                drop(state);
-                recovery.preflight();
-                state = shared
-                    .state
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
-                ensure!(
-                    !shared.stopping.load(Ordering::Acquire),
-                    "Service is shutting down"
-                );
-                let capacity = shared.running.load(Ordering::Acquire) < 4
-                    && !shared.restart_required.load(Ordering::Acquire);
-                state.db.recover(recovery, query.key, capacity)?
-            } else {
-                let capacity = shared.running.load(Ordering::Acquire) < 4
-                    && !shared.restart_required.load(Ordering::Acquire);
-                if matches!(method, Method::Start) {
-                    state.db.start(from_value(params)?, capacity)?
-                } else {
-                    match state.db.discovery_action(wire, params, capacity)? {
-                        ResultStep::Start(started) => started,
-                        ResultStep::Receipt(receipt) => return Ok(receipt),
-                        ResultStep::Pending(turn) => return launch_discovery(shared, state, turn),
+            let mut pins = None;
+            let launch = loop {
+                let started = if matches!(method, Method::Recover) {
+                    let query: Recover = from_value(params.clone())?;
+                    let mut recovery = state.db.recovery(query.id)?;
+                    let home = state.home.clone();
+                    drop(state);
+                    recovery.preflight();
+                    if let Some(point) = query.wave {
+                        recovery.rewind(&home, point)?;
                     }
+                    state = shared
+                        .state
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
+                    ensure!(
+                        !shared.stopping.load(Ordering::Acquire),
+                        "Service is shutting down"
+                    );
+                    let capacity = shared.running.load(Ordering::Acquire) < 4
+                        && !shared.restart_required.load(Ordering::Acquire);
+                    state.db.recover(recovery, query.key, capacity)?
+                } else {
+                    let capacity = shared.running.load(Ordering::Acquire) < 4
+                        && !shared.restart_required.load(Ordering::Acquire);
+                    if matches!(method, Method::Start) {
+                        state.db.start_request(
+                            from_value(params.clone())?,
+                            capacity,
+                            pins.as_ref(),
+                        )?
+                    } else {
+                        match state.db.discovery_action(
+                            wire,
+                            params.clone(),
+                            capacity,
+                            pins.as_ref(),
+                        )? {
+                            ResultStep::Start(started) => started,
+                            ResultStep::Receipt(receipt) => return Ok(receipt),
+                            ResultStep::Pending(turn) => {
+                                return launch_discovery(shared, state, turn);
+                            }
+                        }
+                    }
+                };
+                match started {
+                    Started::Probe(team) => {
+                        drop(state);
+                        pins = Some(crate::worker::providers::Pins::probe(&team)?);
+                        state = shared
+                            .state
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
+                        ensure!(
+                            !shared.stopping.load(Ordering::Acquire),
+                            "Service is shutting down"
+                        );
+                    }
+                    Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
+                    Started::New(launch) => break *launch,
                 }
-            };
-            let launch = match started {
-                Started::Existing(id) => return Ok(json!({"id":id,"replayed":true})),
-                Started::New(launch) => *launch,
             };
             let id = launch.id;
             let flag = Arc::new(AtomicBool::new(false));
             let interactive = launch.job.interactive.then(|| {
                 let mut ui = crate::interaction::Interaction::new(launch.job.manual_recovery);
                 ui.run_id = id;
+                ui.checkpoint_home = Some(state.home.clone());
                 ui.questions = launch.job.interactive_questions;
                 ui.worker_questions = launch.job.worker_questions;
                 ui.execution_policy = launch.job.execution_policy.clone();
@@ -928,6 +989,7 @@ pub fn serve(home: &Path) -> Result<()> {
     let listener = UnixListener::bind(&path)
         .context("Could not bind local socket. Choose a shorter OMNI_NATIVE_HOME")?;
     let shared = Arc::new(Service {
+        delivery: Mutex::new(()),
         running: AtomicUsize::new(0),
         stopping: AtomicBool::new(false),
         restart_required: AtomicBool::new(false),

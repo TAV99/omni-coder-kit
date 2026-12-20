@@ -5,9 +5,14 @@ Thank you for trying Omni before release. This beta is for internal testers. Pac
 ## Before you start
 
 - **Mac.** Apple silicon (M1 or later) with a recent macOS. Intel Macs are not supported.
-- **AI CLIs.** At least one of Codex CLI, Claude Code or Antigravity (`agy`), installed and signed in. Omni runs them with your own accounts and quota. Omni does not cap the number of CLI calls in a run, so a run that keeps failing can use a lot of quota. Watch the first runs, and cancel a run that loops.
+- **JavaScript and TypeScript tests.** Use standalone Node 24 on your Terminal PATH. This package includes the TypeScript compiler and Node types.
+- **AI CLIs.** At least one of Codex CLI, Claude Code or Antigravity (`agy`), installed and signed in. Omni runs them with your own accounts and quota. For coordinated runs, set model call and automatic retry limits in the execution policy before planning. Planning counts toward the call limit. A version check does not verify sign-in or remaining quota. Watch the first runs, and cancel a run that loops.
 - **Your data stays local.** Omni keeps runs and conversations in `~/.omni-native` on your Mac, in plain SQLite. Prompts and selected source go to the AI CLIs you choose, under those providers' terms.
 - **Use a project you can restore**, such as a Git repository with no uncommitted work. Omni asks before it writes accepted changes, but this is a beta.
+
+## Check isolated editors
+
+When using worker tools, choose **Kiểm tra phiên bản** before selecting CLI versions. The desktop blocks Claude Code 2.1.347 for isolated editing after two failed trials. Update Claude Code, check again and select the new version. Version 2.1.353 passed the same trial. Existing saved versions stay visible until you change them.
 
 ## Install
 
@@ -21,7 +26,7 @@ You install once by hand. Later versions arrive through the app (see [Update](#u
    ```
 
    The script checks every file in the package against its checksums. It installs the app to `~/Applications/Omni Beta.app`, and Core and the `omni-beta` tool under `~/Library/Application Support/OmniNative`. Then it starts Core with this Terminal's PATH and opens Omni Beta.
-3. **macOS quarantine.** The beta is not signed or notarized by Apple, so macOS marks the download as quarantined and would refuse to open it. The script explains this and asks you to type `yes` before it removes the quarantine from the package folder. Answer `yes` only for a package you downloaded from the link the beta owner gave you.
+3. **macOS quarantine.** Developer ID packages preserve quarantine and require Gatekeeper approval. For an ad-hoc package, macOS may block the download. The script explains this and asks you to type `yes` before it removes the quarantine from the package folder. Answer `yes` only for a package you downloaded from the link the beta owner gave you.
 4. If you already used another Omni build on this Mac, the script stops and explains. Rerun it with `--adopt-existing-store` to let this beta use that data. It takes a verified backup first.
 
 ## Start Omni

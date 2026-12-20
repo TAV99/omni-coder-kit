@@ -2,9 +2,7 @@
 
 How the internal beta is built, published and updated, and how feedback is handled. The tester guide that ships in each package is [beta/README.md](beta/README.md).
 
-**Status 2026-12-19.** The owner has no Apple Developer account and accepts unsigned distribution. Packages are signed ad hoc, and testers consent once, on first install, to remove the download quarantine. Each push to `main` builds and publishes a GitHub prerelease. The app offers it and installs it when the tester agrees.
-- **Tested locally:** the update path end to end in a scratch home (see [Trials](#trials)).
-- **Not yet run:** the GitHub workflow itself, because this branch is not on `main`.
+**Status 2026-12-20.** The internal workflow still uses ad-hoc signing. Developer ID, notarization and Homebrew publication require the release steps below. A new Core needs a reviewed P16 pin rotation before packaging. A scratch-home test on the build Mac does not qualify a second Mac.
 
 ## Flow
 
@@ -37,7 +35,13 @@ A source-built Core differs from the audited binary only through paths and the l
 - `core.unsigned_sha256` (this build);
 - `core.release_pin_sha256` (the audited binary).
 
-Changing Core on `main` without rotating the P16 pins stops the workflow at the builder, by design. One compile-time path remains: the `native/` folder, used to find the TypeScript tools. On a runner it is the runner's checkout. On testers' Macs it does not exist, so runs with TypeScript tests fail there (see [Known limits](#known-limits)).
+Changing Core on `main` without rotating the P16 pins stops the workflow at the builder, by design. The source builder rejects a binary containing the original repo, home or Cargo home path.
+
+### TypeScript portability
+
+Run `bash setup.sh` before building. The package carries the compiler and types from the locked npm install. Only Node 24 on the service PATH is required for these suites. Use the standalone Node distribution tested with the sandbox. The tester does not need npm, the source checkout or a global tsc.
+
+Core loads `tools/node_modules` beside its executable. Cargo builds under `native/target/` can use `native/tools/node_modules`. No search starts in the selected project. Both the packager and Core check [the tool digest](src/typescript.sha256). The input is each regular file under `typescript`, `@types` and `undici-types` in bytewise relative-path order, hashed as path bytes, NUL and the raw SHA-256 of the content. Review the locked packages and update the digest together when upgrading. Core stages a fresh verified copy before invoking tsc under the existing sandbox. The test process has no access to this copy.
 
 ## What a package holds
 
@@ -45,6 +49,7 @@ Changing Core on `main` without rotating the P16 pins stops the workflow at the 
 | --- | --- |
 | `Omni Beta.app` | Release build of the committed desktop app, bundle `dev.omni.native.beta`. It opens with the project picker instead of the sample preview. |
 | `omni-core` | Core, as described above |
+| `tools/node_modules` | Locked TypeScript, Node types and undici-types, installed beside each Core for rollback |
 | `install.sh` | Installs or updates; checks every file, stops an idle Core and backs up the store first |
 | `omni-beta` | Tester commands: start, status, stop, backup, report, rollback, uninstall |
 | `README.md` | Tester guide |
@@ -96,7 +101,19 @@ bash scripts/beta.sh build "$PWD/target/beta-$(date +%Y%m%d)" --sign -
 
 It prints the update record, file count and checksums. `target/` is ignored by Git. To publish by hand instead of through the workflow, build with `--core-from-source` and upload the zip and the `.update.json` (renamed `update.json`) to a prerelease tagged `beta-<build>`.
 
-Signing with a Developer ID and notarizing remain possible later. Pass `--sign "Developer ID Application"`, then notarize with `notarytool`, staple with `stapler`, and run `scripts/beta.sh seal DEST`. The app's update flow is the same.
+### Developer ID and Homebrew release
+
+This is a preparation path. The automatic workflow publishes ad-hoc prereleases. Before switching to Developer ID, stop ad-hoc publication to the same feed. The current updater checks GitHub assets and checksums and does not pin the signing team. Use a trusted release Mac with a Developer ID Application identity and an existing notarytool keychain profile. Never put credentials in the repository.
+
+```sh
+dest="$PWD/target/omni-beta-$(git show -s --format=%ct HEAD)"
+bash scripts/beta.sh build "$dest" --core-from-source --sign "$DEVELOPER_ID_APPLICATION"
+bash scripts/beta.sh notarize "$dest" --keychain-profile "$NOTARY_PROFILE"
+```
+
+The second command submits the whole zip to Apple and waits for acceptance. It staples the app and checks the ticket, signatures and Gatekeeper assessment of both executables before sealing. The standalone Core may need network access for its ticket. Signed installs leave quarantine intact and fail on assessment errors. A manually stapled package can use `bash scripts/beta.sh seal "$dest"` with the same checks.
+
+After approval, publish the sealed zip and update record under the matching release tag. Copy `$dest.rb` to `Casks/omni-beta.rb` in the proposed `TAV99/homebrew-tap`. The [template](beta/omni-beta.rb.in) pins the final zip hash and uses the same unprivileged installer, backup and uninstall commands. Test the tap on a clean Apple silicon Mac before announcing `brew install --cask TAV99/tap/omni-beta`. Check the installed TypeScript fixture and live provider preflight there. Quit the app before `brew uninstall --cask omni-beta`. The store and backups remain.
 
 ## Feedback
 
@@ -111,11 +128,13 @@ It contains no paths, project names, prompts or messages. The tester guide asks 
 ## Checks
 
 ```sh
+export OMNI_TS_TEST_IMAGE="$(cargo test --release --locked --offline --lib --no-run --message-format=json |
+  /usr/bin/python3 -c 'import json,sys; print(next(row["executable"] for row in map(json.loads,sys.stdin) if row.get("executable")))')"
 /usr/bin/python3 -I -B tests/support/beta_checks.py
 cd ../apps/macos/OmniKit && swift test --filter "BetaUpdaterTests|LaunchStartTests"
 ```
 
-**Beta checks** (7, with a stand-in Core and app; the workflow also runs them):
+**Beta checks** use a stand-in Core and app. With `OMNI_TS_TEST_IMAGE` set, they also move the compiled Rust test image into the installed Core folder and run the sandboxed TypeScript fixture with a fresh home. They reject compiler tampering, exercise the Cask template and cover the following cases.
 - install, update with a backup and a Core restart on the saved PATH;
 - report, rollback and uninstall;
 - the app-driven path: `--check` refusing a busy Core, waiting for the app, reopening it, and writing `update-error` after a failure;
@@ -153,8 +172,8 @@ cd ../apps/macos/OmniKit && swift test --filter "BetaUpdaterTests|LaunchStartTes
 ## Known limits
 
 - **Core starts from Terminal** (`omni-beta start`). It does not start at login; updates restart it.
-- **TypeScript test runs fail on testers' Macs.** Core looks for its TypeScript tools at the build-time `native/` path.
+- **TypeScript** needs Node 24 on PATH and a package built after the portability change.
 - **arm64 only**, as for the release pair.
 - **Rollback is reoffered.** After `omni-beta rollback`, the app offers the newer build again at launch.
-- **No progress window.** The update shows no download progress; the package is about 8 MB.
+- **No progress window.** The update shows no download progress.
 - **Saved split state.** A Mac that saved the overflowing Discovery split state with an earlier test build keeps it (see [the desktop handoff](../apps/macos/HANDOFF.md#discovery-page-squeezed-the-sidebar--2026-12-19)). The beta bundle ID is new, so a fresh install starts clean.

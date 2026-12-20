@@ -137,6 +137,7 @@ struct RustWorkerDialogueTests {
         p.currentDirectoryURL = f.home
         p.environment = [
             "HOME": f.home.path,
+            "OMNI_LEGACY_WORKERS": "1", // P15 passive routing contract
             "OMNI_NATIVE_HOME": f.state.path,
             "PATH": f.home.appendingPathComponent(".local/bin").path + ":/usr/bin:/bin",
         ]
@@ -168,6 +169,7 @@ struct RustWorkerDialogueTests {
         #expect(ProviderRegistryText.blockedReason(observedTarget.blocked) != nil)
 
         let f = try P15Fixture()
+        try f.seedCatalog("agy", models: ["alternate"])
         let (service, client) = try await launchWithIsolatedPath(f)
         defer {
             if service.isRunning { kill(service.processIdentifier, SIGTERM) }

@@ -89,6 +89,8 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public var retryPolicyIssues: [String] = []
     /// W7 receipts from `task_completed` and `proposal` events, in event order. Bodies stay in Core.
     public var artifactReceipts: [ArtifactReceiptRow] = []
+    /// Observed waves by completion sequence. A later replan can change the graph's order.
+    public var completionWaves: [Int64: Int]? = nil
     /// Lead P4: live pending worker questions from `v1.snapshot`, private dialogue history from
     /// `v1.worker_dialogue`, and per-request uncertain answer receipts.
     public var workerQuestions: [CoreIPC.WorkerQuestionGroup] = []
@@ -162,6 +164,8 @@ public struct ArtifactReceiptRow: Codable, Equatable, Sendable, Identifiable {
 struct Projection: Sendable {
     var plan: CoreIPC.Gate?
     var receipts: [ArtifactReceiptRow] = []
+    var startedWaves: [String: Int] = [:]
+    var completionWaves: [Int64: Int] = [:]
     var plans: [Int: [CoreIPC.Assignment]] = [:]
     var assessment: CoreIPC.Assessment?
     var assessments: [ReviewNotes] = []
@@ -272,7 +276,15 @@ struct Projection: Sendable {
                 step(.restored)
             case "task_reused":
                 step(.reused, [event.taskID].compactMap(\.self))
+            case "task_started":
+                struct Start: Decodable { let id: String; let wave: Int? }
+                if let start = try? decoder.decode(Start.self, from: bytes) {
+                    startedWaves[start.id] = start.wave
+                }
+            case "task_completed":
+                if let id = event.taskID { completionWaves[event.seq] = startedWaves.removeValue(forKey: id) }
             case "workspace_opened":
+                startedWaves.removeAll()
                 struct Opened: Decodable { let attempt: Int; let restored: [String: Restored]?; struct Restored: Decodable { let executor: String? } }
                 if let opened = try? decoder.decode(Opened.self, from: bytes) {
                     workspaceAttempt = opened.attempt
@@ -515,6 +527,6 @@ struct Projection: Sendable {
                             problem: problem ?? ExecutionText.failure(job.errorCode) ?? job.error, chatOpen: snapshot.chatOpen == true,
                             facts: facts, plan: plan.map(proposal), graph: graph, recovery: recovery, lead: lead,
                             assessments: assessments, validation: validation, telemetry: turns, candidate: candidate,
-                            candidateRejected: rejected || job.status == "rejected")
+                            candidateRejected: rejected || job.status == "rejected", completionWaves: completionWaves)
     }
 }

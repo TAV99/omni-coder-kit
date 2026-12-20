@@ -577,7 +577,7 @@ public actor RustSession: OmniCore {
     /// Recovers the displayed interrupted run into its one child, after an explicit request.
     /// The key is saved before sending and reused after a lost reply; an existing child is opened.
     /// Never falls back to an ordinary retry.
-    public func recoverSession(runID: String) async throws -> String {
+    public func recoverSession(runID: String, wave: CoreIPC.RecoveryWave? = nil) async throws -> String {
         let s = try current(runID)
         guard client.health.supports("v1.recover"), client.health.supports("v1.recovery_status") else {
             throw IPCError.unsupported("v1.recover")
@@ -598,12 +598,15 @@ public actor RustSession: OmniCore {
             emit(.desktop(state: render(), entries: []))
             throw CoreError.invalidState(Self.recoveryReason(status.state))
         }
+        if let wave, status.waves?.contains(wave) != true {
+            throw CoreError.invalidState("Checkpoint đã thay đổi. Hãy đọc lại phiên.")
+        }
         let key = keys.reserve(for: parent)
         recoveryProblem = nil
         let started = generation
         let child: CoreIPC.Started
         do {
-            child = try await client.recover(parent, key: key)
+            child = try await client.recover(parent, key: key, wave: wave)
         } catch IPCError.remote(let code, let message) {
             // Refused: another window may have recovered it already.
             if let id = try? await client.recoveryStatus(parent).recoveredId {

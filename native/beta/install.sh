@@ -21,6 +21,7 @@ state() { [ -f "$STATE_FILE" ] && sed -n "s/^$1=//p" "$STATE_FILE" | head -n 1 |
 file_sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
 manifest() { plutil -extract "$1" raw -o - "$PKG/manifest.json" 2>/dev/null || die "manifest.json lacks $1."; }
 
+require_developer_id=no
 adopt=no
 reinstall=no
 check_only=no
@@ -28,6 +29,7 @@ open_after=no
 app_pid=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        --require-developer-id) require_developer_id=yes ;;
         --adopt-existing-store) adopt=yes ;;
         --reinstall) reinstall=yes ;;
         --check) check_only=yes ;;
@@ -66,7 +68,14 @@ tool() {
 
 echo "Checking the package…"
 (cd "$PKG" && shasum -a 256 -c -s SHA256SUMS) || die "The package is damaged or was changed. Download it again."
-if xattr -p com.apple.quarantine "$PKG/omni-core" > /dev/null 2>&1; then
+if [ "$(manifest signature)" = developer-id ]; then
+    for item in "$PKG/Omni Beta.app" "$PKG/omni-core"; do
+        /usr/bin/codesign --verify --strict "$item" || die "Invalid code signature."
+        /usr/sbin/spctl --assess --type execute "$item" || die "Gatekeeper refused this package."
+    done
+elif [ "$require_developer_id" = yes ]; then
+    die "Homebrew requires the notarized Developer ID package."
+elif xattr -p com.apple.quarantine "$PKG/omni-core" > /dev/null 2>&1; then
     # A browser download. The package is not signed by Apple, so macOS would block Core and the app.
     quarantined="This downloaded package is quarantined. Run install.sh from Terminal."
     [ "$check_only" = no ] || die "$quarantined"
@@ -128,6 +137,15 @@ else
     [ "$(file_sha "$dest/omni-core.partial")" = "$digest" ] || die "Copying Core failed."
     mv "$dest/omni-core.partial" "$dest/omni-core"
 fi
+
+# Keep the toolchain with its Core so rollback also restores the compiler.
+if [ ! -d "$dest/tools" ]; then
+    stage="$(mktemp -d "$dest/tools.XXXXXX")"
+    ditto "$PKG/tools" "$stage"
+    mv "$stage" "$dest/tools"
+fi
+(cd "$dest" && grep '  tools/' "$PKG/SHA256SUMS" | shasum -a 256 -c -s) ||
+    die "The installed TypeScript tools are damaged. Remove $dest/tools and retry."
 
 mkdir -p "$BETA"
 # Every Core this beta installed, so uninstall can remove them all.

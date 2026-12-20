@@ -325,7 +325,7 @@ private final class WindowContinuityFixture: @unchecked Sendable {
         p.executableURL = root.appendingPathComponent("target/debug/omni-core")
         p.arguments = ["serve"]
         p.currentDirectoryURL = home
-        p.environment = ["HOME": home.path, "OMNI_NATIVE_HOME": state.path,
+        p.environment = ["OMNI_LEGACY_WORKERS": "1", "HOME": home.path, "OMNI_NATIVE_HOME": state.path,
                          "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
         try p.run()
         service = p

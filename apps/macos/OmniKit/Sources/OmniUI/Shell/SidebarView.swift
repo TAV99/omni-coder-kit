@@ -25,6 +25,9 @@ struct SidebarView: View {
             Section("Cấu hình") {
                 Label("Đội & preset", systemImage: "person.3").tag(SidebarItem.team)
                 Label("Skills, MCP & plugin", systemImage: "puzzlepiece.extension").tag(SidebarItem.extensions)
+                if workspace?.client.supportsMCPGateway == true {
+                    Label("Công cụ MCP", systemImage: "wrench.and.screwdriver").tag(SidebarItem.tools)
+                }
                 if workspace?.client.supportsMemory == true {
                     Label("Ghi chú dự án", systemImage: "note.text").tag(SidebarItem.memory)
                 }

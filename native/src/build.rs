@@ -98,6 +98,64 @@ fn diagnostic(log: &str, root: &Path, out: &Path) -> Result<String> {
 #[cfg(target_os = "macos")]
 type BuildResult = Result<std::result::Result<PathBuf, String>>;
 
+// Resolve only against the running image. Never search a project's node_modules.
+#[cfg(target_os = "macos")]
+fn tool_source(exe: &Path) -> Result<PathBuf> {
+    let dir = exe.parent().context("Missing Core directory")?;
+    let sibling = dir.join("tools/node_modules");
+    if sibling.exists() {
+        return Ok(sibling);
+    }
+    // Source builds, including Cargo test executables and nested target dirs.
+    for target in dir.ancestors().filter(|p| p.ends_with("target")) {
+        if let Some(root) = target.parent()
+            && root.join("tools/package-lock.json").is_file()
+        {
+            return Ok(root.join("tools/node_modules"));
+        }
+    }
+    anyhow::bail!(
+        "Missing TypeScript tools. Reinstall Omni or run bash setup.sh for a source build."
+    )
+}
+
+// Stage verified bytes in private storage so tsc never sees adjacent unpinned
+// modules and a replacement after verification cannot change the compiler.
+#[cfg(target_os = "macos")]
+fn stage_typescript(source: &Path, tools: &Path) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let mut pending: Vec<PathBuf> =
+        vec!["typescript".into(), "@types".into(), "undici-types".into()];
+    let mut files: Vec<PathBuf> = Vec::new();
+    while let Some(rel) = pending.pop() {
+        let path = source.join(&rel);
+        let kind = path.symlink_metadata()?.file_type();
+        if kind.is_dir() {
+            fs::create_dir_all(tools.join(&rel))?;
+            for child in fs::read_dir(path)? {
+                pending.push(rel.join(child?.file_name()));
+            }
+        } else {
+            ensure!(kind.is_file(), "Invalid TypeScript tool");
+            files.push(rel);
+        }
+    }
+    files.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    let mut digest = Sha256::new();
+    for rel in files {
+        let bytes = fs::read(source.join(&rel))?;
+        digest.update(rel.as_os_str().as_encoded_bytes());
+        digest.update([0]);
+        digest.update(Sha256::digest(&bytes));
+        fs::write(tools.join(rel), bytes)?;
+    }
+    ensure!(
+        format!("{:x}", digest.finalize()) == include_str!("typescript.sha256").trim(),
+        "TypeScript tools do not match the pinned compiler"
+    );
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 fn typescript(
     root: &Path,
@@ -107,10 +165,10 @@ fn typescript(
     cancel: &AtomicBool,
 ) -> BuildResult {
     let node = workspace::executable(false)?;
-    let tools = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tools/node_modules")
-        .canonicalize()
-        .context("Run bash setup.sh to install the pinned TypeScript compiler")?;
+    let scratch = crate::private_scratch()?;
+    let tools = scratch.path().canonicalize()?.join("node_modules");
+    stage_typescript(&tool_source(&std::env::current_exe()?)?, &tools)
+        .context("Reinstall Omni or run bash setup.sh to restore the pinned TypeScript tools")?;
     let mut cmd = sandbox(
         root,
         out,

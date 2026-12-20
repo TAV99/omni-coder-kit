@@ -54,7 +54,7 @@ struct RustSteeringTests {
             let p = Process()
             p.executableURL = root.appendingPathComponent("target/debug/omni-core")
             p.arguments = ["serve"]
-            p.environment = ["HOME": tmp.path, "OMNI_NATIVE_HOME": home.path,
+            p.environment = ["OMNI_LEGACY_WORKERS": "1", "HOME": tmp.path, "OMNI_NATIVE_HOME": home.path,
                              "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
             try p.run()
             service = p

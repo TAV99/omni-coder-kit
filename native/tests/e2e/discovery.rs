@@ -996,3 +996,91 @@ fn discovery_lost_start_receipt_replays_one_link_after_restart() {
     assert_eq!(f.launches(".codex"), lead_calls);
     assert_eq!(f.launches(".claude") + f.launches(".gemini"), 0);
 }
+
+#[test]
+fn isolated_default_discovery_freezes_pins_before_plan() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    let t = open(&f);
+    let proposal = approve(&f, t);
+    f.rpc("team_propose", proposal.clone());
+    let p = read(&f, t);
+    let preview = &p["assembly"];
+    let policy = &preview["execution_policy"];
+    assert_eq!(policy["worker_artifacts"], true);
+    assert_eq!(policy["workspace"], "isolated");
+    assert_eq!(policy["worker_tools"]["versions"]["claude"], "offline 1.0");
+    assert_eq!(f.rpc("team_propose", proposal)["replayed"], true);
+    let start = json!({"thread":t,"key":"launch","version":4,"digest":preview["digest"]});
+    let version = f.home.join(".claude/omni-check");
+    std::fs::write(&version, "v2").unwrap();
+    assert!(f.try_rpc("design_start_plan", start.clone()).is_err());
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+    std::fs::remove_file(version).unwrap();
+    let id = f.rpc("design_start_plan", start)["id"].as_i64().unwrap();
+    assert_eq!(f.gate(id, "plan")["execution_policy"], *policy);
+    f.cancel(id);
+    assert_eq!(f.changed_projects(), 0);
+}
+
+#[test]
+fn isolated_default_discovery_to_local_delivery_review() {
+    let mut f = Fixture::new();
+    let home = f.home.clone();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("/usr/bin/git")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .current_dir(home.join("project"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim_end()
+            .to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "a.js", "b.js", "test.js"]);
+    git(&["config", "--local", "user.name", "Test"]);
+    git(&["config", "--local", "user.email", "test@example.invalid"]);
+    git(&["commit", "-qm", "fixture"]);
+    f.launch_workers(false).unwrap();
+    let head = git(&["rev-parse", "HEAD"]);
+    let before = git(&["status", "--porcelain"]);
+    let t = open(&f);
+    approve(&f, t);
+    f.rpc("design_edit",json!({"thread":t,"version":3,"key":"edit","design":{"goal":"w5-claude","approach":"Two modules","acceptance":"Sum is 3"}}));
+    let digest = read(&f, t)["design"]["digest"].clone();
+    f.rpc(
+        "design_decide",
+        json!({"thread":t,"version":4,"key":"accept","digest":digest,"decision":"approve"}),
+    );
+    f.rpc("team_propose",json!({"thread":t,"version":5,"key":"pair","preset":"Pool","test":"test.js","workers":["Backend","Frontend"]}));
+    let digest = read(&f, t)["assembly"]["digest"].clone();
+    let id = f.rpc(
+        "design_start_plan",
+        json!({"thread":t,"version":6,"key":"start","digest":digest}),
+    )["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    let changes = f.get("changes", id);
+    f.rpc(
+        "decide_candidate",
+        json!({"id":id,"digest":changes["digest"],"accept":true}),
+    );
+    let ready = f.get("git_status", id);
+    assert_eq!(ready["state"], "ready", "{ready}");
+    assert_eq!(ready["head"], head);
+    assert_eq!(ready["digest"], changes["digest"]);
+    assert!(ready["tested_digest"].is_string());
+    assert!(ready["project"].is_string());
+    assert_eq!(git(&["status", "--porcelain"]), before);
+    assert_eq!(git(&["branch", "--list"]), "* main");
+}

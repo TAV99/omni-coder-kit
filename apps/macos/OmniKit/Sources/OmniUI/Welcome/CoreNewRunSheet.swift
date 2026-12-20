@@ -110,7 +110,9 @@ struct CoreNewRunSheet: View {
 
     /// The connection accepts the chosen policy for this team, pins and advertised bounds included.
     private var policyAccepted: Bool {
-        guard let draft, draft.mode == .coordinate, let policy = draft.executionPolicy else { return true }
+        guard let draft, draft.mode.needsTest else { return true }
+        guard workspace.session.workerSupport.isolatedDefault else { return false }
+        guard draft.mode == .coordinate, let policy = draft.executionPolicy else { return true }
         return workspace.session.workerSupport.issues(policy, team: draft.team).isEmpty
     }
 
@@ -181,7 +183,7 @@ struct CoreNewRunSheet: View {
                 Toggle("Khôi phục thủ công (bạn chọn worker khi một tác vụ lỗi)", isOn: binding(shown, \.manualRecovery))
             }
         }
-        if workspace.session.supportsExecutionPolicy {
+        if draft?.mode.needsTest == true {
             ExecutionPolicySection(policy: binding(shown, \.executionPolicy), mode: draft?.mode ?? .rehearse,
                                    providers: Runtime.allCases.filter { p in shown.team.contains { $0.role == .worker && $0.provider == p } },
                                    support: workspace.session.workerSupport, team: shown.team, workspace: workspace)

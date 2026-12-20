@@ -435,6 +435,37 @@ impl Pool {
         })
     }
 
+    /// An explicit choice or local route needs the Lead, reviewer and selected workers.
+    /// Before a Lead turn any member of the pool can still be selected.
+    fn prepare(
+        &mut self,
+        selected: Option<&[String]>,
+        pins: Option<&crate::worker::providers::Pins>,
+    ) -> Result<Option<ResultStep>> {
+        if crate::worker::providers::legacy() {
+            return Ok(None);
+        }
+        let members = self
+            .team
+            .iter()
+            .filter(|a| a.role != "worker" || selected.is_none_or(|names| names.contains(&a.name)))
+            .cloned()
+            .collect::<Vec<_>>();
+        ensure!(
+            members.iter().any(|a| a.permission == "edit"),
+            "Select at least one editor"
+        );
+        let Some(pins) = pins else {
+            return Ok(Some(ResultStep::Start(Started::Probe(members))));
+        };
+        self.execution_policy = Some(crate::graph::Policy::fresh(
+            self.execution_policy.take(),
+            &members,
+            pins,
+        )?);
+        Ok(None)
+    }
+
     fn prompt(&self, t: &Thread) -> String {
         let profiles = self.team.iter().filter(|a| a.role == "worker").map(|a| {
             json!({
@@ -552,6 +583,7 @@ impl Store {
         wire: &str,
         mut input: Value,
         capacity: bool,
+        pins: Option<&crate::worker::providers::Pins>,
     ) -> Result<ResultStep> {
         let op = wire.strip_prefix("v1.").context("Expected v1")?;
         let request_hash = digest(&(op, &input))?;
@@ -708,8 +740,12 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                 execution_policy,
             } => {
                 ensure!(s.run_id.is_none(), "Already linked to a run");
-                let pool = Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
+                let mut pool =
+                    Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
                 let choice = self.route(&t, &pool, routing)?;
+                if let Some(step) = pool.prepare(Some(&choice.workers), pins)? {
+                    return Ok(step);
+                }
                 t.snapshot.assembly = Some(pool.resolve(&t, next, choice)?);
                 return self.record_step(&step, &t.snapshot, &json!(t.snapshot.assembly));
             }
@@ -721,7 +757,11 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                 execution_policy,
             } => {
                 ensure!(s.run_id.is_none(), "Already linked to a run");
-                let pool = Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
+                let mut pool =
+                    Pool::load(self, &t, preset, test, worker_questions, execution_policy)?;
+                if let Some(step) = pool.prepare(workers.as_deref(), pins)? {
+                    return Ok(step);
+                }
                 if let Some(workers) = workers {
                     let preview = pool.resolve(
                         &t,
@@ -748,6 +788,17 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                     a.digest == expected && digest(&self.team(&a.preset)?)? == a.preset_digest,
                     "Preview or preset changed. Review the team again"
                 );
+                if !crate::worker::providers::legacy() {
+                    let Some(pins) = pins else {
+                        return Ok(ResultStep::Start(Started::Probe(a.team.clone())));
+                    };
+                    let checked =
+                        crate::graph::Policy::fresh(a.execution_policy.clone(), &a.team, pins)?;
+                    ensure!(
+                        a.execution_policy.as_ref() == Some(&checked),
+                        "Review the team again with isolated editors"
+                    );
+                }
                 let job = Job {
                     key: format!("discovery-{}", hash(format!("{id}:{}", step.key_hash))),
                     project: t.project.into(),
@@ -773,6 +824,7 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
                     capacity,
                     None,
                     Some(step),
+                    super::Editing::Preserve,
                 )?));
             }
         };

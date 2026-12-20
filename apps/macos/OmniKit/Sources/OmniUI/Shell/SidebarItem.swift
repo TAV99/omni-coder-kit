@@ -7,5 +7,6 @@ public enum SidebarItem: Hashable, Sendable {
     case extensions
     /// P14: reviewed notes of the open project.
     case memory
+    case tools
     case providers
 }

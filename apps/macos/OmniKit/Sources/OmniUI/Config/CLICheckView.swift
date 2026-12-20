@@ -159,7 +159,17 @@ struct CLICheckView: View {
                     Image(systemName: CLICheckText.icon(row.state)).foregroundStyle(CLICheckText.tone(row.state).mark)
                 }
             }
-            if row.state != .notInstalled, !row.workerPinEligible {
+            if let path = row.executable {
+                Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+            }
+            if let run = workspace.reportsRun, String(run) == workspace.model.run?.id,
+               let report = workspace.reports?[row.provider], let count = report.observations {
+                Text("Run #\(run) · \(count) lượt gọi · \(report.quota == "exhausted" ? "đã hết hạn mức" : "chưa rõ hạn mức còn lại")")
+                    .font(.callout).foregroundStyle(Palette.secondaryText)
+            }
+            if let issue = row.editorIssue {
+                Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.attention.text)
+            } else if row.state != .notInstalled, !row.workerPinEligible {
                 Text("Phiên bản chưa được chứng nhận cho worker.")
                     .font(.callout).foregroundStyle(Palette.secondaryText)
             }

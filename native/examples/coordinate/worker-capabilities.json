@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "features": ["isolated_workspace", "worker_tools", "context_compaction", "worker_artifacts"],
+  "features": ["isolated_workspace", "worker_tools", "context_compaction", "worker_artifacts", "isolated_default"],
   "providers": ["codex", "claude", "agy"],
   "limits": {
     "min_calls": 2,

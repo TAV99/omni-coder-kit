@@ -9,7 +9,7 @@ import Testing
 @MainActor
 @Suite struct WorkerPolicyPresentationTests {
     private func support(_ capabilities: Bool = true) throws -> WorkerSupport {
-        let caps = capabilities ? #","worker_capabilities":{"version":1,"features":["isolated_workspace","worker_tools","context_compaction","worker_artifacts"],"providers":["codex","claude","agy"],"limits":{"min_calls":2,"max_calls":8,"min_timeout_seconds":1,"max_timeout_seconds":180,"max_version_bytes":64,"min_worker_bytes":1024,"max_worker_bytes":262144,"default_editor_bytes":32768,"artifact_file_bytes":4194304,"artifact_total_bytes":16777216,"max_event_bytes":65536,"max_review_bytes":196608,"max_reply_bytes":4194304}}"# : ""
+        let caps = capabilities ? #","worker_capabilities":{"version":1,"features":["isolated_workspace","worker_tools","context_compaction","worker_artifacts","isolated_default"],"providers":["codex","claude","agy"],"limits":{"min_calls":2,"max_calls":8,"min_timeout_seconds":1,"max_timeout_seconds":180,"max_version_bytes":64,"min_worker_bytes":1024,"max_worker_bytes":262144,"default_editor_bytes":32768,"artifact_file_bytes":4194304,"artifact_total_bytes":16777216,"max_event_bytes":65536,"max_review_bytes":196608,"max_reply_bytes":4194304}}"# : ""
         let json = #"{"protocol":1,"pid":1,"running":0,"version":"0.1.0","methods":["v1.execution_report","v1.task_workspaces","v1.task_diff","v1.probe"]\#(caps)}"#
         return WorkerSupport(health: try RPC.decoder().decode(CoreIPC.Health.self, from: Data(json.utf8)))
     }
@@ -53,6 +53,16 @@ import Testing
         #expect(ExecutionPolicySection.pinStatus(saved: nil, row: short, checked: true, confirmed: false).contains("không ghim được"))
         #expect(ExecutionPolicySection.pinStatus(saved: nil, row: missing, checked: true, confirmed: false).contains("No CLI"))
         #expect(ExecutionPolicySection.pinStatus(saved: nil, row: nil, checked: false, confirmed: false) == "Chưa kiểm tra phiên bản")
+    }
+
+    @Test func regressedEditorShowsRecoveryAndPreservesSavedVersion() {
+        let row = WorkerPinCheck.Row(provider: .claude, display: "2.1.347 (Claude Code)", detail: "ok",
+                                     available: true, pin: nil)
+        for saved in [nil, "2.1.353 (Claude Code)"] {
+            let text = ExecutionPolicySection.pinStatus(saved: saved, row: row, checked: true, confirmed: false)
+            #expect(text.contains("2.1.347") && text.contains("cập nhật CLI"))
+            if let saved { #expect(text.contains("Đã ghim “\(saved)”")) }
+        }
     }
 
     @Test func editorFitsTheNarrowDetailColumn() throws {

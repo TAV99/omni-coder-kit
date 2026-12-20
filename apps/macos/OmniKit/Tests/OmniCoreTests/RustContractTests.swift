@@ -54,7 +54,7 @@ struct RustContractTests {
         let process = Process()
         process.executableURL = root.appendingPathComponent("target/debug/omni-core")
         process.arguments = ["serve"]
-        process.environment = ["HOME": tmp.path, "OMNI_NATIVE_HOME": home.path,
+        process.environment = ["HOME": tmp.path, "OMNI_NATIVE_HOME": home.path, "OMNI_LEGACY_WORKERS": "1",
                                "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
         try process.run()
         defer { await process.stop() }
@@ -142,7 +142,10 @@ struct RustContractTests {
         #expect(try await reconnect.events(after: saved, through: snapshot).isEmpty)
         let desktop = try RustSession(client: client, project: project, preset: "Team", team: roster,
                                       mode: .coordinate(test: "test.js"), manualRecovery: true)
-        let runID = try await desktop.createRun(goal: "manual-check", presetID: "Team", mode: .real)
+        var manualDraft = RunDraft(goal: "manual-check", preset: "Team", team: roster, mode: .coordinate,
+                                   test: "test.js", manualRecovery: true)
+        manualDraft.executionPolicy = .init(workspace: .gitWorktree)
+        let runID = try await desktop.createRun(manualDraft)
         let numericID = try #require(Int64(runID))
         func wait(_ kind: String) async throws -> CoreIPC.Snapshot {
             let until = ContinuousClock.now + .seconds(15)
@@ -188,7 +191,15 @@ struct RustContractTests {
         await #expect(throws: (any Error).self) {
             try await desktop.correct(runID: runID, version: correction.version, taskID: "b", findingIDs: ["F9"], note: "")
         }
-        try await desktop.correct(runID: runID, version: correction.version, taskID: "b", findingIDs: ["F1"], note: "Please verify")
+        let workspaces = try await desktop.taskWorkspaces(runID: runID)
+        let turn = try #require(workspaces.items.last { $0.taskId == "b" })
+        #expect(store.desktop?.completionWaves?[turn.seq] != nil)
+        let diff = try await desktop.taskDiff(runID: runID, seq: turn.seq, path: "b.js")
+        try #require(diff.diff.contains("+module.exports=2;"))
+        // The offline Lead and reviewer require this exact phrase, present only in the chip.
+        let chip = InlineFeedback(seq: turn.seq, path: diff.path, side: .new, line: 1, comment: "Please verify")
+        let note = try InlineFeedback.note("", comments: [chip])
+        try await desktop.correct(runID: runID, version: correction.version, taskID: "b", findingIDs: ["F1"], note: note)
         let reviewed = try await wait("awaiting_human")
         if let event = await stream.next() { store.apply(event) }
         #expect(store.desktop?.run.stage == .accept)

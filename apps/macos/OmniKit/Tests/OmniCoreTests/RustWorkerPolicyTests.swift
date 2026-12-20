@@ -20,7 +20,7 @@ struct RustWorkerPolicyTests {
 
     @Test func healthIsPassiveAndPinsComeOnlyFromAnExplicitCheck() async throws {
         let f = try P15Fixture()
-        let client = try await f.launch()
+        let client = try await f.launch(legacy: false)
         let published = try WorkerFixtures.decode(CoreIPC.WorkerCapabilities.self, try WorkerFixtures.object("worker-capabilities.json"))
         #expect(client.health.workerCapabilities == published)
         #expect(!client.health.workerCapabilitiesMalformed)
@@ -34,7 +34,7 @@ struct RustWorkerPolicyTests {
         #expect(check.rows.allSatisfy { $0.detail.contains("unchecked") }, "a version match says nothing about sign-in or quota")
         // A new connection gets fresh support and does not inherit the check.
         await f.interrupt()
-        let again = try await f.launch()
+        let again = try await f.launch(legacy: false)
         #expect(!check.isCurrent(for: again.health))
         #expect(again.workerSupport == support)
         await f.stop()

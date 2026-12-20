@@ -296,6 +296,7 @@ struct RustDesignReviewTests {
 
         // 1. Preset change during Lead recommendation (`slow-discovery` on Backend model).
         var slowTeam = f.team
+        try f.seedCatalog("claude", models: ["slow-discovery", "claude-sonnet-4-6"])
         slowTeam[1].model = "slow-discovery"
         try await client.saveTeam("Pool", team: slowTeam)
 

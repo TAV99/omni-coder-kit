@@ -1,6 +1,6 @@
 # Finding code and documentation with Graphify
 
-This guide applies to development of omni-coder-kit itself. Read [the project handoff](docs/HANDOFF-P7.md) first. On the combined branch also read `native/HANDOFF.md`. On the UI branch read `apps/macos/HANDOFF.md`. Work from the repository root of the intended branch. Keep each worktree's graph, Python environment and cache separate.
+This guide applies to development of omni-coder-kit itself. Start with [product direction](native/PRODUCT.md), the [Core handoff](native/HANDOFF.md) and the [desktop handoff](apps/macos/HANDOFF.md). For legacy squad work, see the [P7 handoff](docs/HANDOFF-P7.md). Run commands in the intended worktree and keep its graph, Python environment and cache local.
 
 ## Agent workflow
 

@@ -8,8 +8,10 @@ struct CoreCorrectionInspector: View {
     let task: SquadTask
     @State private var selected: Set<String> = []
     @State private var note = ""
+    @State private var comments: [InlineFeedback] = []
 
     var body: some View {
+        let payload = try? InlineFeedback.note(note, comments: comments)
         let desktop = model.desktop
         let gate = desktop?.gate
         let findings = desktop?.correctableFindings(for: task.id) ?? []
@@ -44,10 +46,31 @@ struct CoreCorrectionInspector: View {
                 }
             }
             VStack(alignment: .leading, spacing: Metrics.xs) {
+                if desktop?.canReadTaskWorkspaces == true {
+                    ReviewDiffButton(model: model, taskID: task.id, comments: $comments)
+                }
+                ForEach(comments.indices, id: \.self) { index in
+                    let chip = comments[index]
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading) {
+                            Text("#\(chip.seq) · \(chip.path):\(chip.line) (\(chip.side == .old ? "cũ" : "mới"))")
+                                .font(.caption.monospaced())
+                            Text(verbatim: chip.comment)
+                        }
+                        Spacer()
+                        Button("Bỏ nhận xét", systemImage: "xmark.circle") { comments.remove(at: index) }
+                            .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    }
+                    .padding(Metrics.sm).background(.quaternary, in: .rect(cornerRadius: Metrics.rowRadius))
+                }
                 Text("Lời dặn thêm").bold()
                 TextField("Không bắt buộc", text: $note, axis: .vertical)
                     .lineLimit(2...5)
                     .textFieldStyle(.roundedBorder)
+                if let payload, payload.utf8.count > 2048 {
+                    Text("Yêu cầu dài \(payload.utf8.count)/2048 byte. Hãy rút gọn lời dặn hoặc bỏ bớt nhận xét.")
+                        .font(.callout).foregroundStyle(Tone.error.text)
+                }
             }
             if let gate {
                 Label("Lần sửa \(gate.version) trên \(validation.correctionLimit). Sau đó Core build, chạy test và review lại; bằng chứng cũ bị bỏ.",
@@ -63,17 +86,18 @@ struct CoreCorrectionInspector: View {
             Button("Gửi yêu cầu sửa") {
                 guard let version = gate?.version else { return }
                 let ids = findings.map(\.id).filter(selected.contains)
-                let text = note
+                guard let text = payload else { return }
                 Task { await model.correct(version: version, taskID: task.id, findingIDs: ids, note: text) }
             }
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(selected.isEmpty || note.utf8.count > 2048 || !model.canSendCommands)
+            .disabled(selected.isEmpty || (payload?.utf8.count ?? Int.max) > 2048 || !model.canSendCommands)
         }
         // A new gate or another task starts a fresh selection limited to this task's findings.
-        .onChange(of: [task.id] + findings.map(\.id) + [String(gate?.version ?? 0)], initial: true) {
+        .onChange(of: [model.run?.id ?? "", task.id] + findings.map(\.id) + [String(gate?.version ?? 0)], initial: true) {
             selected = Set(findings.filter { $0.severity == "must_fix" }.map(\.id))
             note = ""
+            comments = []
         }
     }
 }

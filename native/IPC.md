@@ -12,6 +12,10 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 - New fields and event kinds are additive. Ignore unknown result fields, preserve unfamiliar phase/status strings and display unknown event kinds without inferring success. Breaking changes require a new protocol major and method prefix.
 - Only Core and the local human integration CLI open SQLite. Detaching a client does not stop a run. The desktop client exposes CLI-only submissions and no remote service shutdown, integration or publishing operation.
 
+### Fresh editing on Phase A Core
+
+Negotiate `isolated_default` and the [worker capabilities](WORKER-IPC.md) before creating an editing run. Core normalizes fresh develop and coordinate requests to interactive isolated task editing with checked patches and private artifacts. A fresh preflight checks selected CLI availability and sign-in and pins eligible editor versions before planning. Scope grants remain mandatory. Historical policy defaults below describe older services and archived jobs.
+
 ### Lead conversation before a run
 
 [Lead Discovery, Design Review and Dynamic Team Assembly](LEAD-DISCOVERY.md#wire-contract) are additive on `codex/lead-design`. Negotiate `v1.discovery_open`, `v1.discovery_list`, `v1.discovery_read`, `v1.discovery_send`, `v1.discovery_cancel`, `v1.design_propose`, `v1.design_edit`, `v1.design_decide`, `v1.team_propose` and `v1.design_start_plan`. A discovery thread ID and a run ID belong to separate namespaces. Only the last command creates a run. Its receipt has the existing start shape. Approving the displayed plan remains a separate run decision.
@@ -30,7 +34,7 @@ The [P15A scenario observations](P15.md#scenario-observations-for-p15b) describe
 
 [W7 private artifacts](WORKER-ARTIFACTS.md) add optional boolean `execution_policy.worker_artifacts`. Send true only with the `worker_artifacts` feature and a valid `worker_tools` policy. Omitted or false keeps the inline journal format. The private BLOB stays in Core. Use a compatible build to reopen opted-in state.
 
-[W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The existing methods and defaults are unchanged. Require the `isolated_workspace` feature and both task workspace methods before enabling this option.
+[W4 isolated execution](WORKER-ISOLATION.md) adds the opt-in policy value `workspace: "isolated"` with required `worker_context: "task"` on a W4-capable Core. Only isolated task workspace items include `isolation_digest`, a SHA-256 binding to the current run and attempt. The original method shapes remain available. Require the `isolated_workspace` feature and both task workspace methods before enabling this option.
 
 [Task worktrees](LEAD-WORKTREES.md#read-contract-and-desktop-handoff) add `v1.task_workspaces` with `{id}` and `v1.task_diff` with `{id, seq, path}`. Check both methods before sending `execution_policy.workspace` set to `git_worktree`. Only the diff response includes source. Each sequence refers to one completed submission before shared-file resolution. The default `snapshot` workspace leaves existing policies and events unchanged.
 
@@ -130,6 +134,8 @@ The table omits the wire prefix `v1.`. A question mark denotes an optional param
 | pause, resume, cancel | id | id and current requested status. Cancellation is asynchronous |
 | handoff | id | Text excerpt from the last 12 eligible events excluding chat, internal checkpoints and task completions, up to 380 characters per message, bounded to 8 KiB |
 | stop | {} | stopping flag. Refused during active work |
+| mcp_inventory | project | [Phase C](#phase-c-project-mcp-gateway) project servers, found declarations and the run limit |
+| mcp_configure | project, action, id?, pin?, role?, operation?, enabled?, key?, value?, limit? | `{"ok":true}` after any required macOS confirmation |
 
 ## Reconnecting and polling
 
@@ -311,6 +317,7 @@ A failed CLI call can advance to the next listed provider for quota, timeout, au
 Both methods run outside the service lock. They start CLIs only through the provider owner and sandbox, with fixed arguments and no caller text. Neither runs a model turn, and neither stores raw CLI output.
 
 - `v1.cli_status {refresh}`:
+  - Rows may include `executable` and `editor_issue`. Display the resolved path and editor eligibility separately from sign-in. Cached information cannot authorize a run. Unknown sign-in remains unverified.
   - With `refresh: false` (the default), it returns the last saved check without running anything.
   - With `refresh: true`, it checks codex, claude and agy in parallel. Each check is a 4 s version probe, then a 10 s sign-in command:
     - `codex login status`;
@@ -401,13 +408,15 @@ Only pending_decision and ready include test, file_count, tested_digest and dige
 
 ## P3 local Git and draft handoff
 
-Negotiate `v1.git_status` and `v1.ship_draft` independently. Both are read-only. There is no RPC for creating a branch, committing, confirming terminal consent, opening a PR or releasing. [P3 terminal instructions](P3.md) describe the separate local operation.
+Negotiate `v1.git_status` and `v1.ship_draft` independently. Both are read-only. Negotiate `v1.git_delivery` separately. The socket cannot supply consent, integrate a checkout, open a PR or publish a release. [P3 terminal instructions](P3.md) describe the separate local operation.
 
 ### Git readiness
 
+`v1.git_delivery` accepts exactly `id`, `project`, `head`, `branch`, `digest` and `tested_digest` from the displayed ready status. Core checks all six before and after its macOS dialog. Only one dialog may be pending. Cancellation or timeout returns the run ID and `created: false`. Success returns the ID, `created: true`, branch and commit. Refresh status after any outcome including a lost response. Never replay automatically.
+
 Call `v1.git_status` with only `{"id":3}`. Core loads candidate evidence and any Git receipt in one SQLite snapshot, then releases the service lock before invoking local Git. The result is a point-in-time observation. Refresh on demand, after returning from the terminal and after reconnecting. A ref can move without producing a Core event.
 
-The result includes id, persisted run status, state and can_commit. Only ready sets can_commit true. This means the terminal operation can be offered. It grants no permission to perform the operation. Use v1.ship separately for export. Optional fields include digest, tested_digest, test, file_count, head, branch, base_head, commit and recovered. The current head and the recorded parent base_head can differ.
+The result includes id, persisted run status, state and can_commit. Only ready sets can_commit true. This enables terminal delivery. Native delivery also requires the optional canonical `project` path, omitted for unsafe dialog text or paths over 512 bytes. It grants no permission to perform the operation. Use v1.ship separately for export. Optional fields include digest, tested_digest, test, file_count, head, branch, base_head, commit and recovered. The current head and the recorded parent base_head can differ.
 
 | state | Interpretation |
 | --- | --- |
@@ -519,7 +528,9 @@ A parent's event cursor covers its own journal. Creating a child can change `v1.
 
 The nullable pending_gate names the last unanswered gate when available. It grants no action. The sorted checkpoint_tasks array contains candidate task IDs or independent worker names. The child reports actual reuse through task_reused or proposal_reused. Display unknown states as unavailable.
 
-`v1.recover` accepts only `{"id":17,"key":"recover-17-once"}`. It creates one child using the frozen job, records the parent and recovery reference atomically and returns `{"id":18,"replayed":false}`. A repeat with the same parent and key returns that child with replayed true even after restart. Another recovery key for that parent fails. Keys cannot alias ordinary start requests. Capacity and the single active run per project still apply.
+For an eligible interrupted isolated run, optional `waves` in recovery status lists verified points with `attempt`, `wave` and `digest`. Pass one complete point as optional `wave` in the recovery request. Core rechecks the private ref, plan, inputs and dependency-closed task outputs. A stale or inconsistent selection fails. Recovery reuses only the selected prefix in a child. No project ref or checkout is reset.
+
+Without a wave selection, `v1.recover` accepts `{"id":17,"key":"recover-17-once"}`. It creates one child using the frozen job, records the parent and recovery reference atomically and returns `{"id":18,"replayed":false}`. A repeat with the same parent and key returns that child with replayed true even after restart. Another recovery key for that parent fails. Keys cannot alias ordinary start requests. Capacity and the single active run per project still apply.
 
 Start the child cursor from its own snapshot. Interactive children require fresh plan approval beginning at version 1. Do not replay parent messages, turn IDs, gate versions or approval actions. Provider observations, tests, reviewer verdicts and human decisions are per run. The filtered timeline exposes session_recovered with parent and source IDs and proposal_reused with the agent name. The internal session_plan event contains task text and a fingerprint. Keep it out of ordinary logs. See [P6](P6.md) for the terminal flow and SwiftUI prompt.
 
@@ -862,3 +873,28 @@ An example response for a CLI with plain text input follows.
 ```
 
 Section counts are UTF-8 bytes. The first five sum to prompt_bytes. Adding transport gives serialized_bytes. The estimate rounds prompt bytes divided by four up to an integer. It is approximate and carries no provider billing or remaining quota guarantee. After mandatory input, Core tries complete notes in selection order, then the newest contiguous suffix of up to 12 completed advisory exchanges within 32 KiB of encoded P7 history. Omissions carry a note_id or message_id with reason `byte_limit`, `history_bytes`, `pair_limit` or `selection_unavailable`. The first chat attempt supplies `lead_delivered.context_message_ids`. The conversation projection updates it to reflect any later fallback attempt.
+
+## Phase C project MCP gateway
+
+Negotiate both `v1.mcp_inventory` and `v1.mcp_configure` before showing MCP settings. Behaviour and acceptance are in [PHASE-C.md](PHASE-C.md).
+
+`v1.mcp_inventory` takes a canonical absolute project path. It returns `servers` (the project registry), `found` (passive declarations not yet imported) and `limit` (1 to 3, default 3). A server has id, name, origin, command, args, url, env and headers (names only), pin (the current revision), enabled, tools, roles, grants and `standing_eligible`. A tool has name, description, input_schema and read_only. A grant has role and operation.
+
+`v1.mcp_configure` rejects unknown fields and never echoes a decoding error. Actions are:
+
+| Action | Needs | Effect |
+| --- | --- | --- |
+| import | id, pin of a found entry | Copies the reviewed definition, disabled |
+| add | value: one `mcpServers` JSON entry | Same as import for a manual definition |
+| refresh | id, pin | Lists tools again. Changed tools clear all grants |
+| enable | id, pin, enabled | Turning off also clears grants |
+| role | id, pin, role, enabled | Turning off also clears that role's grants |
+| grant | id, pin, role, operation, enabled | Standing grant for one read-only tool on an eligible server |
+| secret | id, pin, key, value | Stores a declared header or variable in the Keychain |
+| authorize | id, pin | OAuth for a remote server |
+| limit | limit | Calls per run, 1 to 3 |
+| remove | id, pin | Removes the server and its Keychain items |
+
+Enabling anything, refresh, secret, authorize and limit require the Core-owned macOS confirmation. Secret, authorize and remove first disable the server and clear its grants. Every change rotates the pin, so a request with an old id or pin fails with "MCP configuration changed. Refresh Tools".
+
+During a run, a model asks for a call by returning only `{"mcp_request":{"server":"id","operation":"name","arguments":{}}}`. Core answers in the next prompt with `{"state":"ok","untrusted":"...","truncated":false}`, `{"state":"declined"}` or `{"state":"failed"}`. Requests over the limit, for another role or for an unknown tool end the turn with an error.

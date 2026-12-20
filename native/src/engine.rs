@@ -236,6 +236,7 @@ impl WorkerTurn<'_> {
                 }),
             };
             let mut session = crate::worker::providers::Session::new(
+                ui.gateway.get().map(|run| (run, stop)),
                 ui.worker_questions && context.is_some(),
                 meter.worker_limit().unwrap_or(crate::memory::CEILING),
                 ui.execution_policy
@@ -271,11 +272,13 @@ impl WorkerTurn<'_> {
                     self.snapshot,
                     request,
                     &|a, p| {
-                        meter.check_worker(a, p)?;
-                        ui.routes
-                            .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
-                                meter.invoke(a, p, || crate::provider::invoke(a, p, stop))
-                            })
+                        crate::gateway::exchange(ui.gateway.get(), a, p, stop, |p| {
+                            meter.check_worker(a, p)?;
+                            ui.routes
+                                .invoke_required(a, p, self.stage, emit, stop, &|a, p| {
+                                    meter.invoke(a, p, || crate::provider::invoke(a, p, stop))
+                                })
+                        })
                     },
                     stop,
                 )
@@ -325,6 +328,18 @@ pub fn run_job(
     quota: &std::sync::Arc<crate::quota::Quota>,
 ) -> Result<String> {
     let job = launch.job;
+    if let Some(ui) = interactive
+        && !job.rehearsal
+        && job
+            .execution_policy
+            .as_ref()
+            .is_some_and(|p| p.worker_tools.is_some())
+        && let Some(run) = crate::gateway::Run::freeze(home, &job.project, launch.id)?
+    {
+        ui.gateway
+            .set(run)
+            .map_err(|_| anyhow::anyhow!("Duplicate MCP session"))?;
+    }
     execute(
         &job.project,
         Brief {
@@ -486,14 +501,23 @@ fn execute(
             emit,
             dispatch: None,
         };
-        meter.check_worker(a, p)?;
-        routes.invoke_required(a, p, phase, emit, cancelled, &|target, text| {
-            lead_context.send(phase, target, text, &Default::default(), &|a, p| {
-                meter.invoke(a, p, || invoke(a, p))
+        let session = interactive.and_then(|ui| ui.gateway.get()).filter(|_| {
+            matches!(
+                (a.role.as_str(), phase),
+                ("lead", "plan") | ("reviewer", "check")
+            )
+        });
+        crate::gateway::exchange(session, a, p, cancelled, |p| {
+            meter.check_worker(a, p)?;
+            routes.invoke_required(a, p, phase, emit, cancelled, &|target, text| {
+                lead_context.send(phase, target, text, &Default::default(), &|a, p| {
+                    meter.invoke(a, p, || invoke(a, p))
+                })
             })
         })
     };
     let Resume {
+        rewind: _,
         graph: mut resume,
         mut dialogue_retry,
         plan: mut plan_saved,

@@ -3,7 +3,7 @@ mod check;
 mod guard;
 use crate::{Agent, ProviderInfo};
 use anyhow::{Context, Result, bail, ensure};
-pub(crate) use check::{CliStatusRow, cli_status, scan_models};
+pub(crate) use check::{CliStatusRow, check_one, cli_status, scan_models};
 pub use guard::provider_owner;
 use serde_json::{Value, json};
 use std::{
@@ -76,6 +76,42 @@ fn display_version(text: &str) -> Result<(String, bool)> {
     Ok((first.chars().take(64).collect(), eligible))
 }
 
+// I5B reproduced the Claude failure only for isolated editors. The AGY
+// minimum is an editor compatibility policy, not a sign-in verdict.
+pub(crate) fn editor_issue(provider: &str, version: &str) -> Option<&'static str> {
+    match provider {
+        "claude" if matches!(version, "2.1.347" | "2.1.347 (Claude Code)") => Some(
+            "Claude Code 2.1.347 failed isolated editing. Update and check again (2.1.353 passed).",
+        ),
+        "agy" => {
+            let text = version.split_whitespace().find(|s| {
+                s.trim_start_matches('v')
+                    .starts_with(|c: char| c.is_ascii_digit())
+            })?;
+            let mut parts = text.trim_start_matches('v').split(['.', '-', '+']);
+            let mut part = || parts.next()?.parse::<u32>().ok();
+            ((part()?, part()?, part()?) < (1, 5, 1))
+                .then_some("Isolated editing requires Antigravity CLI 1.5.1 or newer.")
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn version_policy_is_scoped_to_known_editor_incompatibilities() {
+    for (cli, version, blocked) in [
+        ("agy", "agy v1.5.0", true),
+        ("agy", "1.5.1", false),
+        ("agy", "1.10.0", false),
+        ("claude", "2.1.347 (Claude Code)", true),
+        ("claude", "2.1.353", false),
+        ("codex", "2.1.347", false),
+        ("agy", "offline 1.0", false),
+    ] {
+        assert_eq!(editor_issue(cli, version).is_some(), blocked);
+    }
+}
+
 pub(crate) fn probe_one(provider: &str) -> ProviderInfo {
     let result =
         probe_version(provider, &AtomicBool::new(false)).and_then(|text| display_version(&text));
@@ -88,12 +124,13 @@ pub(crate) fn probe_one(provider: &str) -> ProviderInfo {
         ),
         Err(err) => (String::new(), false, false, err.to_string()),
     };
+    let issue = editor_issue(provider, &version);
     ProviderInfo {
         provider: provider.into(),
         version,
         available,
-        worker_pin_eligible,
-        detail,
+        worker_pin_eligible: worker_pin_eligible && issue.is_none(),
+        detail: issue.map(str::to_owned).unwrap_or(detail),
     }
 }
 

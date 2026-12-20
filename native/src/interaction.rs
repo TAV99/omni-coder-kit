@@ -14,6 +14,7 @@ use std::{
 #[derive(Default)]
 pub struct Interaction {
     pub run_id: i64,
+    pub checkpoint_home: Option<std::path::PathBuf>,
     pub routes: crate::routes::Routes,
     state: Mutex<State>,
     wake: Condvar,
@@ -24,6 +25,7 @@ pub struct Interaction {
     mediation: Mutex<()>,
     pub structural_replans: bool,
     pub tools: Option<(i64, std::path::PathBuf)>,
+    pub(crate) gateway: std::sync::OnceLock<crate::gateway::Run>,
     pub tool_catalog: std::sync::OnceLock<Vec<Value>>,
     pub steering: Mutex<crate::steering::Steering>,
     pub previews: Mutex<BTreeMap<u32, crate::stream::Preview>>,

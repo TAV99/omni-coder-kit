@@ -28,13 +28,14 @@ import Testing
     @Test func statusReportDecodesEveryState() throws {
         let json = #"""
         {"has_checked":true,"checked_at":1797700000,"rows":[
-         {"provider":"codex","state":"ready","version":"codex-cli 0.169.0","worker_pin_eligible":true,"reason":"","sign_in_command":["codex","login"]},
+         {"provider":"codex","state":"ready","version":"codex-cli 0.169.0","executable":"/opt/bin/codex","worker_pin_eligible":true,"reason":"","sign_in_command":["codex","login"]},
          {"provider":"claude","state":"signed_out","version":"2.1.353","worker_pin_eligible":false,"reason":"","sign_in_command":["claude","auth","login"]},
          {"provider":"agy","state":"not_installed","version":"","worker_pin_eligible":false,"reason":"","sign_in_command":["agy","login"]}]}
         """#
         let report = try decoder.decode(CoreIPC.CLIStatusReport.self, from: Data(json.utf8))
         #expect(report.hasChecked)
         #expect(report.row(.codex)?.state == .ready)
+        #expect(report.row(.codex)?.executable == "/opt/bin/codex")
         #expect(report.row(.claude)?.state == .signedOut)
         #expect(report.row(.claude)?.signInCommand == ["claude", "auth", "login"])
         #expect(report.row(.agy)?.state == .notInstalled)
@@ -179,4 +180,19 @@ import Testing
         #expect(item[0].leadRequirement == .init(provider: .codex, model: "m", effort: "high"))
         #expect(item[1].leadRequirement == .init(provider: .claude, model: ""))
     }
+}
+
+@Test func deliveryRequiresReadySelectedEvidenceAndNeverEncodesConsent() throws {
+    let row = #"{"id":1,"state":"ready","status":"awaiting_human","project":"/repo","head":"base","branch":"local","digest":"reviewed","tested_digest":"tested","can_commit":true}"#
+    func plan(_ text: String) throws -> CoreIPC.LocalDelivery? {
+        try CoreIPC.LocalDelivery(RPC.decoder().decode(CoreIPC.GitStatus.self, from: Data(text.utf8)))
+    }
+    let ready = try #require(try plan(row))
+    let encoder = JSONEncoder()
+    encoder.keyEncodingStrategy = .convertToSnakeCase
+    let fields = try #require(JSONSerialization.jsonObject(with: encoder.encode(ready)) as? [String: Any])
+    #expect(Set(fields.keys) == ["id", "head", "branch", "project", "digest", "tested_digest"])
+    #expect(try plan(row.replacingOccurrences(of: "ready", with: "stale")) == nil)
+    #expect(try plan(row.replacingOccurrences(of: "tested_digest", with: "missing")) == nil)
+    #expect(try plan(row.replacingOccurrences(of: "true", with: "false")) == nil)
 }

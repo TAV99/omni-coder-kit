@@ -85,7 +85,7 @@ struct TeamReviewView: View {
     }
 
     private var canPropose: Bool {
-        session.canAssembleTeam && canSendCommands && !selectedPreset.isEmpty && !trimmedTest.isEmpty
+        workspace.client.workerSupport.isolatedDefault && session.canAssembleTeam && canSendCommands && !selectedPreset.isEmpty && !trimmedTest.isEmpty
             && !presetMissesLead && developIssue == nil && catalogProblem == nil
     }
 
@@ -103,6 +103,9 @@ struct TeamReviewView: View {
     var body: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: Metrics.md) {
+                if !workspace.client.workerSupport.isolatedDefault {
+                    Label("Cập nhật Core để tạo đội dùng worker cô lập.", systemImage: "exclamationmark.triangle")
+                }
                 if let runID = snapshot.runId {
                     linkedRunBanner(runID)
                 }
@@ -358,16 +361,14 @@ struct TeamReviewView: View {
                     .frame(maxWidth: 260)
             }
 
-            if workspace.client.supportsExecutionPolicy {
-                ExecutionPolicySection(
-                    policy: $executionPolicy,
-                    mode: .coordinate,
-                    providers: workerProviders,
-                    support: workspace.client.workerSupport,
-                    team: selectedTeam,
-                    workspace: workspace
-                )
-            }
+            ExecutionPolicySection(
+                policy: $executionPolicy,
+                mode: .coordinate,
+                providers: workerProviders,
+                support: workspace.client.workerSupport,
+                team: selectedTeam,
+                workspace: workspace
+            )
 
             if workspace.client.supportsWorkerQuestions {
                 VStack(alignment: .leading, spacing: Metrics.xs) {

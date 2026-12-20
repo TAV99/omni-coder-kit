@@ -68,13 +68,89 @@ impl Policy {
         let version = self.versions.get(&agent.provider).context(UNAVAILABLE)?;
         let actual = provider::probe_version(&agent.provider, stop)
             .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-        ensure!(actual.trim() == version, UNAVAILABLE);
+        ensure!(
+            actual.trim() == version && provider::editor_issue(&agent.provider, version).is_none(),
+            UNAVAILABLE
+        );
         Ok(())
     }
 
     pub(crate) fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout_seconds)
     }
+}
+
+/// Only version and sign-in probes run between the two validation passes. No service lock
+/// is held and a changed preset cannot pick an unprobed editor.
+pub(crate) struct Pins(BTreeMap<String, String>);
+
+impl Pins {
+    pub(crate) fn probe(team: &[Agent]) -> Result<Self> {
+        std::thread::scope(|scope| {
+            let probes = CLIS
+                .into_iter()
+                .filter(|cli| {
+                    team.iter()
+                        .any(|a| a.connection == "cli" && a.provider == *cli)
+                })
+                .map(|cli| (cli, scope.spawn(move || provider::check_one(cli))))
+                .collect::<Vec<_>>();
+            let mut pins = BTreeMap::new();
+            for (cli, probe) in probes {
+                let row = probe
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Version probe interrupted"))?;
+                ensure!(
+                    row.state != provider::catalog::CliState::NotInstalled,
+                    "{cli} CLI is unavailable. Install it before starting the run"
+                );
+                ensure!(
+                    row.state != provider::catalog::CliState::SignedOut,
+                    "{cli} is signed out. Run {} before starting the run",
+                    row.sign_in_command.join(" ")
+                );
+                if !team
+                    .iter()
+                    .any(|a| a.permission == "edit" && a.provider == cli)
+                {
+                    continue;
+                }
+                if let Some(reason) = row.editor_issue {
+                    anyhow::bail!("{cli}: {reason}");
+                }
+                ensure!(
+                    row.worker_pin_eligible,
+                    "Cannot pin {cli} for isolated editing. Check its CLI version"
+                );
+                pins.insert(cli.into(), row.version);
+            }
+            Ok(Self(pins))
+        })
+    }
+
+    pub(crate) fn bind(&self, team: &[Agent], requested: Option<Policy>) -> Result<Policy> {
+        let tools = requested.unwrap_or_else(|| Policy {
+            versions: self.0.clone(),
+            max_calls: 4,
+            timeout_seconds: 60,
+        });
+        for editor in team.iter().filter(|a| a.permission == "edit") {
+            let cli = &editor.provider;
+            let actual = self
+                .0
+                .get(cli)
+                .context("Editor changed during version check")?;
+            ensure!(
+                tools.versions.get(cli) == Some(actual),
+                "Check the approved {cli} worker version"
+            );
+        }
+        Ok(tools)
+    }
+}
+
+pub(crate) fn legacy() -> bool {
+    std::env::var_os("OMNI_LEGACY_WORKERS").as_deref() == Some(std::ffi::OsStr::new("1"))
 }
 
 const HELLO: &str = r#"W5 handshake. No native tools or commands. Return exactly this JSON object to request the authorized file list: {"op":"list"}"#;
@@ -137,7 +213,8 @@ impl isolation::Workspace {
 
 // A clarification resumes this dispatch with its original budget and history.
 #[derive(Default)]
-pub(crate) struct Session {
+pub(crate) struct Session<'a> {
+    gateway: Option<(&'a crate::gateway::Run, &'a AtomicBool)>,
     allow_questions: bool,
     limit: usize,
     retain: bool,
@@ -145,9 +222,15 @@ pub(crate) struct Session {
     history: Vec<Value>,
 }
 
-impl Session {
-    pub(crate) fn new(allow_questions: bool, limit: usize, retain: bool) -> Self {
+impl<'a> Session<'a> {
+    pub(crate) fn new(
+        gateway: Option<(&'a crate::gateway::Run, &'a AtomicBool)>,
+        allow_questions: bool,
+        limit: usize,
+        retain: bool,
+    ) -> Self {
         Self {
+            gateway,
             limit,
             allow_questions,
             retain,
@@ -166,13 +249,17 @@ impl Session {
     ) -> Result<String> {
         let mut data = inputs.clone();
         data.as_object_mut().context(DENIED)?.remove("source");
+        let guide = self
+            .gateway
+            .map(|(run, _)| run.instructions("worker"))
+            .unwrap_or_default();
         while self.calls < policy.max_calls {
             self.calls += 1;
             let (prompt, changes) = if self.calls == 1 {
                 (HELLO.to_owned(), None)
             } else {
                 let required = format!(
-                    "W5 call {} of {}. W5 snapshot {}\n{RULES}\nInstructions: {}\nInputs: {data}\n{request}",
+                    "W5 call {} of {}. W5 snapshot {}\n{RULES}\nInstructions: {}\nInputs: {data}\n{request}{guide}",
                     self.calls, policy.max_calls, workspace.base.digest, agent.instructions,
                 );
                 budget::compose(&agent.provider, &required, &self.history, self.limit)
@@ -184,6 +271,14 @@ impl Session {
             let frame = strict_json::parse(raw.as_bytes()).map_err(|_| fail())?;
             if self.calls == 1 {
                 ensure!(frame == json!({"op":"list"}), UNAVAILABLE);
+            } else if frame.get("mcp_request").is_some() {
+                ensure!(self.calls < policy.max_calls, LIMIT);
+                let (run, stop) = self.gateway.context(DENIED)?;
+                let result = run.request("worker", &frame, stop)?;
+                self.history.push(
+                    json!({"operation":frame["mcp_request"]["operation"],"mcp_result":result}),
+                );
+                continue;
             } else if frame["op"] == "patch" {
                 return workspace.finish(frame, self.retain).map_err(|_| fail());
             } else if frame.get("questions").is_some() {

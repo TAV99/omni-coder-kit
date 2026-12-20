@@ -25,6 +25,8 @@ pub(crate) struct Status {
     recovered_id: Option<i64>,
     pending_gate: Option<String>,
     checkpoint_tasks: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waves: Vec<crate::graph::Wave>,
     interactive: bool,
     manual_recovery: bool,
 }
@@ -37,6 +39,25 @@ pub(crate) struct Recovery {
 }
 
 impl Recovery {
+    pub(crate) fn rewind(&mut self, home: &Path, point: crate::graph::Wave) -> Result<()> {
+        if self.status.state == State::Recovered {
+            // recover() still checks the original request key.
+            return Ok(());
+        }
+        ensure!(
+            self.status.state == State::Available && self.status.waves.contains(&point),
+            "Wave cannot be restored in this session"
+        );
+        let graph = self
+            .resume
+            .graph
+            .as_mut()
+            .context("Missing recovery graph")?;
+        graph.rewind(home, self.source, &point)?;
+        self.resume.rewind = Some(point);
+        Ok(())
+    }
+
     // File reads must run outside the service mutex. Dispatch verifies the
     // digest again on the actual in-memory snapshots used by the workers.
     pub fn preflight(&mut self) {
@@ -148,6 +169,7 @@ impl Store {
                 pending_gate: None,
                 recovered_id: None,
                 checkpoint_tasks: vec![],
+                waves: vec![],
                 interactive: job.interactive,
                 manual_recovery: job.manual_recovery,
             },
@@ -198,6 +220,7 @@ impl Store {
             'recovery_selected','correction_requested','workspace_opened','proposal','review_rejected')
             ORDER BY seq")?;
         let mut rows = stmt.query([id])?;
+        let mut pending_rewind = false;
         while let Some(row) = rows.next()? {
             let kind: String = row.get(0)?;
             let text: String = row.get(1)?;
@@ -205,6 +228,7 @@ impl Store {
                 // Another stop during startup or reapproval must not detach
                 // the previous task outputs. Flatten the reference on launch.
                 "session_recovered" => {
+                    pending_rewind = serde_json::from_str::<Value>(&text)?["wave"].is_object();
                     result.source = serde_json::from_str::<Value>(&text)?["source"]
                         .as_i64()
                         .context("Missing session source")?;
@@ -234,9 +258,16 @@ impl Store {
                     result.status.state = State::RetryRequired;
                     return Ok(result);
                 }
-                "workspace_opened" | "proposal" => result.source = id,
+                "workspace_opened" | "proposal" => {
+                    result.source = id;
+                    pending_rewind = false;
+                }
                 _ => result.status.pending_gate = None,
             }
+        }
+        if pending_rewind {
+            result.status.state = State::RetryRequired;
+            return Ok(result);
         }
         if result.resume.plan.is_none() && result.source != id {
             let saved: String = self.0.query_row(
@@ -273,6 +304,12 @@ impl Store {
             result.resume.graph = graph.recover();
             if let Some(graph) = &result.resume.graph {
                 ids = graph.checkpoint_tasks();
+                let mut waves=self.0.prepare("SELECT message FROM events WHERE run_id=?1 AND kind='wave_checkpoint'
+                    AND agent='Core' AND seq > coalesce((SELECT max(seq) FROM events WHERE run_id=?1
+                    AND kind IN ('workspace_opened','replan_applied','graph_revised')),0) ORDER BY seq")?;
+                for text in waves.query_map([result.source], |r| r.get::<_, String>(0))? {
+                    result.status.waves.push(serde_json::from_str(&text?)?);
+                }
             }
         } else {
             // Independent workers have no dependency handoffs. Use only
@@ -332,6 +369,7 @@ impl Store {
             capacity,
             Some((recovery.source, Box::new(recovery.resume))),
             None,
+            super::Editing::Preserve,
         )
     }
 }

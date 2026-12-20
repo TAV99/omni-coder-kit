@@ -384,13 +384,28 @@ final class P15Fixture: @unchecked Sendable {
         guard p.terminationStatus == 0 else { throw IPCError.invalidRequest }
     }
 
+    /// Mirror the private offline model cache used by the Rust contract doubles.
+    func seedCatalog(_ provider: String, models: [String]) throws {
+        let dir = state.appendingPathComponent("catalog")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let rows: [[String: Any]] = models.map { ["id": $0, "label": $0, "efforts": [String]()] }
+        let data = try JSONSerialization.data(withJSONObject: ["provider": provider, "source": "cli",
+            "cli_version": "offline 1.0", "scanned_at": 4_102_444_800, "models": rows])
+        let file = dir.appendingPathComponent(provider + ".json")
+        try data.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
     /// `binary` replaces the Core under test, e.g. an older release for compatibility checks.
-    func launch(binary: URL? = nil) async throws -> RustCoreClient {
+    func launch(binary: URL? = nil, legacy: Bool = true) async throws -> RustCoreClient {
         let p = Process()
         p.executableURL = binary ?? root.appendingPathComponent("target/debug/omni-core")
         p.arguments = ["serve"]
         p.currentDirectoryURL = home
+        // P15 explicitly exercises the archived full-file protocol.
         p.environment = ["HOME": home.path, "OMNI_NATIVE_HOME": state.path,
+                         "OMNI_LEGACY_WORKERS": legacy ? "1" : "0",
                          "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
         try p.run()
         service = p

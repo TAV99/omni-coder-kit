@@ -1,4 +1,17 @@
-# OmniKit desktop handoff · 2026-12-19
+# OmniKit desktop handoff · 2026-12-20
+
+## Phase C · MCP gateway and Tools settings · 2026-12-20
+
+Branch `claude/phase-c-mcp-gateway` from `b6e77425`. It carries the uncommitted Phase A working tree plus Codex's Phase C work, which stopped mid-task when Codex ran out of tokens. Read the [Phase C notes](../../native/PHASE-C.md). Option A merges B1b standing grants into C3.
+
+- **Settings:** **Công cụ MCP** (`MCPSettingsView`, `MCPServerCard`) appears only when Core negotiates `v1.mcp_inventory` and `v1.mcp_configure`. It imports found declarations or a pasted `mcpServers` entry. It also toggles the server, roles and per-tool grants, stores credentials, authorizes, and sets the 1 to 3 call limit. The grant switch is hidden unless Core reports `standing_eligible`.
+- **Core:** every enabling change and every unapproved call goes through a Core-owned macOS dialog. Swift never runs a server or touches the Keychain.
+- **Verification:** Rust 418 tests pass, 8 are ignored. Of these, 6 are new run-session tests. Removing the live permission recheck makes two of them fail. Swift 422 tests pass with warnings as errors. The Swift–Rust contract matches 10/10 scenarios across 99 tests. `npm test`, fmt, clippy and `git diff --check` are clean. Run `bash native/setup.sh` first in a fresh worktree, or the pinned TypeScript tests fail.
+- **Not covered:** a screen check of the Settings page and the live manual acceptance listed in the Phase C notes.
+
+## Phase A working tree on 296698cd
+
+Read the [acceptance notes](../../native/PHASE-A.md) before the historical entries below. New editing runs use isolated checked patches and CLI preflight. Ship can request local branch creation with a Core-owned macOS confirmation. The installed beta and release pins are separate from this candidate.
 
 ## B2 · Think–plan–cook surface and team templates · 2026-12-20
 

@@ -17,6 +17,7 @@ extension CoreIPC {
         public let provider: Runtime
         public let state: CLIState
         public let version: String
+        public let executable, editorIssue: String?
         public let workerPinEligible: Bool
         /// A fixed code from Core: timeout, keyring_locked, unrecognized_output, start_failed or interrupted.
         public let reason: String

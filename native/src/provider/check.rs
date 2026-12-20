@@ -100,6 +100,10 @@ pub(crate) struct CliStatusRow {
     pub state: CliState,
     pub version: String,
     pub worker_pin_eligible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor_issue: Option<String>,
     pub reason: String,
     pub sign_in_command: Vec<String>,
 }
@@ -130,12 +134,14 @@ fn sign_in(provider: &str) -> (CliState, &'static str) {
     }
 }
 
-fn check_one(provider: &str) -> CliStatusRow {
+pub(crate) fn check_one(provider: &str) -> CliStatusRow {
     let mut row = CliStatusRow {
         provider: provider.into(),
         state: CliState::NotInstalled,
         version: String::new(),
         worker_pin_eligible: false,
+        executable: None,
+        editor_issue: None,
         reason: String::new(),
         sign_in_command: sign_in_command(provider)
             .iter()
@@ -146,6 +152,11 @@ fn check_one(provider: &str) -> CliStatusRow {
         return row;
     }
     let info = super::probe_one(provider);
+    row.executable = super::binary(provider)
+        .ok()
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .filter(|s| !s.chars().any(char::is_control) && s.len() <= 1024);
+    row.editor_issue = super::editor_issue(provider, &info.version).map(str::to_owned);
     row.version = info.version;
     row.worker_pin_eligible = info.worker_pin_eligible;
     let (state, reason) = sign_in(provider);
@@ -167,6 +178,8 @@ pub(crate) fn cli_status() -> Vec<CliStatusRow> {
                     state: CliState::Unknown,
                     version: String::new(),
                     worker_pin_eligible: false,
+                    executable: None,
+                    editor_issue: None,
                     reason: "interrupted".into(),
                     sign_in_command: vec![],
                 })

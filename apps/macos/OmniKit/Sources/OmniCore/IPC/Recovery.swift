@@ -4,6 +4,11 @@ import Foundation
 // gates inside a run and from resuming a paused run.
 
 extension CoreIPC {
+    public struct RecoveryWave: Codable, Sendable, Hashable {
+        public let attempt, wave: Int
+        public let digest: String
+    }
+
     /// `v1.recovery_status`. Read-only: the gate and checkpoints are history, not permission.
     public struct RecoveryStatus: Codable, Sendable, Equatable {
         public let id: Int64
@@ -16,6 +21,7 @@ extension CoreIPC {
         public let pendingGate: String?
         /// Candidate task IDs or independent worker names. The child reports actual reuse.
         public let checkpointTasks: [String]
+        public let waves: [RecoveryWave]?
         public let interactive: Bool?
         public let manualRecovery: Bool?
 
@@ -53,7 +59,7 @@ public struct RecoveryKeys: Sendable {
 
 extension RustCoreClient {
     private struct RunID: Encodable { let id: Int64 }
-    private struct RecoverParams: Encodable { let id: Int64; let key: String }
+    private struct RecoverParams: Encodable { let id: Int64; let key: String; let wave: CoreIPC.RecoveryWave? }
 
     public func recoveryStatus(_ id: Int64) async throws -> CoreIPC.RecoveryStatus {
         let status: CoreIPC.RecoveryStatus = try await call("v1.recovery_status", RunID(id: id))
@@ -65,8 +71,8 @@ extension RustCoreClient {
     }
 
     /// Creates, or with the same key replays, the single recovery child of `id`.
-    public func recover(_ id: Int64, key: String) async throws -> CoreIPC.Started {
-        let child: CoreIPC.Started = try await call("v1.recover", RecoverParams(id: id, key: key))
+    public func recover(_ id: Int64, key: String, wave: CoreIPC.RecoveryWave? = nil) async throws -> CoreIPC.Started {
+        let child: CoreIPC.Started = try await call("v1.recover", RecoverParams(id: id, key: key, wave: wave))
         guard child.id > 0, child.id != id else { throw IPCError.invalidResponse }
         return child
     }

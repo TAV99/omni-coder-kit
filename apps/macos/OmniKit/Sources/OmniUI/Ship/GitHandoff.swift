@@ -54,6 +54,7 @@ struct HandoffSteps: View {
 struct GitHandoffSection: View {
     let git: CoreIPC.GitStatus?
     let problem: String?
+    var offersNativeDelivery = false
     let refresh: () -> Void
 
     var body: some View {
@@ -82,7 +83,7 @@ struct GitHandoffSection: View {
                 if let base = git.baseHead {
                     LabeledContent("Gốc khi tạo") { Text(Digest.short(base)).monospaced() }
                 }
-                if let command = git.command {
+                if !offersNativeDelivery, let command = git.command {
                     Text(command)
                         .monospaced()
                         .font(.callout)

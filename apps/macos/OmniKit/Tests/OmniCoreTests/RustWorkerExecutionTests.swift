@@ -214,3 +214,24 @@ struct RustWorkerExecutionTests {
         await f.stop()
     }
 }
+
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["OMNI_CONTRACT_NATIVE"] != nil))
+struct RustDefaultEditingTests {
+    @Test func newSwiftRunNeedsNoPolicyOrVersionFlags() async throws {
+        let f = try P15Fixture()
+        let client = try await f.launch(legacy: false)
+        let before = try f.tree(f.project)
+        let draft = RunDraft(goal: "w5-claude", preset: "Team", team: f.team, mode: .coordinate, test: "test.js")
+        let id = try await f.start(client, draft.job(key: "default-policy", project: f.project))
+        let gate = try await f.gate(client, id, "plan")
+        let policy = try #require(gate.executionPolicy)
+        #expect(policy.isIsolated && policy.workerArtifacts == true)
+        #expect(policy.workerTools?.versions["claude"] == "offline 1.0")
+        try await client.approvePlan(id, version: gate.version)
+        try await f.status(client, id, "awaiting_human")
+        let view = try await client.taskWorkspaces(id)
+        #expect(view.items.count == 2 && view.items.allSatisfy { $0.isolationDigest != nil })
+        #expect(try f.tree(f.project) == before)
+        await f.stop()
+    }
+}

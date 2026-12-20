@@ -64,6 +64,10 @@ fn cli_catalog_status_reports_each_cli_without_a_model_turn() {
     let codex = row(&status, "codex");
     assert_eq!(codex["state"], "ready");
     assert_eq!(codex["version"], "offline 1.0");
+    assert_eq!(
+        codex["executable"],
+        json!(f.home.join(".local/bin/codex").canonicalize().unwrap())
+    );
     assert_eq!(codex["sign_in_command"], json!(["codex", "login"]));
     assert_eq!(row(&status, "claude")["state"], "signed_out");
     assert_eq!(row(&status, "agy")["state"], "signed_out");
@@ -338,4 +342,38 @@ fn cli_catalog_discovery_lead_keeps_its_effort() {
     f.rpc("save_team", json!({"name": "Pool", "team": team}));
     f.rpc("team_propose", selection);
     assert_eq!(read(&f)["assembly"]["team"][0]["effort"], "high");
+}
+
+#[test]
+fn isolated_default_checks_editor_sign_in_without_spending_a_turn() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    set_state(&f, "claude", "signed-out");
+    let j = f.job("signed-out", "w5-claude");
+    let error = f.try_rpc("start", j.clone()).unwrap_err();
+    assert!(error.to_string().contains("claude auth login"), "{error}");
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+    assert_eq!(f.launches(".codex"), 2, "Only --version and login status");
+    set_state(&f, "claude", "unknown");
+    let id = f.start(j);
+    f.gate(id, "plan");
+    f.cancel(id);
+}
+
+#[test]
+fn preflight_refuses_known_editor_regressions_and_signed_out_lead_before_planning() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    for (cli, state, message) in [
+        ("claude", "bad-editor", "2.1.347"),
+        ("agy", "bad-editor", "1.5.1"),
+        ("codex", "signed-out", "codex login"),
+    ] {
+        set_state(&f, cli, state);
+        let j = f.job("preflight", "w5-claude");
+        let error = f.try_rpc("start", j).unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+        assert_eq!(f.rpc("history", json!({})), json!([]));
+        set_state(&f, cli, "");
+    }
 }

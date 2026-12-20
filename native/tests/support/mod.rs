@@ -144,6 +144,10 @@ impl Fixture {
     }
 
     pub fn launch(&mut self) -> Result<()> {
+        self.launch_workers(true)
+    }
+
+    pub fn launch_workers(&mut self, legacy: bool) -> Result<()> {
         self.preflight()?;
         assert!(self.daemon.is_none());
         if self.sources.is_empty() {
@@ -154,6 +158,7 @@ impl Fixture {
             }
         }
         let proc = common::recovery_command(&self.home)
+            .env("OMNI_LEGACY_WORKERS", if legacy { "1" } else { "0" })
             .env("PATH", self.home.join(".local/bin"))
             .env("TMPDIR", self.home.join("tmp"))
             .arg("serve")

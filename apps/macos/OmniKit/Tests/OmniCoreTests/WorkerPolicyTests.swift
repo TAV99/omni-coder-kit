@@ -155,6 +155,17 @@ enum WorkerFixtures {
         String(decoding: try WorkerFixtures.data("worker-capabilities.json"), as: UTF8.self)
     }
 
+    @Test func isolatedDefaultRequiresTheNewFeatureAndEvidenceMethods() throws {
+        let modern = try Self.published()
+        let legacy = modern.replacingOccurrences(of: #", "isolated_default""#, with: "")
+        let supported = WorkerSupport(health: try Self.health(modern))
+        let old = WorkerSupport(health: try Self.health(legacy))
+        let partial = WorkerSupport(health: try Self.health(modern, methods: #""v1.execution_report","v1.task_workspaces","v1.probe""#))
+        #expect(supported.isolatedDefault)
+        #expect(!old.isolatedDefault && old.workerArtifacts)
+        #expect(!partial.isolatedDefault)
+    }
+
     static func agent(_ name: String, _ role: CoreIPC.Role, _ provider: Runtime, _ permission: CoreIPC.Permission = .prompt,
                       fallback: [String]? = nil) -> CoreIPC.Agent {
         var agent = CoreIPC.Agent(name: name, role: role, provider: provider, permission: permission)
@@ -264,6 +275,32 @@ enum WorkerFixtures {
         var policy = try Self.policy("worker-tools.json")
         policy.workerTools?.versions["codex"] = String(repeating: "x", count: 65)
         #expect(support.issues(policy).contains { $0.contains("codex") && $0.contains("64 byte") })
+    }
+
+    @Test func isolatedClaudeRegressionIsScopedToEditorPins() throws {
+        let support = WorkerSupport(health: try Self.health(try Self.published()))
+        let bad = "2.1.347 (Claude Code)"
+        var policy = try Self.policy("worker-tools.json")
+        for (cli, version, blocked) in [("claude", bad, true), ("claude", "2.1.347", true),
+                                        ("claude", "2.1.353 (Claude Code)", false),
+                                        ("claude", "2.1.3470", false), ("agy", "2.1.347", false)] {
+            let probe = [["provider": cli, "version": version, "available": true,
+                          "detail": "ok", "worker_pin_eligible": true] as [String: Any]]
+            let rows = try WorkerFixtures.decode([RustCoreClient.ProbeRow].self, probe).compactMap(\.provider)
+            let check = WorkerPinCheck(pid: 7, providers: rows, support: support)
+            #expect(check.rows.first?.available == true)
+            #expect(check.pins[cli] == (blocked ? nil : version))
+            policy = try Self.policy("worker-tools.json")
+            policy.workerTools?.versions[cli] = version
+            #expect(support.issues(policy, team: Self.team).isEmpty == !blocked)
+            #expect(support.issues(policy).isEmpty == !blocked)
+            #expect(policy.workerTools?.versions[cli] == version)
+        }
+        policy.workerTools?.versions["claude"] = bad
+        #expect(support.issues(policy, team: [Self.agent("Review", .reviewer, .claude)]).isEmpty)
+        let fallback = [Self.agent("Main", .worker, .agy, .edit, fallback: ["Backup"]),
+                        Self.agent("Backup", .worker, .claude, .read)]
+        #expect(support.issues(policy, team: fallback).contains { $0.contains("2.1.353") })
     }
 
     @Test func probeRowsBecomePinsOnlyWhenEligible() throws {

@@ -133,7 +133,9 @@ struct AgentCardRow: View {
                 if card.attempts.isEmpty {
                     Text("Chưa có lần chạy nào.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
-                if !proposals.isEmpty { TaskProposalSection(runID: runID, items: proposals, receipts: receipts, loadDiff: loadDiff) }
+                if !proposals.isEmpty && !hasIsolatedProposal {
+                    TaskProposalSection(runID: runID, items: proposals, receipts: receipts, loadDiff: loadDiff)
+                }
                 // Without a readable workspace list the receipts still show, without any body.
                 if proposals.isEmpty {
                     ForEach(receipts) { row in
@@ -155,6 +157,14 @@ struct AgentCardRow: View {
         } label: {
             header
         }
+        // Keep isolated file stats and diff actions visible without opening the attempt history.
+        if hasIsolatedProposal {
+            TaskProposalSection(runID: runID, items: proposals, receipts: receipts, loadDiff: loadDiff)
+        }
+    }
+
+    private var hasIsolatedProposal: Bool {
+        proposals.contains { $0.isolationDigest != nil }
     }
 
     private func links(title: String, _ ids: [String]) -> some View {
@@ -182,6 +192,13 @@ struct AgentCardRow: View {
                     .font(.callout)
             }
             Text(detail).font(.callout).foregroundStyle(Palette.secondaryText)
+            if let latest = proposals.last, latest.isolationDigest != nil {
+                let changed = latest.files.filter { $0.kind != .unchanged }
+                let added = changed.reduce(0) { $0 + $1.additions }
+                let removed = changed.reduce(0) { $0 + $1.deletions }
+                Label("Cô lập · \(latest.executor) · \(changed.count)/\(latest.files.count) tệp đổi · +\(added) −\(removed)", systemImage: "lock.shield")
+                    .font(.callout).monospacedDigit().foregroundStyle(Tone.evidence.text)
+            }
         }
         .accessibilityElement(children: .combine)
     }

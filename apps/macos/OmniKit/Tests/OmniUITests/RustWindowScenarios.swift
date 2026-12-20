@@ -42,7 +42,7 @@ extension RustWindowTests {
             p.executableURL = root.appendingPathComponent("target/debug/omni-core")
             p.arguments = ["serve"]
             p.currentDirectoryURL = base
-            p.environment = ["HOME": base.path, "OMNI_NATIVE_HOME": home.path,
+            p.environment = ["OMNI_LEGACY_WORKERS": "1", "HOME": base.path, "OMNI_NATIVE_HOME": home.path,
                              "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"]
             try p.run()
             return p

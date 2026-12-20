@@ -83,6 +83,10 @@ static int cli_check(int argc, char **argv) {
     char state[64];
     check_state(exe, state, sizeof(state));
     int codex = strstr(exe, "codex") != 0, claude = strstr(exe, "claude") != 0;
+    if (argc == 2 && !strcmp(argv[1], "--version") && strstr(state, "bad-editor")) {
+        puts(claude ? "2.1.347 (Claude Code)" : "agy 1.5.0");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--version") && strstr(state, "v2")) {
         puts("offline 2.0");
         return 0;
@@ -91,6 +95,7 @@ static int cli_check(int argc, char **argv) {
                        (!strcmp(argv[2], "status") || !strcmp(argv[2], "--status"))) ||
                       (!strcmp(argv[1], "auth") && !strcmp(argv[2], "status")))) {
         if (strstr(state, "hang")) { sleep(60); return 0; }
+        if (strstr(state, "unknown")) { puts("Unexpected status"); return 2; }
         int out = strstr(state, "signed-out") != 0;
         if (codex) fputs(out ? "Not logged in\n" : "Logged in using ChatGPT\n", out ? stderr : stdout);
         else if (claude) puts(out ? "{\"loggedIn\":false}" : "{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}");

@@ -13,6 +13,7 @@ struct CandidateInspector: View {
         let candidate = desktop?.candidate
         InspectorPane(title: "Ứng viên đã review", subtitle: subtitle(candidate)) {
             if let candidate {
+                ReviewDiffButton(model: model)
                 files(candidate)
                 if let file = candidate.files.first(where: { $0.path == selectedPath }) {
                     if file.diff.isEmpty {
@@ -24,7 +25,7 @@ struct CandidateInspector: View {
                 digests(candidate)
                 Text(candidate.decision == .accepted
                      ? "Đã chấp nhận. Xuất patch ở bước Ship. Repo chưa đổi."
-                     : "Chấp nhận chỉ chọn bản này để xuất patch. Repo chưa đổi; chỉ terminal mới tích hợp được.")
+                     : "Chấp nhận chọn bản này để xuất patch hoặc tạo nhánh ở bước Ship. Repo chưa đổi.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
             } else if desktop?.candidateRejected == true {

@@ -40,8 +40,15 @@ jobs:
           swift --version
           rustc --version
 
+      - name: Install the pinned offline compiler for packaging
+        run: npm ci --prefix native/tools --ignore-scripts --no-audit --no-fund
+
       - name: Check the tester tools
-        run: /usr/bin/python3 -I -B native/tests/support/beta_checks.py
+        working-directory: native
+        run: |
+          image="$(cargo test --locked --lib --no-run --message-format=json |
+            /usr/bin/python3 -c 'import json,sys; print(next(row["executable"] for row in map(json.loads,sys.stdin) if row.get("executable")))')"
+          OMNI_TS_TEST_IMAGE="$image" /usr/bin/python3 -I -B tests/support/beta_checks.py
 
       - name: Build the package
         id: build

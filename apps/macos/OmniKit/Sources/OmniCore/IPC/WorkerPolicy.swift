@@ -230,6 +230,7 @@ public struct WorkerSupport: Sendable, Equatable {
     }
     /// W7. Consent is explicit; omitted or false keeps inline checkpoints.
     public var workerArtifacts: Bool { workerTools && has("worker_artifacts") }
+    public var isolatedDefault: Bool { workerArtifacts && has("isolated_default") }
     /// W6 is automatic. This only says whether usage rows may carry compaction details.
     public var contextCompaction: Bool { has("context_compaction") }
 
@@ -321,6 +322,11 @@ public struct WorkerSupport: Sendable, Equatable {
                 issues.append("Phiên bản ghim của \(cli) không hợp lệ: cần 1–\(bytes) byte UTF-8, không có khoảng trắng đầu cuối hay ký tự điều khiển.")
             }
         }
+        if let version = tools.versions["claude"],
+           let issue = WorkerPinCheck.editorIssue(.claude, version),
+           team.map({ Self.editorProviders($0).contains(.claude) }) ?? true {
+            issues.append(issue)
+        }
         if !calls.contains(tools.maxCalls) { issues.append("Số lần gọi mỗi lượt phải từ \(calls.lowerBound) đến \(calls.upperBound).") }
         if !timeout.contains(tools.timeoutSeconds) { issues.append("Thời gian mỗi lần gọi phải từ \(timeout.lowerBound) đến \(timeout.upperBound) giây.") }
         if let team {
@@ -336,7 +342,14 @@ public struct WorkerSupport: Sendable, Equatable {
 /// One explicit version check, bound to the connection that answered it. Rendering, reconnecting,
 /// the passive registry and routing never create one.
 public struct WorkerPinCheck: Sendable, Equatable {
+    // I5B trials 1–3 reproduced this failure only for the W5 editor. No general version floor.
+    static func editorIssue(_ provider: Runtime, _ version: String) -> String? {
+        guard provider == .claude, version == "2.1.347 (Claude Code)" || version == "2.1.347" else { return nil }
+        return "Claude Code 2.1.347 gặp lỗi khi worker sửa tệp cô lập. Hãy cập nhật CLI, kiểm tra lại và ghim lại. Bản 2.1.353 đã chạy thành công."
+    }
+
     public struct Row: Sendable, Equatable, Identifiable {
+        public var editorIssue: String? { available ? WorkerPinCheck.editorIssue(provider, display) : nil }
         public let provider: Runtime
         /// What the probe displays. May be shortened; never use it as a pin.
         public let display: String
@@ -356,7 +369,8 @@ public struct WorkerPinCheck: Sendable, Equatable {
         let accepted = Set(support.pinProviders)
         let bytes = support.versionBytes ?? 0
         rows = providers.map { row in
-            let eligible = row.available && row.workerPinEligible == true && accepted.contains(row.provider)
+            let eligible = row.available && Self.editorIssue(row.provider, row.version) == nil
+                && row.workerPinEligible == true && accepted.contains(row.provider)
                 && bytes > 0 && CoreIPC.WorkerTools.validPin(row.version, maxBytes: bytes)
             return Row(provider: row.provider, display: row.version, detail: row.detail, available: row.available,
                        pin: eligible ? row.version : nil)

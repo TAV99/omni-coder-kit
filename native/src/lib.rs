@@ -275,6 +275,7 @@ mod stream;
 mod steering;
 
 mod catalog_cache;
+mod gateway;
 mod quota;
 mod strict_json;
 mod tools;

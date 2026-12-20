@@ -6,7 +6,7 @@ const CAPS: &str = include_str!("../../examples/coordinate/worker-capabilities.j
 #[test]
 fn worker_contract_health_is_passive_and_matches_the_published_contract() {
     let mut f = Fixture::new();
-    f.launch().unwrap();
+    f.launch_workers(false).unwrap();
     let health = f.health();
     assert_eq!(
         health["worker_capabilities"],

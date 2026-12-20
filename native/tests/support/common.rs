@@ -12,6 +12,7 @@ pub fn recovery_command(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_omni-core"));
     cmd.current_dir(home)
         .env_clear()
+        .env("OMNI_LEGACY_WORKERS", "1")
         .env("HOME", home)
         .env("OMNI_NATIVE_HOME", home.join("state"))
         .env("PATH", std::env::var_os("PATH").unwrap())

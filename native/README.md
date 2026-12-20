@@ -4,7 +4,7 @@ Continuing development? Start with the [Native Core handoff](HANDOFF.md) for the
 
 This directory contains a standalone Rust service and terminal client for macOS. The [SwiftUI client](DESKTOP.md) connects through [local IPC](IPC.md). The existing Omni Node CLI is unchanged.
 
-[W4 isolation](WORKER-ISOLATION.md) prepares an editing task's private view and synthetic Git base before dispatch. Opt in through a reviewed execution policy.
+[W4 isolation](WORKER-ISOLATION.md) prepares an editing task's private view and synthetic Git base before dispatch. Fresh development and coordination runs use this path and checked patches by default. See [Phase A](PHASE-A.md) for compatibility and verification.
 
 [Worker preview](WORKER-PREVIEW.md) is an offline CLI for bounded source reads, navigation and checked patches on large files. It takes explicit path grants and leaves the project unchanged. See the [W0–W8 plans](ROADMAP.md#worker-workspaces-w0w8) for the separate integration steps.
 

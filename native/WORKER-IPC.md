@@ -2,6 +2,12 @@
 
 I2 covers the Rust side of desktop integration. [I3](plans/workers/I3-desktop.md) covers the Swift client. The additive fields use the existing socket and journal. They grant no access to files, shell commands, paid routes or accounts. [W8](plans/workers/ACCEPTANCE.md) is an offline acceptance suite.
 
+## A2 defaults
+
+On a normal connection, require `isolated_default` and all W4, W5 and W7 methods and features for new development or coordination. SwiftUI sends no policy unless the user customizes scheduling. The service validates the original grants and mode, checks editor CLI versions and the selected team’s sign-in outside the service lock, and freezes an interactive coordinated job. Missing or ineligible versions, known signed-out states and mismatched explicit pins block creation. A status command with an unknown result cannot establish sign-in. Automatic pins use four calls per dispatch and sixty seconds per call. Any explicit call and timeout limits survive normalization. W4 task context, isolation and W7 artifacts are always on for fresh editing runs.
+
+An explicit team selection or a routing rule checks the selected team, including the Lead and Reviewer. Only editors require eligible worker versions. A Lead selecting a subset can choose any editor in the preset, so Core checks the pool before the Lead turn. The assembly digest binds the resolved policy. A duplicate request key checks the original request digest and returns the same run without probing again. Recovery retains the frozen policy. For historical fixtures only, a daemon started with `OMNI_LEGACY_WORKERS=1` omits the default feature and retains the opt-in semantics in the table below.
+
 ## Connection and review
 
 1. Negotiate `protocol == 1` and the required names in `v1.health.methods` for each connection. Read [worker_capabilities](examples/coordinate/worker-capabilities.json) from the same result. The fixture contains just that object. Its integer `version` is independent of the package version and protocol major. Health performs no provider probe.

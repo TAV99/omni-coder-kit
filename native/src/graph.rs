@@ -13,6 +13,8 @@ use std::{
     thread,
 };
 mod checkpoint;
+mod wave;
+pub(crate) use wave::Wave;
 mod worktree;
 pub(crate) use worktree::FAILURE as WORKSPACE_FAILURE;
 mod schedule;
@@ -494,6 +496,9 @@ impl Graph {
             }
             self.routing.exhausted.extend(exhausted);
             self.retry_quota(r, &mut done, &mut failed, &mut manager, index)?;
+            if failed.is_empty() {
+                self.capture_wave(r, index, &manager)?;
+            }
             if !failed.is_empty()
                 && let Err(error) = self.recover(r, &done, &failed)
             {

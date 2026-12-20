@@ -131,7 +131,8 @@ extension CoreIPC {
     public struct GitStatus: Codable, Sendable, Equatable {
         public let id: Int64
         public let status, state: String
-        /// Only "ready" sets this. It means the terminal command may be shown, not that it is allowed.
+        public let project: String?
+        /// Readiness alone never authorizes branch creation.
         public let canCommit: Bool
         public let test: String?
         public let fileCount: Int?

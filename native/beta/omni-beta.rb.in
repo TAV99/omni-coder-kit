@@ -1,0 +1,31 @@
+cask "omni-beta" do
+  version "@BUILD@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/TAV99/omni-coder-kit/releases/download/beta-#{version}/omni-beta-#{version}.zip"
+  name "Omni Beta"
+  desc "Local AI agent workspace"
+  homepage "https://github.com/TAV99/omni-coder-kit"
+
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: :tahoe
+
+  installer script: {
+    executable: "/bin/bash",
+    args:       ["#{staged_path}/omni-beta-#{version}/install.sh", "--require-developer-id"],
+    sudo:       false,
+  }
+
+  uninstall script: {
+    executable:   "/bin/bash",
+    args:         ["#{staged_path}/omni-beta-#{version}/omni-beta", "uninstall"],
+    must_succeed: true,
+    sudo:         false,
+  }
+
+  caveats <<~EOS
+    Quit Omni Beta before uninstalling. The installer keeps backups and local runs.
+    Start Core from a terminal with your provider CLIs and Node 24 on PATH.
+  EOS
+end

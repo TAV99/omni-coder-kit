@@ -2,8 +2,7 @@ import AppKit
 import OmniCore
 import SwiftUI
 
-/// Export the accepted proposals as a .patch file or copy the diff. A local branch is created only
-/// by a person in a terminal; this view shows Core's Git readiness and draft copy.
+/// Export a patch or request an independently confirmed local branch from Core.
 /// On a real connection both actions fetch fresh patch bytes from Core.
 struct ShipInspector: View {
     let model: AppModel
@@ -35,6 +34,7 @@ struct ShipInspector: View {
                     LabeledContent("Ứng viên") { Text(Digest.short(digest)).monospaced() }
                 }
             }
+            if model.desktop?.candidate != nil { ReviewDiffButton(model: model) }
             if integrated {
                 Label("Core xác nhận đã tích hợp sau khi bạn duyệt trong terminal.", systemImage: "checkmark.seal.fill")
                     .foregroundStyle(Tone.evidence.text)
@@ -70,7 +70,12 @@ struct ShipInspector: View {
             if model.desktop != nil, model.rust?.client.health.supports("v1.git_status") == true {
                 HandoffSteps(ship: ship, git: model.desktop?.git, github: model.desktop?.github,
                              tracking: model.desktop?.tracking, integrated: integrated)
-                GitHandoffSection(git: model.desktop?.git, problem: model.desktop?.gitProblem) {
+                if let client = model.rust?.client, client.health.supports("v1.git_delivery"),
+                   let git = model.desktop?.git, let plan = CoreIPC.LocalDelivery(git) {
+                    LocalDeliveryButton(plan: plan, client: client, model: model).id(plan)
+                }
+                GitHandoffSection(git: model.desktop?.git, problem: model.desktop?.gitProblem,
+                                  offersNativeDelivery: model.rust?.client.health.supports("v1.git_delivery") == true && model.desktop?.git.flatMap(CoreIPC.LocalDelivery.init) != nil) {
                     Task { await model.refreshGit() }
                 }
             } else {

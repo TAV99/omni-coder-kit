@@ -214,3 +214,51 @@ fn worker_providers_share_budget_and_receipts_across_questions() {
     assert_eq!(count(&f.events(id), "worker_answer"), 1);
     assert_eq!(f.changed_projects(), 0);
 }
+
+#[test]
+fn isolated_default_checks_versions_and_preserves_both_start_requests() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    assert!(
+        f.health()["worker_capabilities"]["features"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("isolated_default"))
+    );
+    for coordinated in [true, false] {
+        let mut request = f.job(&format!("default-{coordinated}"), "w5-claude");
+        request["coordinated"] = json!(coordinated);
+        request["interactive"] = json!(coordinated);
+        let id = f.start(request.clone());
+        let gate = f.gate(id, "plan");
+        let policy = &gate["execution_policy"];
+        assert_eq!(policy["worker_context"], "task");
+        assert_eq!(policy["workspace"], "isolated");
+        assert_eq!(policy["worker_artifacts"], true);
+        assert_eq!(policy["worker_tools"]["versions"]["claude"], "offline 1.0");
+        assert_eq!(f.rpc("start", request)["replayed"], true);
+        f.approve(id);
+        f.status(id, "awaiting_human");
+        let evidence = f.get("task_workspaces", id);
+        let items = evidence["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(
+            items
+                .iter()
+                .all(|item| item["isolation_digest"].is_string())
+        );
+        assert_eq!(f.changed_projects(), 0);
+    }
+}
+
+#[test]
+fn isolated_default_blocks_stale_requested_pins_before_planning() {
+    let mut f = Fixture::new();
+    f.launch_workers(false).unwrap();
+    let mut j = job(&f, "stale");
+    j["execution_policy"]["worker_tools"]["versions"]["claude"] = json!("offline 1.1");
+    assert!(f.try_rpc("start", j).is_err());
+    assert_eq!(f.rpc("history", json!({})), json!([]));
+    assert_eq!(f.launches(".codex"), 2, "Only --version and login status");
+    assert_eq!(f.changed_projects(), 0);
+}

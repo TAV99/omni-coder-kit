@@ -60,14 +60,15 @@ enum RPC {
                     var data = try encoder.encode(Request(id: id, method: method, params: params))
                     data.append(10)
                     guard data.count <= requestLimit else { throw IPCError.invalidRequest }
-                    let reply = try exchange(home: home, data: data)
+                    let seconds = method == "v1.mcp_configure" ? 180 : (method == "v1.git_delivery" ? 150 : 30)
+                    let reply = try exchange(home: home, data: data, timeoutSeconds: seconds)
                     return try decode(reply, id: id)
                 })
             }
         }
     }
 
-    private static func exchange(home: URL, data: Data) throws -> Data {
+    private static func exchange(home: URL, data: Data, timeoutSeconds: Int) throws -> Data {
         var info = stat()
         guard home.isFileURL, lstat(home.path, &info) == 0,
               info.st_mode & S_IFMT == S_IFDIR, info.st_uid == geteuid(),
@@ -84,7 +85,7 @@ enum RPC {
         guard fd >= 0 else { throw IPCError.transport(errno) }
         defer { close(fd) }
         var yes: Int32 = 1
-        var timeout = timeval(tv_sec: 30, tv_usec: 0)
+        var timeout = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
         let size = socklen_t(MemoryLayout<timeval>.size)
         guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0,
               setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0,

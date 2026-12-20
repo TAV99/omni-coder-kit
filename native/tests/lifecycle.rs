@@ -583,6 +583,13 @@ fn coordinate_cli_recovers_quota_and_replays_the_review_after_restart() {
     assert_eq!(ready["state"], "ready", "{ready}");
     assert_eq!(ready["head"], git_cli(&["rev-parse", "HEAD"]));
     assert_eq!(draft["suggested_branch"], ready["branch"]);
+    assert_eq!(ready["project"], json!(project.canonicalize().unwrap()));
+    let mut stale = json!({"id":1,"head":ready["head"],"project":ready["project"],"branch":ready["branch"],
+        "digest":ready["digest"],"tested_digest":"stale"});
+    assert!(request(&state, "git_delivery", stale.clone()).is_err());
+    stale["tested_digest"] = ready["tested_digest"].clone();
+    stale["confirm"] = json!(true);
+    assert!(request(&state, "git_delivery", stale).is_err());
     let refused = command().args(["git-commit", "1", key]).output().unwrap();
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("terminal"));

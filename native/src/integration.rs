@@ -1,4 +1,4 @@
-//! Local CLI gate only. No network or IPC operation accepts consent.
+//! Checkout integration requires a terminal. Local branch delivery can also use a Core-owned macOS dialog.
 mod github;
 pub use github::{github, tracking::github_refresh};
 pub(crate) mod shipping;
@@ -83,7 +83,7 @@ fn load(db: &Connection, id: i64) -> Result<Candidate> {
     })
 }
 
-fn connect(home: &Path, write: bool) -> Result<Connection> {
+pub(crate) fn connect(home: &Path, write: bool) -> Result<Connection> {
     private_dir(home)?;
     let mode = if write {
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -97,7 +97,7 @@ fn connect(home: &Path, write: bool) -> Result<Connection> {
 }
 
 // Escape terminal controls and bidi formatting in both model and project text.
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         match c {

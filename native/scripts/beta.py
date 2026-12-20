@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release as r
@@ -76,8 +77,8 @@ def build_core(expected):
 
 def remap_flags(home, repo, cargo_home):
     """Hide build-machine paths. rustc applies the last matching prefix, so the most specific comes last."""
-    return " ".join(f"--remap-path-prefix={source}={target}" for source, target in
-                    ((home, "/home"), (cargo_home, "/cargo"), (repo, "/omni")))
+    pairs = ((home, "/home"), (cargo_home, "/cargo"), (repo, "/omni"))
+    return "\x1f".join(f"--remap-path-prefix={source}={target}" for source, target in pairs)
 
 
 def build_core_from_source():
@@ -92,15 +93,13 @@ def build_core_from_source():
     target = ROOT / "target/beta-core"
     home = Path.home()
     env = cargo_env(target)
-    env["RUSTFLAGS"] = remap_flags(home, REPO, Path(os.environ.get("CARGO_HOME", home / ".cargo")))
+    env["CARGO_ENCODED_RUSTFLAGS"] = remap_flags(home, REPO, Path(os.environ.get("CARGO_HOME", home / ".cargo")))
     subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "omni-core"],
                    cwd=ROOT, env=env, check=True, stdin=subprocess.DEVNULL)
     core = target / "release/omni-core"
-    # Core keeps one compile-time path, native/ itself, to find the TypeScript tools. On a GitHub
-    # runner that is the runner's checkout. Any other home path means the remapping failed.
-    data = core.read_bytes().replace(os.fsencode(ROOT), b"")
-    if os.fsencode(home) in data:
-        raise ValueError("The Core build still contains a home folder path")
+    data = core.read_bytes()
+    if any(os.fsencode(path) in data for path in (home, REPO, os.environ.get("CARGO_HOME", home / ".cargo"))):
+        raise ValueError("The Core build still contains a build-machine path")
     r.validate_image(core, r.sha(core), platform.machine())
     return core
 
@@ -163,12 +162,62 @@ def sign(path, identity, ident=None):
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(path)], check=True, stdin=subprocess.DEVNULL)
 
 
+def package_typescript(dest):
+    """Mirror build.rs's ordered tree digest. Do not ship npm's .bin symlinks or caches."""
+    source = ROOT / "tools/node_modules"
+    target = dest / "tools/node_modules"
+    for package in ("typescript", "@types", "undici-types"):
+        shutil.copytree(source / package, target / package, symlinks=True)
+    digest = hashlib.sha256()
+    for path in sorted(target.rglob("*"), key=str):
+        if path.is_symlink():
+            raise ValueError("Unexpected symlink in TypeScript tools")
+        if path.is_file():
+            digest.update(os.fsencode(path.relative_to(target)) + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    if digest.hexdigest() != (ROOT / "src/typescript.sha256").read_text().strip():
+        raise ValueError("Run bash setup.sh to restore pinned TypeScript dependencies")
+
+
+def verify_distribution(dest):
+    """Only a stapled app and Gatekeeper-approved binaries may reach the tap."""
+    app = dest / APP_NAME
+    subprocess.run(["/usr/bin/xcrun", "stapler", "validate", app], check=True, stdout=sys.stderr)
+    for path in (app, dest / "omni-core"):
+        subprocess.run(["/usr/bin/codesign", "--verify", "--strict", path], check=True)
+        subprocess.run(["/usr/sbin/spctl", "--assess", "--type", "execute", path], check=True)
+
+
+def notarize(dest, profile):
+    manifest = json.loads((dest / "manifest.json").read_text())
+    if manifest["signature"] != "developer-id" or manifest["core"]["source"] != "pinned-source":
+        raise ValueError("Notarization requires Developer ID and --core-from-source")
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "submission.zip"
+        subprocess.run(["/usr/bin/ditto", "-c", "-k", "--keepParent", dest, archive], check=True)
+        result = subprocess.check_output(["/usr/bin/xcrun", "notarytool", "submit", archive,
+                                          "--keychain-profile", profile, "--wait", "--output-format", "json"])
+        if json.loads(result)["status"] != "Accepted":
+            raise ValueError("Apple did not accept the notarization submission")
+    subprocess.run(["/usr/bin/xcrun", "stapler", "staple", dest / APP_NAME], check=True, stdout=sys.stderr)
+
+
+def render_cask(record):
+    build = record["build"]
+    if (type(build) is not int or build <= 0 or record["signature"] != "developer-id"
+            or record["core_source"] != "pinned-source" or record["archive"] != f"omni-beta-{build}.zip"):
+        raise ValueError("Expected a Developer ID source build named omni-beta-<build>")
+    return (TOOLS / "omni-beta.rb.in").read_text().replace("@BUILD@", str(build)).replace(
+        "@SHA256@", record["archive_sha256"])
+
+
 def assemble(dest, app, core, version, revision, now, identity=None, build=1, source="pinned-binary"):
     """Lay out the package folder. Kept separate from the builds so tests can use stand-ins."""
     if source not in ("pinned-binary", "pinned-source") or type(build) is not int or build <= 0:
         raise ValueError("Unknown Core source or build number")
     dest.mkdir(mode=0o755)
     subprocess.run(["/usr/bin/ditto", str(app), str(dest / APP_NAME)], check=True)
+    package_typescript(dest)
     unsigned = r.sha(core)
     shutil.copyfile(core, dest / "omni-core")
     (dest / "omni-core").chmod(0o755)
@@ -197,6 +246,10 @@ def seal(dest):
         raise ValueError("omni-core changed after packaging")
     if r.sha(dest / APP_NAME / "Contents/MacOS/OmniNative") != manifest["app"]["executable_sha256"]:
         raise ValueError("The app executable changed after packaging")
+    if manifest["signature"] == "developer-id":
+        if Path(f"{dest}.rb").exists():
+            raise ValueError("DEST.rb already exists")
+        verify_distribution(dest)
     files = write_sums(dest)
     return manifest, files, archive
 
@@ -214,6 +267,8 @@ def archive_and_report(dest, manifest, files, archive):
     """Write DEST.zip and DEST.update.json, and print a summary."""
     subprocess.run(["/usr/bin/ditto", "-c", "-k", "--keepParent", str(dest), str(archive)], check=True)
     record = update_record(manifest, archive)
+    if manifest["signature"] == "developer-id":
+        Path(f"{dest}.rb").write_text(render_cask(record))
     Path(f"{dest}.update.json").write_text(json.dumps(record, indent=2) + "\n")
     print(json.dumps({**record, "files": files, "package_sums_sha256": r.sha(dest / "SHA256SUMS"),
                       "update_record": f"{dest.name}.update.json"}, indent=2))
@@ -230,9 +285,14 @@ def main(argv):
                        help="build Core from the pinned sources without build-machine paths (GitHub builds)")
     sealing = commands.add_parser("seal", help="refresh checksums after notarization and stapling, then zip")
     sealing.add_argument("dest", type=Path)
+    apple = commands.add_parser("notarize", help="submit a Developer ID package, staple, verify and seal")
+    apple.add_argument("dest", type=Path)
+    apple.add_argument("--keychain-profile", required=True)
     args = parser.parse_args(argv)
     dest = args.dest
-    if args.command == "seal":
+    if args.command in ("seal", "notarize"):
+        if args.command == "notarize":
+            notarize(dest, args.keychain_profile)
         archive_and_report(dest, *seal(dest))
         return
     validate_destination(dest)
@@ -242,6 +302,8 @@ def main(argv):
     expected = r.evidence(r.CURRENT)
     revision = r.command("git", "rev-parse", "HEAD").decode().strip()
     build = commit_build()
+    if args.sign and args.sign != "-" and (not args.core_from_source or dest.name != f"omni-beta-{build}"):
+        raise ValueError("Use --core-from-source and name the package omni-beta-<build> for Developer ID")
     now = datetime.now(timezone.utc)
     version = beta_version(revision, datetime.fromtimestamp(build, timezone.utc))
     core = build_core_from_source() if args.core_from_source else build_core(expected)
@@ -249,7 +311,7 @@ def main(argv):
     manifest, files = assemble(dest, app, core, version, revision, now, args.sign, build,
                                "pinned-source" if args.core_from_source else "pinned-binary")
     if manifest["signature"] == "developer-id":
-        print("Signed. Notarize and staple the app as BETA.md describes, then run: scripts/beta.sh seal", dest)
+        print("Signed. Follow BETA.md to notarize", dest)
         return
     archive_and_report(dest, manifest, files, Path(f"{dest}.zip"))
 

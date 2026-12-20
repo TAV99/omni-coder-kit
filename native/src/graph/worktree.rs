@@ -28,7 +28,16 @@ struct FileStat {
     deletions: usize,
 }
 
-fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
+pub(super) fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
+    git_input(root, args, cancel, "")
+}
+
+pub(super) fn git_input(
+    root: &Path,
+    args: &[&str],
+    cancel: &AtomicBool,
+    input: &str,
+) -> Result<String> {
     let mut cmd = Command::new("/usr/bin/git");
     cmd.current_dir(root)
         .env_clear()
@@ -41,6 +50,7 @@ fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "--no-pager",
+            "--no-replace-objects",
             "--literal-pathspecs",
             "-c",
             "core.hooksPath=/dev/null",
@@ -55,7 +65,7 @@ fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
         ])
         .args(args);
     let (status, stdout, _) =
-        crate::provider::capture_process(cmd, "", cancel, Duration::from_secs(5))?;
+        crate::provider::capture_process(cmd, input, cancel, Duration::from_secs(5))?;
     ensure!(status.success(), FAILURE);
     Ok(String::from_utf8(stdout)?)
 }

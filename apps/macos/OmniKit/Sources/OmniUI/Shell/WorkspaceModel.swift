@@ -246,6 +246,11 @@ public final class WorkspaceModel {
         do {
             cliStatus = try await client.cliStatus(refresh: refresh)
             readError = nil
+            let run = model.run.flatMap { Int64($0.id) }
+            if let run, client.health.supports("v1.providers") {
+                reports = try? await client.providers(run: run)
+                reportsRun = run
+            }
             // A new check can change a CLI's version, so catalogs are read again when next needed.
             if refresh { catalogs = [:] }
         } catch {
@@ -335,9 +340,9 @@ public final class WorkspaceModel {
     }
 
     /// P6: only after the person asks. Opens the child, whose own gates start fresh.
-    public func recoverSession() async {
+    public func recoverSession(wave: CoreIPC.RecoveryWave? = nil) async {
         guard let runID = model.run?.id else { return }
-        guard await model.perform({ _ in _ = try await self.session.recoverSession(runID: runID) }) else { return }
+        guard await model.perform({ _ in _ = try await self.session.recoverSession(runID: runID, wave: wave) }) else { return }
         await afterLaunch()
     }
 

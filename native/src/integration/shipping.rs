@@ -1,4 +1,4 @@
-//! Local Git handoff. The service only inspects. A terminal confirmation
+//! Local Git handoff. A terminal confirmation or Core-owned macOS dialog
 //! authorizes a new ref and commit, never an edit to HEAD or the user's index.
 use super::*;
 use crate::{provider::capture_process, workspace};
@@ -287,6 +287,10 @@ impl Inspection {
         if git.base_modes(c, &head).is_err() {
             return Ok(Some("base_mismatch"));
         }
+        // Omit the desktop action for paths that need the terminal's escaped display.
+        if let Some(path) = self.project.to_str().filter(|path| dialog_path(path)) {
+            self.view["project"] = json!(path);
+        }
         Ok(Some("ready"))
     }
 }
@@ -411,4 +415,101 @@ pub(super) fn draft(id: i64, c: &Candidate) -> Value {
     json!({"id":id,"digest":c.digest,"tested_digest":c.tested_digest,"published":false,
         "suggested_branch":branch(id,&c.digest),"pull_request":{"title":title,"body":body,"draft":true},
         "release_notes":format!("## Proposed changes\n\n{files}")})
+}
+
+// The socket carries a proposed plan only. Consent is collected separately by Core.
+#[derive(Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Delivery {
+    id: i64,
+    project: String,
+    head: String,
+    branch: String,
+    digest: String,
+    tested_digest: String,
+}
+
+fn dialog_path(path: &str) -> bool {
+    path.len() <= 512 && !path.contains('\n') && visible(path) == path
+}
+
+#[cfg(test)]
+#[test]
+fn unsafe_dialog_paths_keep_terminal_delivery_only() {
+    assert!(dialog_path("/Users/Đạt/Project A"));
+    for path in ["/a\nb", "/a\u{202e}b", "/a\\b", &"/".repeat(513)] {
+        assert!(!dialog_path(path));
+    }
+}
+
+impl Delivery {
+    fn validate(&self, db: &Connection) -> Result<()> {
+        let view = inspect(db, self.id)?.status();
+        ensure!(
+            view["can_commit"] == true
+                && view["project"] == self.project
+                && view["head"] == self.head
+                && view["branch"] == self.branch
+                && view["digest"] == self.digest
+                && view["tested_digest"] == self.tested_digest,
+            "Git delivery changed. Refresh the selected candidate"
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn confirm(&self) -> Result<bool> {
+        // Fixed script, no interpolated source, no shell. Escape and timeout both decline.
+        let mut cmd = Command::new("/usr/bin/osascript");
+        cmd.env_clear().env("PATH","/usr/bin:/bin").current_dir("/")
+           .arg("-").arg(format!(
+            "Run {} · {}\nNhánh {}\nHEAD {}\nĐã test {}\nĐã review {}\n\nTạo một commit cục bộ không ký. Không chạy Git hook, đổi checkout, staging hay push.",
+            self.id, self.project, self.branch, self.head, self.tested_digest, self.digest));
+        let (status, out, _) = capture_process(
+            cmd,
+            include_str!("delivery.applescript"),
+            &AtomicBool::new(false),
+            Duration::from_secs(95),
+        )?;
+        ensure!(status.success(), "macOS could not confirm Git delivery");
+        Ok(out == b"create-local-branch\n")
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn confirm(&self) -> Result<bool> {
+        anyhow::bail!("The native Git dialog requires macOS")
+    }
+}
+
+pub(crate) fn deliver(home: &Path, plan: Delivery) -> Result<Value> {
+    plan.validate(&connect(home, false)?)?;
+    if !plan.confirm()? {
+        return Ok(json!({"id":plan.id,"created":false}));
+    }
+    let mut db = connect(home, true)?;
+    plan.validate(&db)?;
+    let record = create(&mut db, plan.id, &plan.digest, &plan.head)?;
+    Ok(json!({"id":plan.id,"created":true,"branch":record.branch,"commit":record.commit}))
+}
+
+#[cfg(test)]
+#[test]
+fn delivery_binds_every_displayed_field_and_rejects_wire_consent() {
+    let dir = crate::private_scratch().unwrap();
+    let (db, project, digest) = super::git_tests::repo(&dir.path().canonicalize().unwrap());
+    let v = inspect(&db, 1).unwrap().status();
+    let plan = json!({"id":1,"project":project,"head":v["head"],"branch":v["branch"],
+        "digest":digest,"tested_digest":v["tested_digest"]});
+    let decode = serde_json::from_value::<Delivery>;
+    decode(plan.clone()).unwrap().validate(&db).unwrap();
+    for field in ["project", "head", "branch", "digest", "tested_digest"] {
+        let mut stale = plan.clone();
+        stale[field] = json!("stale");
+        assert!(decode(stale).unwrap().validate(&db).is_err());
+    }
+    let mut forged = plan.clone();
+    forged["confirmed"] = json!(true);
+    assert!(decode(forged).is_err());
+    std::fs::write(project.join("value.py"), "changed").unwrap();
+    assert!(decode(plan).unwrap().validate(&db).is_err());
 }

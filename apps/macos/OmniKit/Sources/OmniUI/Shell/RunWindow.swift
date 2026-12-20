@@ -84,9 +84,9 @@ public struct RunWindow: View {
         .navigationTitle(title)
         .navigationSubtitle(isRunSelected ? subtitle : selection == nil ? (workspace == nil ? sampleLabel ?? "" : "Rust Core") : workspace?.projectName ?? projectName)
         .toolbar { toolbar }
-        // Providers has nothing to inspect; every other page keeps its inspector column.
+        // CLI and MCP settings use the full content column.
         .onChange(of: selection) { _, newSelection in
-            showsInspector = newSelection != .providers
+            showsInspector = newSelection != .providers && newSelection != .tools
             // Picking a history row shows that run; Core restores its gate and dispatches nothing.
             if case .run(let id) = newSelection, id != model.run?.id, let workspace, let runID = Int64(id) {
                 Task { await workspace.open(run: runID) }
@@ -166,6 +166,7 @@ public struct RunWindow: View {
         case .team: "Đội & preset"
         case .extensions: "Skills, MCP & plugin"
         case .memory: "Ghi chú dự án"
+        case .tools: "Công cụ MCP"
         case .providers: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp"
         // The toolbar shares a narrow window with the view picker; the full goal is in the header.
         case .run, nil: model.run.map { RunTitle.short($0.goal, limit: isCompact ? 18 : 32) } ?? projectName
@@ -197,7 +198,7 @@ public struct RunWindow: View {
                 RunControls(model: model, facts: desktop.facts, confirmCancel: { confirmsCancel = true })
             }
         }
-        if selection != .providers {
+        if selection != .providers && selection != .tools {
             ToolbarItem(placement: .primaryAction) {
                 Button("Bảng chi tiết", systemImage: "sidebar.trailing") {
                 showsInspector.toggle()
@@ -236,6 +237,9 @@ public struct RunWindow: View {
         items.append(PaletteItem(group: .goTo, title: "Đội & preset") { selection = .team })
         items.append(PaletteItem(group: .goTo, title: "Skills, MCP & plugin") { selection = .extensions })
         if workspace?.memory != nil { items.append(PaletteItem(group: .goTo, title: "Ghi chú dự án") { selection = .memory }) }
+        if workspace?.client.supportsMCPGateway == true {
+            items.append(PaletteItem(group: .settings, title: "Công cụ MCP") { selection = .tools })
+        }
         items.append(PaletteItem(group: .settings, title: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp") { selection = .providers })
         items.append(PaletteItem(group: .settings, title: showsInspector ? "Ẩn bảng chi tiết" : "Hiện bảng chi tiết", shortcut: "⌥⌘I") {
             showsInspector.toggle()
@@ -302,6 +306,13 @@ public struct RunWindow: View {
             } else {
                 ContentUnavailableView("Chưa hỗ trợ", systemImage: "note.text",
                                        description: Text("Core này chưa có ghi chú dự án. Khởi động lại Core bản mới khi không có run nào chạy."))
+            }
+        case .tools:
+            if let workspace, workspace.client.supportsMCPGateway {
+                MCPSettingsView(client: workspace.client, project: workspace.canonicalProject)
+                    .id(workspace.canonicalProject)
+            } else {
+                ContentUnavailableView("Core chưa hỗ trợ công cụ MCP", systemImage: "wrench.and.screwdriver")
             }
         case .providers:
             if let workspace, workspace.client.supportsCLICheck {

@@ -5,12 +5,14 @@ import io
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import beta
@@ -146,6 +148,73 @@ class Package(unittest.TestCase):
         self.assertEqual(self.rows(self.home / ".omni-native/core.sqlite3"), ["one"])
         self.assertTrue(any((self.support / "Backups").iterdir()))
 
+    def test_installed_typescript(self):
+        pkg = self.package("a")
+        self.run_tool(pkg / "install.sh")
+        image = self.support / "Core" / self.state()["core"]
+        compiler = image / "tools/node_modules/typescript/lib/_tsc.js"
+        self.assertFalse((image / "tools/node_modules/.bin").exists())
+        self.assertEqual(beta.r.sha(compiler), beta.r.sha(beta.ROOT / "tools/node_modules/typescript/lib/_tsc.js"))
+        compiler.write_text("corrupt")
+        refused = self.run_tool(pkg / "install.sh", "--reinstall", ok=False)
+        self.assertIn("tools are damaged", refused.stderr)
+
+    def test_notarization_and_cask(self):
+        pkg = self.package("a")
+        self.assertIn("Developer ID", self.run_tool(pkg / "install.sh", "--require-developer-id", ok=False).stderr)
+        with self.assertRaises(ValueError):
+            beta.notarize(pkg, "unused")
+        data = dict(build=12, signature="developer-id", core_source="pinned-source",
+                    archive="omni-beta-12.zip", archive_sha256="b" * 64)
+        cask = beta.render_cask(data)
+        self.assertIn('version "12"', cask)
+        self.assertIn('sha256 "' + "b" * 64 + '"', cask)
+        self.assertIn("--require-developer-id", cask)
+        with self.assertRaises(ValueError):
+            beta.render_cask(dict(data, signature="ad-hoc"))
+
+    def test_notarization_requires_acceptance_and_gatekeeper(self):
+        pkg = self.package("a", 12)
+        manifest = json.loads((pkg / "manifest.json").read_text())
+        manifest["signature"] = "developer-id"
+        manifest["core"]["source"] = "pinned-source"
+        (pkg / "manifest.json").write_text(json.dumps(manifest))
+        with patch.object(subprocess, "run") as run, patch.object(subprocess, "check_output") as submit:
+            submit.return_value = b'{"status":"Invalid"}'
+            with self.assertRaises(ValueError):
+                beta.notarize(pkg, "test-profile")
+            self.assertEqual(run.call_count, 1)  # ditto only
+            submit.return_value = b'{"status":"Accepted"}'
+            beta.notarize(pkg, "test-profile")
+            self.assertIn("staple", run.call_args.args[0])
+            self.assertIn("--keychain-profile", submit.call_args.args[0])
+
+            def refuse_core(command, **kwargs):
+                if command[0] == "/usr/sbin/spctl" and command[-1] == pkg / "omni-core":
+                    raise subprocess.CalledProcessError(1, command)
+
+            run.side_effect = refuse_core
+            with self.assertRaises(subprocess.CalledProcessError):
+                beta.seal(pkg)
+            self.assertFalse(Path(f"{pkg}.zip").exists())
+
+    @unittest.skipUnless(os.environ.get("OMNI_TS_TEST_IMAGE"), "requires the Cargo lib test image")
+    def test_relocated_typescript(self):
+        pkg = self.package("a")
+        self.run_tool(pkg / "install.sh")
+        image = self.support / "Core" / self.state()["core"]
+        binary = image / "relocated"
+        shutil.copy2(os.environ["OMNI_TS_TEST_IMAGE"], binary)
+        self.env["PATH"] = os.environ["PATH"]
+        command = [binary, "typescript_compiles_new_modules_then_runs_node_tests", "--nocapture"]
+        result = subprocess.run(command, cwd=self.home, env=self.env, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("1 passed", result.stdout)
+        (image / "tools/node_modules/typescript/bin/tsc").write_text("corrupt")
+        failed = subprocess.run(command, cwd=self.home, env=self.env, capture_output=True, text=True, timeout=90)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("do not match the pinned compiler", failed.stderr)
+
     def test_refusals(self):
         first, second = self.package("a"), self.package("b")
         (second / "README.md").write_text("changed\n")
@@ -232,7 +301,7 @@ class Package(unittest.TestCase):
         with self.assertRaises(ValueError):
             beta.write_sums(folder)
         flags = beta.remap_flags(Path("/Users/u"), Path("/Users/u/w/omni"), Path("/Users/u/.cargo"))
-        self.assertEqual(flags.split(), ["--remap-path-prefix=/Users/u=/home", "--remap-path-prefix=/Users/u/.cargo=/cargo",
+        self.assertEqual(flags.split("\x1f"), ["--remap-path-prefix=/Users/u=/home", "--remap-path-prefix=/Users/u/.cargo=/cargo",
                                          "--remap-path-prefix=/Users/u/w/omni=/omni"])
         with self.assertRaises(ValueError):
             beta.assemble(self.root / "bad", folder, folder / "a b.txt", "v", "a" * 40, NOW, build=0)

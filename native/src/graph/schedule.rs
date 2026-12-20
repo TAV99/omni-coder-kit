@@ -66,13 +66,41 @@ fn max_parallel() -> usize {
 const MIN_WORKER_BYTES: usize = 1024;
 
 impl Policy {
+    /// Called only for a new request, after validating the original mode and grants.
+    /// Never change a saved job, an approved recovery or a deserialized policy.
+    pub(crate) fn fresh(
+        request: Option<Self>,
+        team: &[Agent],
+        pins: &crate::worker::providers::Pins,
+    ) -> Result<Self> {
+        let mut policy = match request {
+            Some(policy) => policy,
+            None => serde_json::from_value(json!({}))?,
+        };
+        policy.worker_context = WorkerContext::Task;
+        policy.workspace = Workspace::Isolated;
+        policy.worker_artifacts = true;
+        policy.worker_tools = Some(pins.bind(team, policy.worker_tools)?);
+        policy.validate()?;
+        Ok(policy)
+    }
+
     // Static field support only. Health must stay off the database, provider
     // and filesystem paths, even with a busy writer or no installed CLIs.
     pub(crate) fn worker_capabilities() -> Value {
         use crate::worker::{self, providers};
+        let mut features = vec![
+            "isolated_workspace",
+            "worker_tools",
+            "context_compaction",
+            "worker_artifacts",
+        ];
+        if !providers::legacy() {
+            features.push("isolated_default");
+        }
         json!({
             "version": 1,
-            "features": ["isolated_workspace", "worker_tools", "context_compaction", "worker_artifacts"],
+            "features": features,
             "providers": providers::CLIS,
             "limits": {
                 "min_calls": providers::CALLS.start(),

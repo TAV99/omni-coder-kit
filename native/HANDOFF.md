@@ -1,4 +1,8 @@
-# Omni Native Core handoff · 2026-12-19
+# Omni Native Core handoff · 2026-12-20
+
+## Phase A working tree on 296698cd
+
+Read the [acceptance notes](PHASE-A.md) before the historical entries below. New editing runs use isolated checked patches and CLI preflight. Ship can request local branch creation with a Core-owned macOS confirmation. The installed beta and release pins are separate from this candidate.
 
 ## CLI check and model catalog · 2026-12-20
 
@@ -30,7 +34,7 @@ Owner decisions: no Apple Developer account, so packages are ad-hoc signed and t
 - **App.** The beta opens on a Mở dự án view with the folder picker instead of the sample (`LaunchStart`, `ProjectStartView`). `OmniUI/Update` adds `BetaUpdater` and `UpdatePrompt`, with the check at launch and in **Omni › Kiểm tra cập nhật…**.
 - **Checks.** `beta_checks.py` (7 tests), `BetaUpdaterTests` (7) and `LaunchStartTests` (4).
 - **Trial.** Scratch home with a local feed: build 100 offered build 200, downloaded it, quit, and backed up the store. It installed with no quarantine, restarted Core and reopened. Build 200 then reported it was up to date, and rollback to 100 with the real Core passed.
-- **Known limit.** Core keeps the build-time `native/` path for its TypeScript tools, so TypeScript test runs fail on testers' Macs. This was already true of the pinned binary.
+- **Historical limit of the pinned beta.** That binary keeps the build-time `native/` path for its TypeScript tools, so TypeScript test runs fail on testers' Macs. This was already true of the pinned binary.
 - **Still open.** The first workflow run on `main`, a browser download on a second Mac, and live CLI requalification on `22d4effe`.
 
 ## Internal beta package · 2026-12-19

@@ -1,8 +1,8 @@
 # W7 · Private worker artifacts and shared edits
 
-## Opt in
+## Default storage
 
-Use the [fixture policy](examples/coordinate/worker-artifacts.json) only in an interactive, coordinated CLI job on a known W7 Core with a separate private home. The version pins belong to offline doubles. The plan gate carries `execution_policy.worker_artifacts`. Enabling it requires [worker tools](WORKER-PROVIDERS.md), an isolated workspace and task context. Omission and false keep the older job format. Desktop clients must [negotiate the worker_artifacts feature](WORKER-IPC.md) before sending true.
+Fresh editing runs use private artifacts. The plan gate shows `execution_policy.worker_artifacts`, exact CLI pins, an isolated workspace and task context. The [fixture policy](examples/coordinate/worker-artifacts.json) uses versions of offline doubles. Retain a separate home for compatibility tests. Older jobs and the diagnostic path keep the stored setting. [Worker negotiation](WORKER-IPC.md) explains the capability checks.
 
 | Scope | Limit when enabled |
 | --- | --- |
