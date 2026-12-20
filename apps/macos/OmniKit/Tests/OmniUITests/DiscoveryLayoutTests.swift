@@ -12,9 +12,10 @@ import Testing
 @Suite struct DiscoveryLayoutTests {
     static let narrowDetail: CGFloat = 440
 
-    private func discoveryView(project: String) throws -> DiscoveryView {
+    private func discoveryView(project: String, catalog: Bool = false) throws -> DiscoveryView {
+        let catalogMethods = catalog ? #","v1.models","v1.cli_status""# : ""
         let health = try RPC.decoder().decode(CoreIPC.Health.self, from: Data(
-            #"{"protocol":1,"pid":1,"running":0,"version":"0.1.0","methods":["v1.approve_plan","v1.decide_candidate","v1.discovery_open","v1.discovery_list","v1.discovery_read","v1.discovery_send","v1.discovery_cancel","v1.discovery_rename","v1.discovery_fork","v1.discovery_archive","v1.discovery_search"]}"#.utf8
+            (#"{"protocol":1,"pid":1,"running":0,"version":"0.1.0","methods":["v1.approve_plan","v1.decide_candidate","v1.discovery_open","v1.discovery_list","v1.discovery_read","v1.discovery_send","v1.discovery_cancel","v1.discovery_rename","v1.discovery_fork","v1.discovery_archive","v1.discovery_search""# + catalogMethods + "]}").utf8
         ))
         let home = URL(filePath: "/private/tmp/omni-layout-unused")
         let client = RustCoreClient(health: health, home: home)
@@ -72,6 +73,18 @@ import Testing
         #expect(await windowWidth(around: Color.clear) == 1024)
         let width = await windowWidth(around: try discoveryView(project: "project"))
         #expect(width == 1024, "the split view grew the window to \(width) pt")
+    }
+
+    // The catalog model and effort pickers narrowed the sidebar by about 11 pt in the
+    // CLI-check screen check (2026-12-20).
+    @Test func catalogPickersKeepTheRunWindowAtItsMinimumWidth() async throws {
+        _ = NSApplication.shared.setActivationPolicy(.prohibited)
+        let view = try discoveryView(project: "project", catalog: true)
+        #expect(view.workspace.client.supportsModelCatalog)
+        let width = await windowWidth(around: view)
+        #expect(width == 1024, "the split view grew the window to \(width) pt")
+        let fits = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1, height: 900)).width
+        #expect(fits <= Self.narrowDetail, "start screen needs \(fits) pt")
     }
 
     @Test func headerFoldsThreadActionsInTheNarrowDetailColumn() {

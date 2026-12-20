@@ -23,6 +23,14 @@ public final class WorkspaceModel {
     /// The last explicit version check for worker pins. Only `checkWorkerVersions` sets it.
     public private(set) var workerPinCheck: WorkerPinCheck?
     public private(set) var checkingWorkerPins = false
+    /// The last `v1.cli_status` answer: install and sign-in state of each CLI.
+    public private(set) var cliStatus: CoreIPC.CLIStatusReport?
+    public private(set) var checkingCLIs = false
+    /// Model catalogs, asked for lazily when a picker or the check page first needs one.
+    public private(set) var catalogs: [Runtime: CoreIPC.ModelCatalog] = [:]
+    public private(set) var catalogLoading: Set<Runtime> = []
+    /// CLIs used by the preset last opened, for the sidebar warning.
+    public private(set) var presetRuntimes: Set<Runtime> = []
     /// The last read that failed, in words for the person. Reads never start work.
     public private(set) var readError: String?
     @ObservationIgnored private var historyLoading = false
@@ -230,13 +238,52 @@ public final class WorkspaceModel {
         }
     }
 
+    /// Reads the saved check, or with `refresh` checks every CLI again. Runs no model.
+    public func checkCLIs(refresh: Bool) async {
+        guard client.supportsCLICheck, !checkingCLIs else { return }
+        checkingCLIs = true
+        defer { checkingCLIs = false }
+        do {
+            cliStatus = try await client.cliStatus(refresh: refresh)
+            readError = nil
+            // A new check can change a CLI's version, so catalogs are read again when next needed.
+            if refresh { catalogs = [:] }
+        } catch {
+            readError = AppModel.message(for: error)
+        }
+    }
+
+    /// One CLI's catalog, read once per window unless `refresh` asks Core to scan again.
+    @discardableResult
+    public func catalog(for runtime: Runtime, refresh: Bool = false) async -> CoreIPC.ModelCatalog? {
+        guard client.supportsModelCatalog else { return nil }
+        if !refresh, let cached = catalogs[runtime] { return cached }
+        guard !catalogLoading.contains(runtime) else { return nil }
+        catalogLoading.insert(runtime)
+        defer { catalogLoading.remove(runtime) }
+        do {
+            let catalog = try await client.models(provider: runtime, refresh: refresh)
+            catalogs[runtime] = catalog
+            return catalog
+        } catch {
+            readError = AppModel.message(for: error)
+            return nil
+        }
+    }
+
     /// Read-only skill, MCP and plugin inventory for this project and a complete team.
     public func inventory(team: [CoreIPC.Agent]?) async throws -> CoreIPC.Extensions {
         try await client.extensions(project: canonicalProject, team: team)
     }
 
     public func team(named name: String) async -> [CoreIPC.Agent]? {
-        do { return try await client.team(name) } catch { readError = AppModel.message(for: error); return nil }
+        do {
+            let team = try await client.team(name)
+            presetRuntimes = Set(team.flatMap { agent in
+                agent.connection == "cli" ? [agent.provider] + (agent.fallbackClis ?? []).map(\.provider) : []
+            })
+            return team
+        } catch { readError = AppModel.message(for: error); return nil }
     }
 
     /// Saves a complete preset for future runs. Active runs keep their frozen team.
@@ -247,6 +294,10 @@ public final class WorkspaceModel {
             teams = try await client.teams()
             readError = nil
             return true
+        } catch IPCError.remote(_, let message) where DiscoveryText.catalogIssue(message) != nil {
+            // Core names a stale model or effort in English; say it in Vietnamese.
+            readError = DiscoveryText.catalogIssue(message)
+            return false
         } catch {
             readError = AppModel.message(for: error)
             return false

@@ -10,7 +10,8 @@ struct TeamReviewView: View {
     let canSendCommands: Bool
     var onRunStarted: (Int64) -> Void = { _ in }
     /// Opens Đội & preset with a new preset whose Lead keeps this thread's CLI and model.
-    var openTeam: (CoreIPC.LeadRequirement) -> Void = { _ in }
+    /// With a preset name, opens that preset; without, a new one.
+    var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
 
     @State private var selectedPreset: String = ""
     @State private var presetTeam: [CoreIPC.Agent] = []
@@ -26,6 +27,7 @@ struct TeamReviewView: View {
     @State private var routePaths = ""
     @State private var routeOrder: [String] = []
     @State private var isStartingPlan = false
+    @State private var showsAdvanced = false
 
     private var availableWorkers: [CoreIPC.Agent] {
         presetTeam.filter { $0.role == .worker }
@@ -71,9 +73,20 @@ struct TeamReviewView: View {
         !presetTeam.isEmpty && !presetTeam.contains { $0.keeps(snapshot.leadRequirement) }
     }
 
+    /// Core refuses a develop team without a fitting editor; say why before the tester previews.
+    private var developIssue: String? {
+        presetTeam.isEmpty ? nil : DiscoveryText.developIssue(team: selectedTeam, test: trimmedTest)
+    }
+
+    /// Core refuses a model or effort that left its CLI's catalog; name the agent before the preview.
+    private var catalogProblem: String? {
+        presetTeam.isEmpty ? nil
+            : selectedTeam.lazy.compactMap { CoreIPC.ModelOption.problem($0, catalogs: workspace.catalogs) }.first
+    }
+
     private var canPropose: Bool {
         session.canAssembleTeam && canSendCommands && !selectedPreset.isEmpty && !trimmedTest.isEmpty
-            && !presetMissesLead
+            && !presetMissesLead && developIssue == nil && catalogProblem == nil
     }
 
     private var canStartPlan: Bool {
@@ -190,7 +203,7 @@ struct TeamReviewView: View {
                     Text("Chưa có preset đã lưu. Tạo preset trong mục Đội & preset trước.")
                         .font(.callout)
                         .foregroundStyle(Tone.attention.text)
-                    Button("Mở Đội & preset") { openTeam(snapshot.leadRequirement) }
+                    Button("Mở Đội & preset") { openTeam(snapshot.leadRequirement, nil) }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Picker("Preset đội", selection: $selectedPreset) {
@@ -219,19 +232,12 @@ struct TeamReviewView: View {
                         .font(.callout)
                         .foregroundStyle(Tone.attention.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Tạo preset mới") { openTeam(snapshot.leadRequirement) }
+                    Button("Tạo preset mới") { openTeam(snapshot.leadRequirement, nil) }
                 }
             } else {
                 Text(DiscoveryText.leadRequirement(snapshot.leadRequirement))
                     .font(.caption)
                     .foregroundStyle(Palette.secondaryText)
-            }
-
-            HStack(spacing: Metrics.md) {
-                Text("Tệp test tương đối").font(.callout).bold()
-                TextField("Ví dụ: test.js", text: $testPath)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 260)
             }
 
             if !availableWorkers.isEmpty {
@@ -240,7 +246,7 @@ struct TeamReviewView: View {
                     ForEach(availableWorkers, id: \.name) { worker in
                         Toggle(isOn: workerBinding(worker.name)) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(worker.name) · \(DiscoveryText.provider(worker.provider))\(worker.model.map { $0.isEmpty ? "" : " (\($0))" } ?? "")")
+                                Text("\(worker.name) · \(DiscoveryText.agentLine(worker))")
                                 Text(DesignReviewText.grantsSummary(for: worker))
                                     .font(.caption)
                                     .foregroundStyle(Palette.secondaryText)
@@ -251,32 +257,48 @@ struct TeamReviewView: View {
                 }
             }
 
-            if workspace.client.supportsExecutionPolicy {
-                ExecutionPolicySection(
-                    policy: $executionPolicy,
-                    mode: .coordinate,
-                    providers: workerProviders,
-                    support: workspace.client.workerSupport,
-                    team: selectedTeam,
-                    workspace: workspace
-                )
-            }
-
-            if workspace.client.supportsWorkerQuestions {
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Toggle("Cho phép worker hỏi làm rõ khi thực thi (tối đa 1 câu/lượt)", isOn: $workerQuestions)
-                        .toggleStyle(.checkbox)
-                    Text("Tắt mặc định. Câu hỏi làm rõ của worker được ghi vào mã băm đội và tách biệt hoàn toàn với câu hỏi lập kế hoạch (P8). Có thể tốn thêm lượt gọi CLI khi Lead/đồng đội kiểm chứng.")
-                        .font(.caption)
-                        .foregroundStyle(Palette.secondaryText)
+            if let catalogProblem, !presetMissesLead {
+                HStack(spacing: Metrics.md) {
+                    Label(catalogProblem, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(Tone.attention.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Sửa preset “\(selectedPreset)”") { openTeam(snapshot.leadRequirement, selectedPreset) }
                 }
             }
 
-            if session.supportsProviderRegistry, !selectedPreset.isEmpty {
-                providerRegistrySection
+            if let developIssue, !presetMissesLead {
+                HStack(spacing: Metrics.md) {
+                    Label(developIssue, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(Tone.attention.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Sửa preset “\(selectedPreset)”") { openTeam(snapshot.leadRequirement, selectedPreset) }
+                }
             }
 
+            DisclosureGroup(isExpanded: $showsAdvanced) {
+                advancedOptions.padding(.top, Metrics.sm)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tùy chọn nâng cao").font(.callout).bold()
+                    Text(advancedSummary)
+                        .font(.caption)
+                        .foregroundStyle(trimmedTest.isEmpty ? Tone.attention.text : Palette.secondaryText)
+                }
+            }
+            .onChange(of: trimmedTest.isEmpty) { _, empty in if empty { showsAdvanced = true } }
+
+            // Step 1 of 2. Until a current preview exists this is the way forward, so it leads.
+            Text(needsPreview
+                 ? "Bước 1/2: bấm Xem trước đội. Core kiểm tra đội ngay trên máy (không gọi CLI), rồi nút Yêu cầu Lead lập kế hoạch hiện bên dưới."
+                 : "Bước 2/2: xem lại đội bên dưới rồi bấm Yêu cầu Lead lập kế hoạch.")
+                .font(.callout)
+                .foregroundStyle(needsPreview ? Color.primary : Palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: Metrics.sm) {
+                previewButton
                 Button("Nhờ Lead gợi ý đội") {
                     Task {
                         _ = await session.proposeTeam(
@@ -291,21 +313,8 @@ struct TeamReviewView: View {
                 .disabled(!canPropose)
                 .help("Chạy 1 lượt CLI Lead để chọn tập con worker từ preset (không tự chạy khi duyệt thiết kế).")
 
-                Button("Xem trước đội đã chọn") {
-                    Task {
-                        _ = await session.proposeTeam(
-                            preset: selectedPreset,
-                            test: trimmedTest,
-                            workers: orderedSelectedWorkers,
-                            workerQuestions: workerQuestions,
-                            executionPolicy: executionPolicy
-                        )
-                    }
-                }
-                .disabled(!canPropose || orderedSelectedWorkers.isEmpty || orderedSelectedWorkers.count > 4)
-                .help("Phân giải đội cục bộ tại Core (0 lượt gọi CLI). Yêu cầu chọn 1–4 worker.")
-
-                if session.supportsTeamRoute && !availableWorkers.isEmpty {
+                // Routing rules live in the advanced options; preview by them only when those are open.
+                if session.supportsTeamRoute && !availableWorkers.isEmpty && showsAdvanced {
                     Button("Xem trước theo định tuyến ưu tiên") {
                         let prefer = routeOrder.isEmpty ? orderedSelectedWorkers : routeOrder
                         let parsedPaths = routePaths
@@ -337,6 +346,74 @@ struct TeamReviewView: View {
                 .foregroundStyle(Palette.secondaryText)
         }
         .disabled(snapshot.runId != nil || !session.canAssembleTeam || !canSendCommands)
+    }
+
+    /// Test file, execution schedule, worker questions and routing: most runs keep the defaults.
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: Metrics.md) {
+            HStack(spacing: Metrics.md) {
+                Text("Tệp test tương đối").font(.callout).bold()
+                TextField("Ví dụ: test.js", text: $testPath)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 260)
+            }
+
+            if workspace.client.supportsExecutionPolicy {
+                ExecutionPolicySection(
+                    policy: $executionPolicy,
+                    mode: .coordinate,
+                    providers: workerProviders,
+                    support: workspace.client.workerSupport,
+                    team: selectedTeam,
+                    workspace: workspace
+                )
+            }
+
+            if workspace.client.supportsWorkerQuestions {
+                VStack(alignment: .leading, spacing: Metrics.xs) {
+                    Toggle("Cho phép worker hỏi làm rõ khi thực thi (tối đa 1 câu/lượt)", isOn: $workerQuestions)
+                        .toggleStyle(.checkbox)
+                    Text("Tắt mặc định. Câu hỏi làm rõ của worker được ghi vào mã băm đội và tách biệt hoàn toàn với câu hỏi lập kế hoạch (P8). Có thể tốn thêm lượt gọi CLI khi Lead/đồng đội kiểm chứng.")
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondaryText)
+                }
+            }
+
+            if session.supportsProviderRegistry, !selectedPreset.isEmpty {
+                providerRegistrySection
+            }
+        }
+    }
+
+    private var advancedSummary: String {
+        var parts = [trimmedTest.isEmpty ? "Cần tệp test" : "Test: \(trimmedTest)"]
+        parts.append(executionPolicy == nil ? "lịch mặc định" : "lịch tự đặt")
+        if workerQuestions { parts.append("worker được hỏi làm rõ") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var needsPreview: Bool { snapshot.assembly == nil || isPreviewStale }
+
+    @ViewBuilder
+    private var previewButton: some View {
+        let button = Button("Xem trước đội") {
+            Task {
+                _ = await session.proposeTeam(
+                    preset: selectedPreset,
+                    test: trimmedTest,
+                    workers: orderedSelectedWorkers,
+                    workerQuestions: workerQuestions,
+                    executionPolicy: executionPolicy
+                )
+            }
+        }
+        .disabled(!canPropose || orderedSelectedWorkers.isEmpty || orderedSelectedWorkers.count > 4)
+        .help("Phân giải đội đã chọn tại Core (0 lượt gọi CLI). Yêu cầu chọn 1–4 worker.")
+        if needsPreview {
+            button.buttonStyle(.borderedProminent)
+        } else {
+            button
+        }
     }
 
     private func assemblyPreview(_ assembly: CoreIPC.DiscoveryAssembly) -> some View {
@@ -426,7 +503,7 @@ struct TeamReviewView: View {
                 Text(roleLabel(agent.role))
                     .font(.caption)
                     .foregroundStyle(Palette.secondaryText)
-                Text("\(DiscoveryText.provider(agent.provider))\(agent.model.map { $0.isEmpty ? "" : " · \($0)" } ?? "")")
+                Text(DiscoveryText.agentLine(agent))
                     .font(.callout)
             }
             Text(DesignReviewText.grantsSummary(for: agent))
@@ -478,6 +555,7 @@ struct TeamReviewView: View {
         defer { loadingPreset = false }
         if let loaded = await workspace.team(named: name) {
             presetTeam = loaded
+            for runtime in workspace.presetRuntimes { await workspace.catalog(for: runtime) }
             let workerNames = loaded.filter { $0.role == .worker }.map(\.name)
             routeOrder = workerNames
             let valid = Set(workerNames)

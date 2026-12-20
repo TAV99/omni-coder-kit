@@ -13,6 +13,16 @@ struct CoreTeamView: View {
     @State private var status: String?
 
     var body: some View {
+        // The save bar sits below the form, not over it, so it is always in view and takes its own clicks.
+        VStack(spacing: 0) {
+            form
+            saveBar
+        }
+        .task(id: TeamPageKey(selection: selection, lead: lead)) { await load() }
+        .onChange(of: team) { _, edited in if edited != saved { status = nil } }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 Picker("Preset", selection: $selection) {
@@ -34,7 +44,7 @@ struct CoreTeamView: View {
             }
             ForEach(Array(team.enumerated()), id: \.offset) { index, agent in
                 Section {
-                    AgentEditor(agent: agentBinding(index, shown: agent))
+                    AgentEditor(agent: agentBinding(index, shown: agent), workspace: workspace)
                     Button("Bỏ \(agent.name)", role: .destructive) {
                         if team.indices.contains(index) { team.remove(at: index) }
                     }
@@ -45,22 +55,45 @@ struct CoreTeamView: View {
                     team.append(CoreIPC.Agent(name: "Worker\(team.count + 1)", role: .worker, provider: .claude))
                 }
                 ForEach(problems, id: \.self) { Label($0, systemImage: "exclamationmark.circle").foregroundStyle(Tone.error.text) }
-                if let status { Text(status).font(.callout).foregroundStyle(Palette.secondaryText) }
                 if let error = workspace.readError { Text(error).font(.callout).foregroundStyle(Tone.error.text) }
             } footer: {
-                Text("Chỉ kết nối CLI. Model là tên cấu hình cho CLI; Omni không kiểm tra model có sẵn hay hạn mức.")
+                Text(workspace.client.supportsModelCatalog
+                     ? "Chỉ kết nối CLI. Model và effort lấy từ danh sách mỗi CLI trả về (xem Kiểm tra CLI). Omni không kiểm tra hạn mức."
+                     : "Chỉ kết nối CLI. Model là tên cấu hình cho CLI; Omni không kiểm tra model có sẵn hay hạn mức.")
                     .foregroundStyle(Palette.secondaryText)
             }
         }
         .formStyle(.grouped)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Lưu preset") { Task { await save() } }
+    }
+
+    private var saveBar: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: Metrics.md) {
+                Text(saveHint)
+                    .font(.callout)
+                    .foregroundStyle(problems.isEmpty ? Palette.secondaryText : Tone.attention.text)
+                    .lineLimit(2)
+                Spacer()
+                Button(isSaved ? "Đã lưu" : "Lưu preset") { Task { await save() } }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                     .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!problems.isEmpty || team == saved && selection != nil)
+                    .disabled(!problems.isEmpty || isSaved)
+                    .help("Lưu preset (⌘S). Chỉ áp dụng cho run mới.")
             }
+            .padding(.horizontal, Metrics.inspectorPadding)
+            .padding(.vertical, Metrics.md)
         }
-        .task(id: TeamPageKey(selection: selection, lead: lead)) { await load() }
+        .background(.bar)
+    }
+
+    private var isSaved: Bool { team == saved && selection != nil }
+
+    private var saveHint: String {
+        if let status { return status }
+        if !problems.isEmpty { return "Sửa \(problems.count) lỗi phía trên trước khi lưu." }
+        return isSaved ? "Preset đã lưu. Run mới sẽ dùng đội này." : "Có thay đổi chưa lưu."
     }
 
     /// Core repeats these checks; the editor keeps invalid input so it can be fixed.
@@ -74,6 +107,12 @@ struct CoreTeamView: View {
         if team.filter({ $0.role == .lead }).count != 1 { issues.append("Cần đúng một Lead.") }
         if !team.contains(where: { $0.role == .reviewer }) { issues.append("Cần một reviewer.") }
         if !team.contains(where: { $0.role == .worker }) { issues.append("Cần ít nhất một worker.") }
+        if let editor = team.first(where: { $0.permission == .edit && $0.editTargets.isEmpty }) {
+            issues.append("\(editor.name) có quyền “sửa” nên cần Tệp chính, ví dụ src/sum.js.")
+        }
+        if let issue = team.lazy.compactMap({ CoreIPC.ModelOption.problem($0, catalogs: self.workspace.catalogs) }).first {
+            issues.append(issue)
+        }
         if let agent = team.first(where: { !$0.pinsMatchSkills }) {
             issues.append("Skill đã ghim của \(agent.name) không khớp danh sách skill. Ghim lại bằng lệnh pin-skills trong terminal.")
         }
@@ -98,8 +137,11 @@ struct CoreTeamView: View {
             name = ""
             var leadAgent = CoreIPC.Agent(name: "Lead", role: .lead, provider: lead?.provider ?? .codex)
             if let model = lead?.model, !model.isEmpty { leadAgent.model = model }
+            if let effort = lead?.effort, !effort.isEmpty { leadAgent.effort = effort }
+            // A discovery run develops against a test file, so its worker writes code.
             team = [leadAgent,
-                    CoreIPC.Agent(name: "Worker", role: .worker, provider: .claude),
+                    CoreIPC.Agent(name: "Worker", role: .worker, provider: .claude,
+                                  permission: lead == nil ? .prompt : .edit),
                     CoreIPC.Agent(name: "Reviewer", role: .reviewer, provider: .codex)]
             saved = []
             return
@@ -110,6 +152,7 @@ struct CoreTeamView: View {
     }
 
     private func save() async {
+        status = nil
         let preset = (selection ?? name).trimmingCharacters(in: .whitespaces)
         if await workspace.saveTeam(preset, team: team) {
             saved = team
@@ -128,6 +171,7 @@ private struct TeamPageKey: Equatable {
 /// One agent of a preset. Provider is always a local CLI; no paid API switch exists.
 struct AgentEditor: View {
     @Binding var agent: CoreIPC.Agent
+    var workspace: WorkspaceModel?
 
     var body: some View {
         TextField("Tên", text: $agent.name)
@@ -145,13 +189,18 @@ struct AgentEditor: View {
             // Routes must differ from the primary CLI.
             agent.fallbackClis?.removeAll { $0.provider == provider }
             if agent.fallbackClis?.isEmpty == true { agent.fallbackClis = nil }
+            // A model belongs to one CLI's catalog.
+            if workspace?.client.supportsModelCatalog == true {
+                agent.model = nil
+                agent.effort = nil
+            }
         }
         Picker("Quyền", selection: $agent.permission) {
             ForEach([CoreIPC.Permission.prompt, .read, .propose, .edit], id: \.self) { Text($0.title).tag($0) }
         }
         .disabled(agent.role != .worker)
         .help(agent.role == .worker ? "" : "Lead và reviewer chỉ trả lời.")
-        optional("Model cấu hình", \.model, prompt: "mặc định của CLI")
+        CatalogModelPicker(title: "Model", runtime: agent.provider, model: $agent.model, effort: $agent.effort, workspace: workspace)
         optional("Tệp chính", \.scope, prompt: "src/app.js", mono: true)
         optional("Chỉ dẫn", \.instructions, prompt: "không bắt buộc")
         list("Skills", \.skills)
@@ -187,15 +236,30 @@ struct AgentEditor: View {
                         else { next.removeAll { $0.provider == provider } }
                         agent.fallbackClis = next.isEmpty ? nil : next
                     }) {
-                        Text("\(index.map { "\($0 + 1). " } ?? "")\(provider.displayName)\(index.flatMap { routes[$0].model }.map { " · \($0)" } ?? "")")
+                        Text("\(index.map { "\($0 + 1). " } ?? "")\(provider.displayName)")
                     }
                     .toggleStyle(.checkbox)
                 }
             }
         }
+        ForEach(Array(routes.enumerated()), id: \.element.provider) { index, route in
+            CatalogModelPicker(title: "\(index + 1). \(route.provider.displayName)", runtime: route.provider,
+                        model: routeBinding(index, \.model), effort: routeBinding(index, \.effort), workspace: workspace)
+        }
         if !routes.isEmpty {
             Text("Theo thứ tự đã chọn, chỉ khi CLI trước lỗi. Mỗi CLI ở đây nhận prompt và dữ liệu của vai trò này.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
+        }
+    }
+
+    /// A route removed while SwiftUI still reads it shows nothing and takes no writes.
+    private func routeBinding(_ index: Int, _ path: WritableKeyPath<CoreIPC.FallbackCLI, String?>) -> Binding<String?> {
+        Binding {
+            agent.fallbackClis.flatMap { $0.indices.contains(index) ? $0[index][keyPath: path] : nil }
+        } set: { value in
+            guard var routes = agent.fallbackClis, routes.indices.contains(index) else { return }
+            routes[index][keyPath: path] = value
+            agent.fallbackClis = routes
         }
     }
 

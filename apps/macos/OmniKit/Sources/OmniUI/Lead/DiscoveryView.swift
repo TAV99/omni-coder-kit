@@ -9,7 +9,7 @@ struct DiscoveryView: View {
     let canSendCommands: Bool
     var newRun: () -> Void = {}
     var openRun: (Int64) -> Void = { _ in }
-    var openTeam: (CoreIPC.LeadRequirement) -> Void = { _ in }
+    var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
     @State private var visibleHeight: CGFloat = 0
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
@@ -145,9 +145,27 @@ struct DiscoveryView: View {
                             providerPicker.pickerStyle(.menu)
                         }
 
-                        TextField("Model (để trống để dùng mặc định của CLI)", text: $session.selectedModel)
-                            .textFieldStyle(.roundedBorder)
-                            .accessibilityLabel("Tên model tùy chọn cho CLI Lead")
+                        if workspace.client.supportsModelCatalog {
+                            // The pickers' own sizes must not reach the split view, or it narrows the sidebar.
+                            VStack(alignment: .leading, spacing: Metrics.sm) {
+                                CatalogModelPicker(
+                                    title: "Model", runtime: session.selectedProvider,
+                                    model: Binding { session.selectedModel.isEmpty ? nil : session.selectedModel }
+                                        set: { session.selectedModel = $0 ?? "" },
+                                    effort: Binding { session.selectedEffort.isEmpty ? nil : session.selectedEffort }
+                                        set: { session.selectedEffort = $0 ?? "" },
+                                    workspace: workspace)
+                            }
+                            .frame(minWidth: 0, idealWidth: 320, maxWidth: .infinity, alignment: .leading)
+                            .onChange(of: session.selectedProvider) { _, _ in
+                                session.selectedModel = ""
+                                session.selectedEffort = ""
+                            }
+                        } else {
+                            TextField("Model (để trống để dùng mặc định của CLI)", text: $session.selectedModel)
+                                .textFieldStyle(.roundedBorder)
+                                .accessibilityLabel("Tên model tùy chọn cho CLI Lead")
+                        }
 
                         Text("Mở hội thoại là thao tác cục bộ, không gọi CLI và không tạo run. Chỉ khi bạn gửi tin nhắn hoặc trả lời câu hỏi mới chạy 1 lượt gọi CLI.")
                             .font(.callout)
@@ -178,7 +196,7 @@ struct DiscoveryView: View {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(item.title ?? "Hội thoại #\(item.thread)").bold()
-                                            Text("\(DiscoveryText.provider(item.provider))\(item.model.isEmpty ? "" : " · \(item.model)") · v\(item.version)")
+                                            Text("\(DiscoveryText.leadLine(item.leadRequirement)) · v\(item.version)")
                                                 .font(.callout)
                                                 .foregroundStyle(Palette.secondaryText)
                                         }
@@ -455,7 +473,7 @@ struct DiscoveryInspector: View {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Phiên hiện tại").bold()
                     Text("Dự án: \(workspace.projectName)").font(.callout)
-                    Text("CLI Lead: \(DiscoveryText.provider(snapshot.provider))\(snapshot.model.isEmpty ? "" : " · \(snapshot.model)")")
+                    Text("CLI Lead: \(DiscoveryText.leadLine(snapshot.leadRequirement))")
                         .font(.callout)
                     Text("Phiên bản máy chủ: v\(snapshot.version)")
                         .font(.callout)

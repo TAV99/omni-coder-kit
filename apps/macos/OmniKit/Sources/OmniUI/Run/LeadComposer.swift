@@ -50,92 +50,183 @@ struct DiscoveryComposer: View {
     @Bindable var session: DiscoverySession
     let canSendCommands: Bool
     @FocusState private var isFocused: Bool
+    @State private var selection: TextSelection?
+    /// The tester reopened the box while the thread has no use for it.
+    @State private var reopened = false
 
     private var bytes: Int { session.draft.utf8.count }
     private var fits: Bool { RustCoreClient.fitsDiscoveryText(session.draft) }
     private var textEnabled: Bool { session.canSendText && canSendCommands }
     private var overLimit: Bool { bytes > CoreIPC.maxDiscoveryTextBytes }
+    private var isBlank: Bool { session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { textEnabled && fits && !isBlank }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            Divider()
-            if let snapshot = session.snapshot {
-                HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
-                    Label(
-                        "Trao đổi trước khi tạo run · \(DiscoveryText.provider(snapshot.provider))\(snapshot.model.isEmpty ? "" : " (\(snapshot.model))")",
-                        systemImage: "bubble.left.and.bubble.right"
-                    )
-                    .font(.callout)
-                    .foregroundStyle(Palette.secondaryText)
-                    Spacer()
-                    Text("Gửi tin chạy 1 lượt gọi CLI · chưa tạo run hay gọi worker")
-                        .font(.caption)
-                        .foregroundStyle(Palette.secondaryText)
-                }
-                .padding(.horizontal, Metrics.contentPadding)
-                .padding(.top, Metrics.xs)
-            }
-
             if let outstanding = session.outstanding, case .text = outstanding.payload {
                 DiscoveryOutstandingBar(session: session, outstanding: outstanding, canSendCommands: canSendCommands)
-                    .padding(.horizontal, Metrics.contentPadding)
             }
 
             if session.isPending {
-                HStack(spacing: Metrics.md) {
+                HStack(spacing: Metrics.sm) {
                     ProgressView().controlSize(.small)
                     Text("Lead đang xử lý lượt v\(session.lastReadVersion)…")
                         .font(.callout)
                         .foregroundStyle(Tone.active.text)
-                    Spacer()
-                    Button(session.isCancelling ? "Đang hủy…" : "Hủy lượt") {
-                        Task { await session.cancelPending() }
-                    }
-                    .disabled(!session.canCancelPending || !canSendCommands)
-                }
-                .padding(.horizontal, Metrics.contentPadding)
-            }
-
-            HStack(alignment: .bottom, spacing: Metrics.md) {
-                TextField(
-                    "Mô tả mục tiêu cho AI Lead (⌘L) · ↩ gửi, ⌥↩ xuống dòng",
-                    text: $session.draft,
-                    axis: .vertical
-                )
-                .lineLimit(1...8)
-                .textFieldStyle(.roundedBorder)
-                .focused($isFocused)
-                .onSubmit(send)
-                .disabled(!textEnabled)
-                .accessibilityLabel("Trao đổi mục tiêu với AI Lead trước khi tạo run")
-
-                Button(session.isSending ? "Đang gửi…" : "Gửi", action: send)
-                    .disabled(!textEnabled || !fits)
-                    .help("Gửi 1 lượt gọi CLI Lead (tối đa 8.192 byte UTF-8).")
-            }
-            .padding(.horizontal, Metrics.contentPadding)
-
-            HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
-                if let hint = statusHint {
-                    Text(hint)
-                        .foregroundStyle(overLimit ? Tone.error.text : Palette.secondaryText)
-                }
-                Spacer()
-                if bytes > CoreIPC.maxDiscoveryTextBytes * 3 / 4 || overLimit {
-                    Text("\(bytes)/\(CoreIPC.maxDiscoveryTextBytes) byte")
-                        .monospacedDigit()
-                        .foregroundStyle(overLimit ? Tone.error.text : Palette.secondaryText)
                 }
             }
-            .font(.callout)
-            .padding(.horizontal, Metrics.contentPadding)
-            .padding(.bottom, Metrics.md)
+
+            if let resting {
+                restingRow(resting)
+            } else {
+                if session.snapshot?.approved == true {
+                    Label("Tin mới sẽ bỏ thiết kế đã duyệt và đội đã xem trước; Lead soạn lại thiết kế từ đầu.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(Tone.attention.text)
+                }
+                box
+            }
+
+            if resting == nil, let hint = statusHint {
+                Text(hint)
+                    .font(.caption)
+                    .foregroundStyle(overLimit ? Tone.error.text : Palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .frame(maxWidth: Metrics.contentMaxWidth)
+        .padding(.horizontal, Metrics.contentPadding)
+        .padding(.top, Metrics.sm)
+        .padding(.bottom, Metrics.lg)
+        .frame(maxWidth: .infinity)
         .background(.bar)
         .focusedSceneValue(\.focusLead, FocusLeadAction { isFocused = true })
         .onChange(of: session.focusRecoveryToken) { _, _ in
             if textEnabled { isFocused = true }
         }
+        .onChange(of: session.snapshot?.thread) { _, _ in reopened = false }
+    }
+
+    /// Why the box is folded away, or nil while the thread takes messages. A draft, a running
+    /// turn or an uncertain send always keeps the box open.
+    private var resting: Resting? {
+        guard let snapshot = session.snapshot, !session.isPending, session.outstanding == nil,
+              session.draft.isEmpty else { return nil }
+        if session.isReadOnly { return .readOnly }
+        if session.activeQuestions != nil { return .questions }
+        if snapshot.approved && !reopened { return .approved }
+        return nil
+    }
+
+    private enum Resting {
+        case readOnly, questions, approved
+
+        var text: String {
+            switch self {
+            case .readOnly: "Hội thoại chỉ đọc."
+            case .questions: "Lead đang hỏi. Trả lời các câu hỏi phía trên để tiếp tục."
+            case .approved: "Thiết kế đã duyệt. Bước tiếp theo nằm ở mục Chọn đội phía trên."
+            }
+        }
+    }
+
+    private func restingRow(_ resting: Resting) -> some View {
+        HStack(spacing: Metrics.md) {
+            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(Palette.secondaryText)
+            Text(resting.text)
+                .font(.callout)
+                .foregroundStyle(Palette.secondaryText)
+            Spacer()
+            if resting == .approved {
+                Button("Nhắn thêm cho Lead…") {
+                    reopened = true
+                    isFocused = true
+                }
+                .disabled(!textEnabled)
+            }
+        }
+        .padding(.vertical, Metrics.xs)
+    }
+
+    /// The message box: grows with the draft up to about twelve lines, then scrolls.
+    private var box: some View {
+        VStack(alignment: .leading, spacing: Metrics.sm) {
+            TextField(text: $session.draft, selection: $selection, prompt: Text(prompt), axis: .vertical) {
+                Text("Trao đổi mục tiêu với AI Lead trước khi tạo run")
+            }
+            .textFieldStyle(.plain)
+            .font(.body)
+            .lineLimit(2...12)
+            .focused($isFocused)
+            .onSubmit(send)
+            // Return sends (onSubmit); Shift-Return and Option-Return start a new line.
+            .onKeyPress(.return, phases: .down) { press in
+                guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
+                insertNewline()
+                return .handled
+            }
+            .disabled(!textEnabled)
+
+            HStack(alignment: .center, spacing: Metrics.sm) {
+                if let snapshot = session.snapshot {
+                    Label(DiscoveryText.leadLine(snapshot.leadRequirement),
+                          systemImage: "sparkle")
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondaryText)
+                        .help("Mỗi tin gửi chạy 1 lượt gọi CLI Lead. Chưa tạo run hay gọi worker.")
+                }
+                Spacer()
+                if bytes > CoreIPC.maxDiscoveryTextBytes * 3 / 4 || overLimit {
+                    Text("\(bytes)/\(CoreIPC.maxDiscoveryTextBytes) byte")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(overLimit ? Tone.error.text : Palette.secondaryText)
+                }
+                if session.isPending {
+                    Button {
+                        Task { await session.cancelPending() }
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .frame(width: 28, height: 28)
+                            .background(Palette.secondaryText.opacity(0.25), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!session.canCancelPending || !canSendCommands)
+                    .help(session.isCancelling ? "Đang hủy…" : "Hủy lượt Lead đang chạy")
+                    .accessibilityLabel("Hủy lượt")
+                } else {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(canSend ? Color.accentColor : Palette.secondaryText.opacity(0.35), in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .help("Gửi (↩). Xuống dòng: ⇧↩. Tối đa 8.192 byte UTF-8.")
+                    .accessibilityLabel(session.isSending ? "Đang gửi" : "Gửi")
+                }
+            }
+        }
+        .padding(.horizontal, Metrics.lg)
+        .padding(.top, Metrics.lg)
+        .padding(.bottom, Metrics.sm)
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: Metrics.groupRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: Metrics.groupRadius)
+                .strokeBorder(isFocused ? Color.accentColor.opacity(0.5) : Palette.secondaryText.opacity(0.25))
+        }
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+        .contentShape(.rect)
+        .onTapGesture { if textEnabled { isFocused = true } }
+        .opacity(textEnabled || session.isPending ? 1 : 0.7)
+    }
+
+    private var prompt: String {
+        session.snapshot?.design == nil ? "Mô tả mục tiêu cho AI Lead…" : "Nhắn tiếp cho AI Lead…"
     }
 
     private var statusHint: String? {
@@ -160,8 +251,22 @@ struct DiscoveryComposer: View {
         return nil
     }
 
+    /// Puts a line break at the caret, replacing any selected text.
+    private func insertNewline() {
+        let text = session.draft
+        var range = text.endIndex..<text.endIndex
+        if case let .selection(current)? = selection?.indices,
+           current.lowerBound >= text.startIndex, current.upperBound <= text.endIndex {
+            range = current
+        }
+        let offset = text.distance(from: text.startIndex, to: range.lowerBound)
+        session.draft = text.replacingCharacters(in: range, with: "\n")
+        let caret = session.draft.index(session.draft.startIndex, offsetBy: offset + 1)
+        selection = TextSelection(insertionPoint: caret)
+    }
+
     private func send() {
-        guard textEnabled, fits else { return }
+        guard canSend else { return }
         Task { _ = await session.sendText() }
     }
 }

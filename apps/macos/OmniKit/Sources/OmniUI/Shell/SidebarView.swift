@@ -28,7 +28,21 @@ struct SidebarView: View {
                 if workspace?.client.supportsMemory == true {
                     Label("Ghi chú dự án", systemImage: "note.text").tag(SidebarItem.memory)
                 }
-                Label("Nhà cung cấp", systemImage: "server.rack").tag(SidebarItem.providers)
+                if let workspace, workspace.client.supportsCLICheck {
+                    Label {
+                        Text("Kiểm tra CLI")
+                    } icon: {
+                        Image(systemName: CLICheckText.needsAttention(workspace.cliStatus, preset: workspace.presetRuntimes)
+                              ? "exclamationmark.triangle.fill" : "checkmark.shield")
+                            .foregroundStyle(CLICheckText.needsAttention(workspace.cliStatus, preset: workspace.presetRuntimes)
+                                             ? Tone.attention.mark : Color.accentColor)
+                    }
+                    .tag(SidebarItem.providers)
+                    .accessibilityHint(CLICheckText.needsAttention(workspace.cliStatus, preset: workspace.presetRuntimes)
+                                       ? "Có CLI chưa sẵn sàng" : "")
+                } else {
+                    Label("Nhà cung cấp", systemImage: "server.rack").tag(SidebarItem.providers)
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

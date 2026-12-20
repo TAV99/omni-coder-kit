@@ -140,6 +140,12 @@ public struct RunWindow: View {
             if let new, new != old { tab = .lead }
         }
         .onAppear { if model.conversation != nil { tab = .lead } }
+        // Until the first CLI check is saved, the window opens on it.
+        .task(id: workspace?.projectName) {
+            guard let workspace, workspace.client.supportsCLICheck else { return }
+            if workspace.cliStatus == nil { await workspace.checkCLIs(refresh: false) }
+            if CLICheckText.opensFirst(workspace.cliStatus), model.run == nil { selection = .providers }
+        }
         .onChange(of: model.needsYou.first?.id) { _, taskID in
             if let taskID { selectedTaskID = taskID }
         }
@@ -156,7 +162,7 @@ public struct RunWindow: View {
         case .team: "Đội & preset"
         case .extensions: "Skills, MCP & plugin"
         case .memory: "Ghi chú dự án"
-        case .providers: "Nhà cung cấp"
+        case .providers: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp"
         // The toolbar shares a narrow window with the view picker; the full goal is in the header.
         case .run, nil: model.run.map { RunTitle.short($0.goal, limit: isCompact ? 18 : 32) } ?? projectName
         }
@@ -226,7 +232,7 @@ public struct RunWindow: View {
         items.append(PaletteItem(group: .goTo, title: "Đội & preset") { selection = .team })
         items.append(PaletteItem(group: .goTo, title: "Skills, MCP & plugin") { selection = .extensions })
         if workspace?.memory != nil { items.append(PaletteItem(group: .goTo, title: "Ghi chú dự án") { selection = .memory }) }
-        items.append(PaletteItem(group: .settings, title: "Nhà cung cấp") { selection = .providers })
+        items.append(PaletteItem(group: .settings, title: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp") { selection = .providers })
         items.append(PaletteItem(group: .settings, title: showsInspector ? "Ẩn bảng chi tiết" : "Hiện bảng chi tiết", shortcut: "⌥⌘I") {
             showsInspector.toggle()
         })
@@ -245,7 +251,7 @@ public struct RunWindow: View {
                 DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands,
                               newRun: { showsNewRun = true },
                               openRun: { id in selection = .run(String(id)); tab = .tasks },
-                              openTeam: { lead in teamLead = lead; selectedTeam = nil; selection = .team })
+                              openTeam: { lead, preset in teamLead = lead; selectedTeam = preset; selection = .team })
             } else {
                 ContentUnavailableView("Chưa hỗ trợ", systemImage: "bubble.left.and.bubble.right",
                                        description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run. Bạn vẫn có thể tạo Run mới trực tiếp."))
@@ -297,7 +303,9 @@ public struct RunWindow: View {
                                        description: Text("Core này chưa có ghi chú dự án. Khởi động lại Core bản mới khi không có run nào chạy."))
             }
         case .providers:
-            if let workspace {
+            if let workspace, workspace.client.supportsCLICheck {
+                CLICheckView(workspace: workspace)
+            } else if let workspace {
                 CoreProvidersView(workspace: workspace)
             } else if let config {
                 ProvidersView(config: config)
