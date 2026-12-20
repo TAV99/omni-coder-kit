@@ -42,10 +42,13 @@ extension CoreIPC {
         public let version: Int64
         public let provider: Runtime
         public let model: String
+        /// Absent when the CLI default effort is used, and from Cores before the CLI catalog.
+        public var effort: String?
         public let title: String?
         public let archived: Bool?
 
         public var id: Int64 { thread }
+        public var leadRequirement: CoreIPC.LeadRequirement { .init(provider: provider, model: model, effort: effort ?? "") }
 
         public init(thread: Int64, version: Int64, provider: Runtime, model: String = "",
                     title: String? = nil, archived: Bool? = false) {
@@ -137,6 +140,8 @@ extension CoreIPC {
         public let project: String
         public let provider: Runtime
         public let model: String
+        /// Absent from Cores before the CLI catalog; empty is the CLI default.
+        public let effort: String?
         public let version: Int64
         public let pending: Bool
         public let hasChat: Bool
@@ -153,7 +158,7 @@ extension CoreIPC {
         public let runs: [DiscoveryLinkedRun]?
 
         public var hasUnknownState: Bool { entries.contains(where: \.isUnknownState) }
-        public var leadRequirement: CoreIPC.LeadRequirement { .init(provider: provider, model: model) }
+        public var leadRequirement: CoreIPC.LeadRequirement { .init(provider: provider, model: model, effort: effort ?? "") }
         public var hasPendingQuestions: Bool { !(questions ?? []).isEmpty }
         public var isReadOnly: Bool {
             archived == true || hasUnknownState || version >= CoreIPC.maxDiscoveryVersion
@@ -193,6 +198,8 @@ extension RustCoreClient {
         let project: String
         let provider: Runtime
         let model: String?
+        /// Sent only when chosen: Cores before the CLI catalog reject the field.
+        let effort: String?
         let key: String
     }
 
@@ -289,7 +296,7 @@ extension RustCoreClient {
     // MARK: Five P2 discovery RPC calls
 
     /// Opens a project-bound discovery thread for one CLI Lead. Local only: spends no CLI calls.
-    public func discoveryOpen(project: String, provider: Runtime, model: String? = nil,
+    public func discoveryOpen(project: String, provider: Runtime, model: String? = nil, effort: String? = nil,
                               key: String) async throws -> CoreIPC.DiscoveryReceipt {
         let trimmedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedModel = (trimmedModel?.isEmpty == true) ? nil : trimmedModel
@@ -297,7 +304,9 @@ extension RustCoreClient {
               normalizedModel.map(Self.validDiscoveryModel) ?? true else {
             throw IPCError.invalidRequest
         }
-        let params = DiscoveryOpenParams(project: project, provider: provider, model: normalizedModel, key: key)
+        let normalizedEffort = (effort?.isEmpty ?? true) ? nil : effort
+        let params = DiscoveryOpenParams(project: project, provider: provider, model: normalizedModel,
+                                         effort: normalizedEffort, key: key)
         let receipt: CoreIPC.DiscoveryReceipt = try await call("v1.discovery_open", params)
         guard receipt.thread > 0, receipt.version >= 0 else { throw IPCError.invalidResponse }
         return receipt
@@ -407,7 +416,75 @@ public enum DiscoveryText {
     /// Core plans a discovery thread only with a preset whose Lead keeps the thread's CLI and model.
     public static func leadRequirement(_ lead: CoreIPC.LeadRequirement) -> String {
         "Lead của preset phải dùng \(provider(lead.provider)) với model "
-            + (lead.model.isEmpty ? "mặc định của CLI" : "“\(lead.model)”") + ", như lúc trao đổi."
+            + (lead.model.isEmpty ? "mặc định của CLI" : "“\(lead.model)”")
+            + (lead.effort.isEmpty ? "" : " (effort “\(lead.effort)”)") + ", như lúc trao đổi."
+    }
+
+    /// The discovery Lead as `CLI · model (effort)`.
+    public static func leadLine(_ lead: CoreIPC.LeadRequirement) -> String {
+        provider(lead.provider) + (lead.model.isEmpty ? "" : " · \(lead.model)") + (lead.effort.isEmpty ? "" : " (\(lead.effort))")
+    }
+
+    /// `CLI · model (effort)`, leaving out what the CLI picks by default.
+    public static func agentLine(_ agent: CoreIPC.Agent) -> String {
+        let model = agent.model ?? "", effort = agent.effort ?? ""
+        return provider(agent.provider) + (model.isEmpty ? "" : " · \(model)") + (effort.isEmpty ? "" : " (\(effort))")
+    }
+
+    /// Core's catalog refusals, which name the agent, CLI, model and effort.
+    public static func catalogIssue(_ message: String) -> String? {
+        func parts(_ prefix: String) -> (agent: String, a: String, b: String)? {
+            guard let range = message.range(of: prefix) else { return nil }
+            let rest = message[range.upperBound...]
+            guard let colon = rest.range(of: ": ") else { return nil }
+            let words = rest[colon.upperBound...].split(separator: " ", maxSplits: 1).map(String.init)
+            guard words.count == 2 else { return nil }
+            return (String(rest[..<colon.lowerBound]), words[0], words[1])
+        }
+        if let p = parts("Unknown model for ") {
+            let cli = Runtime(rawValue: p.a).map(provider) ?? p.a
+            return "Model “\(p.b)” của \(p.agent) không có trong danh sách model của \(cli). Mở Kiểm tra CLI để quét lại rồi chọn model trong danh sách."
+        }
+        if let p = parts("Unsupported effort for ") {
+            return p.a == "default"
+                ? "Model mặc định của CLI không chỉnh được effort (\(p.agent))."
+                : "Effort “\(p.b)” không dùng được với model “\(p.a)” của \(p.agent)."
+        }
+        return nil
+    }
+
+    /// Core's language family for a source or test file, by extension; nil for anything else.
+    public static func sourceLanguage(_ path: String) -> String? {
+        switch (path as NSString).pathExtension.lowercased() {
+        case "py": "Python"
+        case "js", "mjs", "cjs": "JavaScript"
+        case "ts", "tsx", "mts", "cts": "TypeScript"
+        case "rs": "Rust"
+        default: nil
+        }
+    }
+
+    /// Core's rule for a team that develops against a test file, said before Core refuses it with
+    /// "Develop requires a live CLI-only team" or "Test must be immutable and match the source language".
+    public static func developIssue(team: [CoreIPC.Agent], test: String) -> String? {
+        guard let language = sourceLanguage(test) else {
+            return "Tệp test phải là Python, JavaScript, TypeScript hoặc Rust, ví dụ test.js."
+        }
+        let editors = team.filter { $0.role == .worker && $0.permission == .edit }
+        if editors.isEmpty {
+            return "Đội cần ít nhất một worker có quyền “sửa” để viết mã cho tệp test. "
+                + "Trong Đội & preset, đặt Quyền của một worker là “sửa” và điền Tệp chính, ví dụ src/sum.js."
+        }
+        for editor in editors {
+            if editor.editTargets.isEmpty {
+                return "\(editor.name) có quyền “sửa” nhưng chưa có Tệp chính. Điền Tệp chính trong Đội & preset."
+            }
+            for file in editor.editTargets
+            where sourceLanguage(file) != language || file.caseInsensitiveCompare(test) == .orderedSame {
+                return "Tệp \(file) của \(editor.name) phải là mã \(language) và khác tệp test \(test)."
+            }
+        }
+        return nil
     }
 
     public static func provider(_ provider: Runtime) -> String {

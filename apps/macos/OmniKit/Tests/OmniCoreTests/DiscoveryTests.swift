@@ -55,7 +55,7 @@ import Testing
 
         // 4. Open omits unused model field; list and read omit unused optional cursors.
         let openWire = try encodeJSON(RustCoreClient.DiscoveryOpenParams(
-            project: "/fixture/project", provider: .codex, model: nil, key: "open-1"
+            project: "/fixture/project", provider: .codex, model: nil, effort: nil, key: "open-1"
         ))
         #expect(Set(openWire.keys) == ["project", "provider", "key"])
         let listWire = try encodeJSON(RustCoreClient.DiscoveryListParams(
@@ -197,5 +197,32 @@ import Testing
         let named = DiscoveryText.leadRequirement(.init(provider: .codex, model: "gpt"))
         #expect(named.contains(DiscoveryText.provider(.codex)) && named.contains("“gpt”"))
         #expect(DiscoveryText.leadRequirement(.init(provider: .claude, model: "")).contains("mặc định của CLI"))
+    }
+}
+
+/// Core develops a discovery plan only with an editor whose files match the test's language.
+@Suite struct DiscoveryDevelopTeamTests {
+    private func worker(_ permission: CoreIPC.Permission, scope: String? = nil) -> CoreIPC.Agent {
+        var agent = CoreIPC.Agent(name: "Worker", role: .worker, provider: .claude, permission: permission)
+        agent.scope = scope
+        return agent
+    }
+
+    @Test func aTeamNeedsAnEditor() {
+        let issue = DiscoveryText.developIssue(team: [worker(.prompt)], test: "test.js")
+        #expect(issue?.contains("quyền “sửa”") == true)
+    }
+
+    @Test func anEditorNeedsAFileInTheTestLanguage() {
+        #expect(DiscoveryText.developIssue(team: [worker(.edit)], test: "test.js")?.contains("Tệp chính") == true)
+        #expect(DiscoveryText.developIssue(team: [worker(.edit, scope: "src/sum.py")], test: "test.js") != nil)
+        #expect(DiscoveryText.developIssue(team: [worker(.edit, scope: "Test.js")], test: "test.js") != nil)
+        #expect(DiscoveryText.developIssue(team: [worker(.edit, scope: "src/sum.mjs")], test: "test.js") == nil)
+    }
+
+    @Test func theTestMustBeASupportedLanguage() {
+        #expect(DiscoveryText.developIssue(team: [worker(.edit, scope: "a.js")], test: "test.txt") != nil)
+        #expect(DiscoveryText.sourceLanguage("src/app.tsx") == "TypeScript")
+        #expect(DiscoveryText.sourceLanguage("tests/it.rs") == "Rust")
     }
 }

@@ -90,6 +90,8 @@ public final class DiscoverySession {
     /// CLI Lead selection for opening a new discovery thread.
     public var selectedProvider: Runtime = .codex
     public var selectedModel: String = ""
+    /// Empty is the CLI default. Only levels the chosen model lists are offered.
+    public var selectedEffort: String = ""
     /// Multiline draft for the active thread. Preserved across refreshes and reconnects.
     public var draft: String = ""
     /// Typed answers for the active question group. Preserved across failed turns and reconnects.
@@ -276,7 +278,7 @@ public final class DiscoverySession {
 
     /// Opens a new discovery thread for the current project and selected CLI Lead. Spends zero CLI calls.
     @discardableResult
-    public func openThread(provider: Runtime? = nil, model: String? = nil,
+    public func openThread(provider: Runtime? = nil, model: String? = nil, effort: String? = nil,
                            key: String? = nil) async -> CoreIPC.DiscoveryReceipt? {
         guard client.supportsDiscoveryOpen else {
             problem = "Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run."
@@ -284,6 +286,7 @@ public final class DiscoverySession {
         }
         let chosenProvider = provider ?? selectedProvider
         let chosenModel = (model ?? selectedModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        let chosenEffort = chosenModel.isEmpty ? "" : (effort ?? selectedEffort)
         guard RustCoreClient.validDiscoveryModel(chosenModel) else {
             problem = "Tên model không hợp lệ."
             return nil
@@ -299,11 +302,13 @@ public final class DiscoverySession {
                 project: expectedProject,
                 provider: chosenProvider,
                 model: chosenModel.isEmpty ? nil : chosenModel,
+                effort: chosenEffort.isEmpty ? nil : chosenEffort,
                 key: openKey
             )
             guard started == generation, project == expectedProject else { return nil }
             selectedProvider = chosenProvider
             selectedModel = chosenModel
+            selectedEffort = chosenEffort
             await selectThread(receipt.thread)
             await loadThreads(reset: true)
             return receipt
@@ -1106,7 +1111,11 @@ public final class DiscoverySession {
     static let uncertainMessage = "Chưa rõ Core đã nhận yêu cầu này chưa. Làm mới để kiểm tra hoặc gửi lại đúng nội dung cũ."
 
     static func remoteMessage(_ message: String) -> String {
+        if let issue = DiscoveryText.catalogIssue(message) { return issue }
         let lower = message.lowercased()
+        if lower.contains("preset must retain the discovery lead") {
+            return "Lead của preset phải giữ đúng CLI, model và effort của hội thoại."
+        }
         if lower.contains("stale design") {
             return "Thiết kế đã thay đổi. Đã làm mới bản mới nhất; hãy rà soát và quyết định lại."
         }

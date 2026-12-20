@@ -60,11 +60,16 @@ public enum CoreIPC {
     public enum Role: String, Codable, Sendable { case lead, worker, reviewer }
     public enum Permission: String, Codable, Sendable { case prompt, read, propose, edit }
 
-    /// The Lead CLI and model a discovery thread was opened with.
+    /// The Lead CLI, model and effort a discovery thread was opened with.
     public struct LeadRequirement: Sendable, Equatable {
         public let provider: Runtime
         public let model: String
-        public init(provider: Runtime, model: String) { self.provider = provider; self.model = model }
+        public let effort: String
+        public init(provider: Runtime, model: String, effort: String = "") {
+            self.provider = provider
+            self.model = model
+            self.effort = effort
+        }
     }
 
     public struct Agent: Codable, Sendable, Equatable {
@@ -74,17 +79,24 @@ public enum CoreIPC {
         public var permission: Permission
         public let connection: String
         public var model, scope, instructions: String?
-
-        /// True if this agent is a Lead that keeps `lead`'s CLI and model. Core stores a missing model as "".
-        public func keeps(_ lead: LeadRequirement) -> Bool {
-            role == .lead && provider == lead.provider && (model ?? "") == lead.model
-        }
+        /// Reasoning effort from the model's catalog levels; nil is the CLI default.
+        public var effort: String?
         public var editFiles, createFiles, sharedFiles, fallbackWorkers, skills: [String]?
         /// Ordered CLI routes for a Lead or reviewer (IPC P1). Carried through untouched.
         public var fallbackClis: [FallbackCLI]?
         /// Skill name to SHA-256 of its exact bytes (IPC P2). Carried through untouched;
         /// the app never computes or replaces a pin.
         public var skillPins: [String: String]?
+
+        /// True if this agent is a Lead that keeps `lead`'s CLI, model and effort. Core stores a missing value as "".
+        public func keeps(_ lead: LeadRequirement) -> Bool {
+            role == .lead && provider == lead.provider && (model ?? "") == lead.model && (effort ?? "") == lead.effort
+        }
+
+        /// Files an editor may change or create: its main file, then its edit and create grants (Core's `targets`).
+        public var editTargets: [String] {
+            [scope ?? ""].filter { !$0.isEmpty } + (editFiles ?? []) + (createFiles ?? [])
+        }
 
         /// Core rejects a partial pin map, so an edited skill list must be pinned again
         /// in the terminal before it can be saved or submitted.
@@ -125,10 +137,12 @@ public enum CoreIPC {
     public struct FallbackCLI: Codable, Sendable, Equatable {
         public var provider: Runtime
         public var model: String?
+        public var effort: String?
 
-        public init(provider: Runtime, model: String? = nil) {
+        public init(provider: Runtime, model: String? = nil, effort: String? = nil) {
             self.provider = provider
             self.model = model
+            self.effort = effort
         }
     }
 
