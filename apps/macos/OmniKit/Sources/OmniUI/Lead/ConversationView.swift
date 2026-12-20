@@ -10,6 +10,8 @@ struct ConversationView: View {
     /// Shows the Tasks tab, where gate decisions live.
     var showTasks: () -> Void = {}
     var links = CardLinks()
+    /// B2: opens an agent in the Subagents pane. Nil keeps the full cards in the thread.
+    var openAgent: ((String) -> Void)? = nil
     @State private var loadingOlder = false
     /// Visible height of the thread, so a short thread can sit on the composer by its own layout.
     @State private var visibleHeight: CGFloat = 0
@@ -52,9 +54,13 @@ struct ConversationView: View {
                                 .id(group.questionId)
                         case .answered(let group): AnswerRow(group: group)
                         case .agents(let deck):
-                            AgentCardsGroup(model: model, deck: deck, links: links, reveal: { id in
-                                withAnimation { proxy.scrollTo(id, anchor: .center) }
-                            })
+                            if let openAgent {
+                                DelegationCluster(model: model, deck: deck, open: openAgent)
+                            } else {
+                                AgentCardsGroup(model: model, deck: deck, links: links, reveal: { id in
+                                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                                })
+                            }
                         case .replan(let view, _):
                             ReplanRequestView(model: model, view: view, lead: thread.lead, newRun: links.newRun)
                                 .id("replan-\(view.requestId)")

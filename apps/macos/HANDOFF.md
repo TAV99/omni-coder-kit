@@ -23,8 +23,26 @@ Roadmap item B2 from the research branch (`guides/upgrade-roadmap-agent-referenc
 - There is no default budget (owner decision 2026-12-19).
 - Quick model swaps on the team bar wait for Codex's edits to `TeamReviewView` and `CoreNewRunSheet`.
 
+**Stage 1 of the split Subagent workspace** (`guides/subagent-workspace-ui-spec.md` on the research branch, added to B2 on 2026-12-20). SwiftUI only.
+- On a run's AI Lead tab, the inspector column becomes the **Subagents pane** (`Lead/SubagentsPane.swift`), with a "Subagents | Lead" switch. Lead shows the old `LeadInspector`.
+- **The roster** (`Lead/SubagentRoster.swift`) groups cards as Cần bạn, Đang chạy, Xong, Lỗi / Dừng.
+  - Cần bạn is pinned first and holds tasks with a worker question or a review finding.
+  - Each row shows: a role avatar with the provider initial, the name, the task and status, the observed CLI and model, and a timer.
+- **The timer** ticks locally from the time of the latest attempt's `started_seq` event in the loaded log. A settled attempt shows `elapsed_ms`, and a reused checkpoint shows "—". When the start event is not loaded, the timer shows nothing rather than a guess.
+- **The detail view opens in place.** It has back, the name and route, the unchanged `AgentCardRow` (so Codex's isolated-proposal rows show there), and the agent's own log events. The left thread never moves.
+- **The thread** (`ConversationView`) folds the full cards into `Lead/DelegationCluster.swift`: one "A, B và C đã cập nhật" line that expands to one line per agent, each opening the detail view.
+  - The legacy Lead view, used without `v1.conversation`, keeps the full cards.
+  - `AgentCards.swift` is untouched; the detail view repeats its small proposal, receipt and dialogue filters.
+- **Not in Stage 1:**
+  - streaming narrative, grouped command and read blocks, and `Thinking…` (Stage 2 / D1, which needs Core);
+  - the autonomy badge (B1);
+  - Diff and Graph tabs in the pane (A1).
+- **Screen check:** a copy of the finished I5B `live2` run (one worker failed, one completed) on a scratch Core with CLI doubles, at 1024 × 772 with the sidebar.
+  - Groups, timers (0:34, 0:04), full routes, the cluster, the rail opening the detail view, back, and the Lead switch all behaved correctly.
+  - Before fixing, the routes were cut off and the detail view sat at the bottom; both are fixed.
+
 **Verification**
-- Swift: 128 + 26 + 249 tests with warnings as errors (`StageLineTests` 6, `TeamTemplateTests` 4); the contract test passes.
+- Swift: 133 + 26 + 249 tests with warnings as errors (`StageLineTests` 6, `TeamTemplateTests` 4, `SubagentRosterTests` 5); the contract test passes.
 - Screen check in the scratch trial app:
   - the Lead page shows "Think · bước 1 trên 6 · tiếp theo Plan" and the sidebar stays in place;
   - the template menu listed the two Claude templates as disabled ("Claude Code chưa đăng nhập");

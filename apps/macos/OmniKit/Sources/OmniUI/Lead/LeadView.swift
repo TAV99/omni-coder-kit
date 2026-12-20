@@ -7,6 +7,7 @@ struct LeadView: View {
     var openRun: (Int64) -> Void = { _ in }
     var showTasks: () -> Void = {}
     var links = CardLinks()
+    var openAgent: ((String) -> Void)? = nil
 
     private var messages: [LogEntry] {
         model.store.log.filter { entry in
@@ -20,7 +21,7 @@ struct LeadView: View {
 
     var body: some View {
         if let thread = model.conversation {
-            ConversationView(model: model, thread: thread, openRun: openRun, showTasks: showTasks, links: links)
+            ConversationView(model: model, thread: thread, openRun: openRun, showTasks: showTasks, links: links, openAgent: openAgent)
         } else {
             legacy
         }

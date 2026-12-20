@@ -34,6 +34,9 @@ public struct RunWindow: View {
     @State private var selectedTeam: String?
     /// Set when the discovery team step opens Đội & preset; seeds a new preset's Lead.
     @State private var teamLead: CoreIPC.LeadRequirement?
+    /// B2: the right pane of the AI Lead tab and the agent it shows in detail.
+    @State private var leadPane = LeadPaneMode.subagents
+    @State private var selectedAgent: String?
 
     /// - Parameter sampleLabel: shown in the subtitle when the project is sample data.
     public init(model: AppModel, projectName: String, sampleLabel: String? = nil, preset: Preset? = nil, config: ConfigModel? = nil,
@@ -129,6 +132,7 @@ public struct RunWindow: View {
         .environment(\.coreAcceptsCommands, model.canSendCommands)
         .onAppear { model.startListening() }
         .onChange(of: model.run?.id, initial: true) { _, runID in
+            selectedAgent = nil
             if let runID, selection == nil || model.store.desktop != nil {
                 selection = .run(runID)
                 selectedTaskID = model.needsYou.first?.id
@@ -264,14 +268,11 @@ public struct RunWindow: View {
                 case .lead:
                     LeadView(model: model, openRun: { id in
                         Task { await workspace?.open(run: id) }
-                    }, showTasks: { tab = .tasks }, links: CardLinks(
-                        openTask: { id in selectedTaskID = id; taskLayout = .list; tab = .tasks },
-                        openGraph: { id in selectedTaskID = id; taskLayout = .graph; tab = .tasks },
-                        openActivity: { tab = .activity },
-                        newRun: { showsNewRun = true },
-                        saveNote: workspace?.memory == nil ? nil : { text in
-                            noteDraft = NoteEditing(note: nil, body: text, origin: model.run.flatMap { Int64($0.id) })
-                        }))
+                    }, showTasks: { tab = .tasks }, links: cardLinks, openAgent: { id in
+                        selectedAgent = id
+                        leadPane = .subagents
+                        showsInspector = true
+                    })
                 }
             }
             // Search belongs to a run; settings pages have nothing to search.
@@ -359,9 +360,21 @@ public struct RunWindow: View {
         case (.providers, _):
             ContentUnavailableView("Nhà cung cấp", systemImage: "server.rack", description: Text("Mỗi CLI tự giữ thông tin đăng nhập."))
         case (.run, .activity): activityInspector
-        case (.run, .lead): LeadInspector(model: model)
+        case (.run, .lead): SubagentsPane(model: model, mode: $leadPane, selection: $selectedAgent, links: cardLinks)
         default: taskInspector
         }
+    }
+
+    /// Where a subagent card leads, from the thread or the Subagents pane.
+    private var cardLinks: CardLinks {
+        CardLinks(
+            openTask: { id in selectedTaskID = id; taskLayout = .list; tab = .tasks },
+            openGraph: { id in selectedTaskID = id; taskLayout = .graph; tab = .tasks },
+            openActivity: { tab = .activity },
+            newRun: { showsNewRun = true },
+            saveNote: workspace?.memory == nil ? nil : { text in
+                noteDraft = NoteEditing(note: nil, body: text, origin: model.run.flatMap { Int64($0.id) })
+            })
     }
 
     private func openAccess() {
