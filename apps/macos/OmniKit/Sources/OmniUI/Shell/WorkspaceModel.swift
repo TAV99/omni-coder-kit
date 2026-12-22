@@ -335,6 +335,7 @@ public final class WorkspaceModel {
 
     public func createRun(_ draft: RunDraft) async -> Bool {
         guard await model.perform({ _ in _ = try await self.session.createRun(draft) }) else { return false }
+        RunDefaults(accepted: draft, previous: .load(project: canonicalProject))?.save(project: canonicalProject)
         await afterLaunch()
         return true
     }

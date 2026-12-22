@@ -146,6 +146,19 @@ public struct RunDraft: Sendable, Equatable {
         return issues
     }
 
+    /// The problems that come only from the optional features, which the sheet keeps folded.
+    public var advancedProblems: [String] {
+        var plain = self
+        plain.manualRecovery = false
+        plain.askQuestions = false
+        plain.localTools = false
+        plain.structuralReplans = false
+        plain.leadNotes = []
+        plain.executionPolicy = nil
+        let basic = plain.problems
+        return problems.filter { !basic.contains($0) }
+    }
+
     /// The exact team Core receives. A rehearsal keeps only names, roles and providers.
     public var submittedTeam: [CoreIPC.Agent] {
         mode == .rehearse ? team.map { CoreIPC.Agent(name: $0.name, role: $0.role, provider: $0.provider) } : team

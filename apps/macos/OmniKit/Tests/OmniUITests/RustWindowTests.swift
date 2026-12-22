@@ -104,6 +104,8 @@ struct RustWindowTests {
         var draft = RunDraft(goal: "Offline restart", preset: "Demo", team: team, mode: .develop)
         #expect(!draft.problems.isEmpty)
         #expect(await first.workspace.createRun(draft) == false)
+        // Only an accepted run is remembered for the next sheet.
+        #expect(RunDefaults.load(project: first.workspace.canonicalProject) == nil)
         draft.mode = .rehearse
         #expect(await first.workspace.createRun(draft))
         try await until { first.model.run?.stage == .plan }

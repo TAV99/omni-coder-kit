@@ -1,4 +1,26 @@
-# OmniKit desktop handoff · 2026-12-20
+# OmniKit desktop handoff · 2026-12-22
+
+## U1 · New Run, goal first · 2026-12-22
+
+Item U1 of [the direction](../../native/plans/NEXT.md). SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.
+
+**What changed**
+- **Goal first.** The sheet opens on the goal, then the team. "Cách chạy" and "Tùy chọn nâng cao" are folded rows with a one-line summary, for example "Điều phối · test.js · 2 worker sửa 2 tệp".
+- **Remembered per project.** `RunDefaults` keeps the preset, mode and test path of the last run Core accepted, in the app's own `UserDefaults`. It never stores the goal, grants, notes or advanced options. A project with no history still starts in rehearsal with "Cách chạy" open.
+- **One line per agent.** Each line shows the CLI, model and granted files. "Sửa quyền tệp" opens the existing `AgentGrantEditor` under that agent.
+- **Status line.** A fixed line above the buttons says what still stops the run. It replaces the problem list at the end of the form. With several problems it shows the first and a count; the tooltip lists all.
+- **Problems open their fold.** A problem inside the advanced options opens them and turns their summary red.
+- **Size.** The sheet is 640 × 600. At 680 its buttons fell below a window at the minimum size.
+
+Validation, the submitted job and the plan gate are unchanged. The fold rows are plain buttons because `DisclosureGroup` ignored accessibility presses here.
+
+**Verification**
+- `swift test` with warnings as errors: 147 + 26 + 260 tests pass. `RunDefaultsTests` checks that a draft built from defaults submits the same job as the same choices made by hand.
+- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 99 tests. It covers saving defaults after an accepted run and not after a refused one.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- **Screen check** at 1024 × 772 with a renamed Release app, a throwaway Core and CLI doubles. The first run was set up by hand and reached the plan gate. After an app restart, the second needed only a goal and also reached it. A create refused by Core kept the sheet and the goal.
+
+**Not covered:** light mode, repeating a stopped run on screen, and real CLIs. Tab order and VoiceOver stay deferred until after release.
 
 ## Phase C · MCP gateway and Tools settings · 2026-12-20
 

@@ -143,6 +143,8 @@ struct RustTeamWindowTests {
         let window = try await RustWindow.open(f.project, home: f.state)
         let draft = RunDraft(goal: "Direct sum", preset: "Direct", team: f.team, mode: .coordinate, test: "test.js")
         #expect(await window.workspace.createRun(draft))
+        #expect(RunDefaults.load(project: window.workspace.canonicalProject)
+            == RunDefaults(preset: "Direct", mode: .coordinate, test: "test.js"))
         let runID = try #require(window.model.run.flatMap { Int64($0.id) })
         _ = try await f.waitGate(direct, runID: runID, kind: "plan")
         await window.model.controlRun(.cancel)
