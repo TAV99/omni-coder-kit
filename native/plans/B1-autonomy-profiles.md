@@ -1,6 +1,7 @@
 # B1 · Autonomy profiles and approval consolidation (design)
 
 - **Status:** design approved by the owner on 2026-12-20, with D1–D4 as recommended. No code yet.
+- **Core work order:** [B1A-autonomy](core/B1A-autonomy.md), 2026-12-22. It lists where the current code needs more than this design assumed.
 - **Source:** research roadmap item `B1` (`guides/upgrade-roadmap-agent-reference.md` on branch `research`), checked against `main@81e3801b`.
 - **Owners:** Core contract and enforcement go to the Core agent (Codex) after Phase A. The SwiftUI picker, badge and settings go to the desktop agent.
 
