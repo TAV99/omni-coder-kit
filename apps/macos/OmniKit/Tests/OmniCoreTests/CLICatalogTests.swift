@@ -115,7 +115,7 @@ import Testing
 
     @Test func catalogErrorsReadInVietnamese() {
         #expect(DiscoveryText.catalogIssue("Unknown model for Backend: claude haiku")
-                == "Model “haiku” của Backend không có trong danh sách model của Claude Code. Mở Kiểm tra CLI để quét lại rồi chọn model trong danh sách.")
+                == "Model “haiku” của Backend không có trong danh sách model của Claude Code. Mở Cài đặt › CLI và model để quét lại rồi chọn model trong danh sách.")
         #expect(DiscoveryText.catalogIssue("Unsupported effort for Lead: opus max")
                 == "Effort “max” không dùng được với model “opus” của Lead.")
         #expect(DiscoveryText.catalogIssue("Unsupported effort for Lead: default high")

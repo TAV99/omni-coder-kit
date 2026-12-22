@@ -60,6 +60,56 @@ struct RustDiscoveryWindowTests {
         await f.stop()
     }
 
+    /// Chat home: the first message opens the conversation, names it and sends, in one step.
+    @Test func firstMessageStartsANamedConversation() async throws {
+        let f = try WindowDiscoveryFixture()
+        let client = try await f.launch()
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let chat = try #require(window.workspace.discovery)
+        #expect(chat.threadID == nil && chat.canStartConversation)
+
+        chat.draft = "   "
+        #expect(!(await chat.startConversation()))
+        #expect(chat.threadID == nil && chat.draft == "   ")
+
+        chat.selectedProvider = .codex
+        chat.draft = "ask-choices\nDòng thứ hai"
+        #expect(await chat.startConversation())
+        let first = try #require(chat.threadID)
+        #expect(chat.draft.isEmpty)
+        let settled = try await chat.waitUntilSettled()
+        #expect(settled.title == "ask-choices" && chat.activeQuestions?.isEmpty == false)
+        #expect(chat.threads.map(\.thread) == [first])
+        // The naming step is bookkeeping, not part of the talk.
+        #expect(chat.entries.contains { $0.op == "thread_rename" })
+        #expect(chat.talk.map(\.op) == ["discovery_send"])
+        #expect(f.launches(".codex") == 1)
+
+        // Leaving for a new conversation keeps both drafts.
+        chat.draft = "nháp cũ"
+        chat.startNew()
+        #expect(chat.threadID == nil && chat.snapshot == nil && chat.draft.isEmpty)
+        chat.draft = "nháp mới"
+        await chat.selectThread(first)
+        #expect(chat.draft == "nháp cũ")
+        chat.startNew()
+        #expect(chat.draft == "nháp mới")
+        #expect(f.launches(".codex") == 1)
+        #expect(try await client.history().isEmpty)
+        await f.stop()
+    }
+
+    @Test func aRefusedStartKeepsTheMessageForAnotherTry() async throws {
+        let f = try WindowDiscoveryFixture()
+        _ = try await f.launch()
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let chat = try #require(window.workspace.discovery)
+        await f.interrupt()
+        chat.draft = "giữ tin này"
+        #expect(!(await chat.startConversation()))
+        #expect(chat.threadID == nil && chat.draft == "giữ tin này" && chat.problem != nil)
+    }
+
     @Test func lostReceiptRecoversExplicitlyWithOneProviderLaunch() async throws {
         let f = try WindowDiscoveryFixture()
         let direct = try await f.launch()
@@ -123,9 +173,14 @@ struct RustDiscoveryWindowTests {
         discovery.draft = "Bản nháp nhiều dòng\nsau khi Core khởi động lại"
         let launchesBefore = f.launches(".codex")
 
+        #expect(!window.workspace.coreIsDown)
         await f.interrupt()
+        await window.workspace.refreshHistory()
+        #expect(window.workspace.coreIsDown)
         client = try await f.launch()
-        #expect(await window.workspace.reconnectDiscovery(home: f.state))
+        // The next periodic read finds Core again and reads the open conversation back.
+        await window.workspace.refreshHistory()
+        #expect(!window.workspace.coreIsDown && window.workspace.readError == nil)
 
         #expect(!discovery.isPending && discovery.lastReadVersion == 2)
         #expect(discovery.entries.first(where: { $0.version == 2 })?.state == "interrupted")

@@ -18,21 +18,24 @@ struct OmniNativeApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Omni", id: "main") {
+        WindowGroup("Omni", id: ProjectWindow.mainID) {
             if let session {
                 RunWindow(model: session.model, projectName: AtlasStore.projectName, sampleLabel: AtlasStore.sampleLabel, preset: AtlasStore.squadWeb, config: config)
                     .id(session.generation)
             } else if start == .projectPicker {
-                ProjectStartView()
+                ProjectHome()
             } else { RustWindow() }
         }
+        .defaultSize(width: 1240, height: 800)
         // A real Rust Core window per opened folder. Previews never share these windows.
         WindowGroup("Omni", id: ProjectWindow.id, for: URL.self) { $project in
             if let project { RustWindow(project: project) }
         }
+        .defaultSize(width: 1240, height: 800)
 
         .commands {
             RunCommands()
+            SettingsCommands()
             if let updater {
                 CommandGroup(after: .appInfo) {
                     Button("Kiểm tra cập nhật…") {
@@ -50,12 +53,22 @@ struct OmniNativeApp: App {
         }
         .windowResizability(.contentSize)
 
-        Settings {
-            if session != nil {
-                ProvidersView(config: config)
-                    .frame(width: 560, height: 620)
+        Window("Cài đặt", id: SettingsWindowID.value) {
+            SettingsWindow {
+                if session != nil {
+                    ProvidersView(config: config)
+                        .frame(width: 560, height: 620)
+                } else {
+                    ContentUnavailableView("Mở một dự án trước", systemImage: "folder",
+                                           description: Text("Đội, CLI và công cụ được đặt theo dự án đang mở."))
+                        .frame(width: 560, height: 420)
+                }
             }
         }
+        .defaultSize(width: 860, height: 640)
+        // The app opens on the project, never on the settings left open last time.
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
     }
 }
 

@@ -33,6 +33,8 @@ public final class WorkspaceModel {
     public private(set) var presetRuntimes: Set<Runtime> = []
     /// The last read that failed, in words for the person. Reads never start work.
     public private(set) var readError: String?
+    /// The last periodic read found no Core. A conversation has no run whose connection could say so.
+    public private(set) var coreIsDown = false
     @ObservationIgnored private var historyLoading = false
     @ObservationIgnored private var memoryCache: ProjectMemory?
     @ObservationIgnored private var discoveryCache: DiscoverySession?
@@ -172,12 +174,23 @@ public final class WorkspaceModel {
     /// Reads the newest page again and keeps older pages already loaded. Another window or the
     /// CLI can start runs, and rows other than the shown run change status, so the sidebar
     /// re-reads Core instead of trusting what it read when the window opened. A failed read
-    /// keeps the rows: the connection footer already reports the outage.
+    /// keeps the rows: the connection footer reports the outage until a later read succeeds.
     public func refreshHistory() async {
         guard !historyLoading else { return }
         historyLoading = true
         defer { historyLoading = false }
-        guard let page = try? await client.history(project: filtersByProject ? canonicalProject : nil) else { return }
+        let page: [CoreIPC.Summary]
+        do {
+            page = try await client.history(project: filtersByProject ? canonicalProject : nil)
+        } catch {
+            if CoreLink.isAbsent(error) { coreIsDown = true }
+            return
+        }
+        if coreIsDown {
+            coreIsDown = false
+            readError = nil
+            await discoveryCache?.reconnect(client: client)
+        }
         let older = page.count < 50 ? [] : history.filter { row in page.last.map { row.id < $0.id } ?? false }
         let merged = page + older
         if merged != history { history = merged }

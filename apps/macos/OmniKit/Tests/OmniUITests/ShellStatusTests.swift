@@ -33,12 +33,9 @@ struct ShellStatusTests {
     }
 
     @Test func emptyWindowAsksForAChoiceWhenRunsExist() {
-        #expect(RunWindow.emptyRunState(hasRuns: false, discovery: true).title == "Chưa có run")
-        #expect(RunWindow.emptyRunState(hasRuns: false, discovery: false).detail == "Tạo run mới để giao việc cho đội.")
-        let chosen = RunWindow.emptyRunState(hasRuns: true, discovery: true)
-        #expect(chosen.title == "Chưa chọn run")
-        #expect(chosen.detail.contains("thanh bên") && chosen.detail.contains("CLI Lead"))
-        #expect(RunWindow.emptyRunState(hasRuns: true, discovery: false).detail == "Chọn một run ở thanh bên hoặc tạo run mới.")
+        #expect(RunWindow.emptyRunState(hasRuns: false).title == "Chưa có run")
+        #expect(RunWindow.emptyRunState(hasRuns: true).title == "Chưa chọn run")
+        #expect(RunWindow.emptyRunState(hasRuns: true).detail.contains("thanh bên"))
     }
 
     @Test func tabsAreTasksActivityAndLead() {

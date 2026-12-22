@@ -54,7 +54,7 @@ struct PlanInspector: View {
                 Label("Có reviewer bắt buộc", systemImage: "checkmark.shield")
                     .foregroundStyle(Tone.evidence.text)
             } else {
-                Label("Chưa có reviewer. Thêm reviewer trong Đội & preset trước khi duyệt.", systemImage: "xmark.shield")
+                Label("Chưa có reviewer. Thêm reviewer trong Cài đặt › Đội trước khi duyệt.", systemImage: "xmark.shield")
                     .foregroundStyle(Tone.error.text)
             }
         } actions: {

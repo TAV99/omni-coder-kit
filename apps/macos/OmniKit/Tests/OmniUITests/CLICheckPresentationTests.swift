@@ -60,12 +60,6 @@ import Testing
         #expect(CLICheckText.signInGuide(.agy).absoluteString == "https://antigravity.google/docs/install?tab=cli")
     }
 
-    @Test func pageOpensByItselfOnlyBeforeTheFirstCheck() throws {
-        #expect(CLICheckText.opensFirst(report([], checked: false)))
-        #expect(!CLICheckText.opensFirst(report([try row("codex", "signed_out")])))
-        #expect(!CLICheckText.opensFirst(nil))
-    }
-
     @Test func badgeWarnsWhenThePresetOrEveryCLIIsNotReady() throws {
         let mixed = report([try row("codex", "ready"), try row("claude", "signed_out"), try row("agy", "not_installed")])
         #expect(!CLICheckText.needsAttention(mixed, preset: [.codex]))

@@ -120,7 +120,8 @@ public final class DiscoverySession {
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var savedDrafts: [Int64: SavedDraft] = [:]
+    /// Nil keys the draft of a conversation that is not started yet.
+    @ObservationIgnored private var savedDrafts: [Int64?: SavedDraft] = [:]
     @ObservationIgnored private var activeQuestionsSignature: [CoreIPC.Question]?
     @ObservationIgnored private let pollInterval: Duration
 
@@ -161,6 +162,16 @@ public final class DiscoverySession {
         guard let snapshot, client.supportsDiscoverySend else { return false }
         return !snapshot.pending && !snapshot.hasPendingQuestions && !isReadOnly
             && outstanding == nil && !isSending
+    }
+
+    /// No conversation is open, so the next message starts one.
+    public var canStartConversation: Bool {
+        threadID == nil && client.supportsDiscoveryOpen && client.supportsDiscoverySend && !isOpening && !isSending
+    }
+
+    /// The entries that are part of the talk. Naming, archiving and forking are bookkeeping.
+    public var talk: [CoreIPC.DiscoveryEntry] {
+        entries.filter { !["thread_rename", "thread_archive", "thread_fork"].contains($0.op) }
     }
 
     public var canAnswerQuestions: Bool {
@@ -319,10 +330,77 @@ public final class DiscoverySession {
         }
     }
 
+    /// The Lead the next conversation opens with.
+    public var selectedLead: CoreIPC.LeadRequirement {
+        .init(provider: selectedProvider, model: selectedModel, effort: selectedEffort)
+    }
+
+    public func use(_ lead: CoreIPC.LeadRequirement) {
+        selectedProvider = lead.provider
+        selectedModel = lead.model
+        selectedEffort = lead.effort
+    }
+
+    /// Leaves the open conversation for a new one, which exists only once its first message is sent.
+    /// Spends nothing, and every draft stays where it was written.
+    public func startNew() {
+        guard threadID != nil else { return }
+        show(nil)
+    }
+
+    /// Sends the draft as the first message of a new conversation named after it. Runs one CLI Lead turn.
+    /// When Core cannot open the conversation the draft stays for another try.
+    @discardableResult
+    public func startConversation() async -> Bool {
+        guard canStartConversation else { return false }
+        let message = draft
+        guard RustCoreClient.fitsDiscoveryText(message) else {
+            problem = message.utf8.count > CoreIPC.maxDiscoveryTextBytes
+                ? "Tin nhắn vượt giới hạn \(CoreIPC.maxDiscoveryTextBytes) byte UTF-8 (\(message.utf8.count) byte)."
+                : "Nhập nội dung cần trao đổi với Lead."
+            return false
+        }
+        guard let opened = await openThread(), threadID == opened.thread else { return false }
+        savedDrafts[nil] = nil
+        draft = message
+        if client.supportsThreadRename, !(await renameThread(title: Self.title(from: message))) {
+            // The name is a convenience. It must not hold the message back.
+            discardOutstanding()
+        }
+        guard threadID == opened.thread else { return false }
+        return await sendText()
+    }
+
+    /// The first line of a message, at most 60 characters and cut at a word.
+    nonisolated static func title(from message: String) -> String {
+        let line = message.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }.map(String.init) ?? message
+        let clean = String(String.UnicodeScalarView(line.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : $0 }))
+        var title = ""
+        for word in clean.split(whereSeparator: \.isWhitespace) {
+            let next = title.isEmpty ? String(word) : title + " " + word
+            guard next.count <= 60, next.utf8.count <= CoreIPC.maxThreadTitleBytes - 3 else {
+                if title.isEmpty {
+                    for character in word where title.count < 60 && (title + String(character)).utf8.count <= CoreIPC.maxThreadTitleBytes - 3 {
+                        title.append(character)
+                    }
+                }
+                return title + "…"
+            }
+            title = next
+        }
+        return title
+    }
+
     /// Selects an existing thread of the current project and loads its latest page.
     public func selectThread(_ id: Int64) async {
-        if let current = threadID, current != id {
-            savedDrafts[current] = SavedDraft(text: draft, questionDraft: questionDraft)
+        show(id)
+        _ = await refresh()
+    }
+
+    /// Switches to a thread, or to no thread for a new conversation, and restores the draft written there.
+    private func show(_ id: Int64?) {
+        if threadID != id {
+            savedDrafts[threadID] = SavedDraft(text: draft, questionDraft: questionDraft)
         }
         generation += 1
         stopPolling()
@@ -335,7 +413,7 @@ public final class DiscoverySession {
         draft = restoredDraft.text
         questionDraft = restoredDraft.questionDraft
         activeQuestionsSignature = nil
-        if let saved = keys.pending(for: id), saved.project == project {
+        if let id, let saved = keys.pending(for: id), saved.project == project {
             var pending = saved
             pending.problem = pending.problem ?? Self.uncertainMessage
             outstanding = pending
@@ -345,12 +423,11 @@ public final class DiscoverySession {
         problem = nil
         lastStartedRunID = nil
         lastForkedChildID = nil
-        timeline = ThreadTimelineProjection(thread: id)
+        timeline = id.map(ThreadTimelineProjection.init(thread:))
         isLoadingTimeline = false
         isSending = false
         isCancelling = false
         isLoadingOlder = false
-        _ = await refresh()
     }
 
     // MARK: Reading and paging
@@ -783,6 +860,11 @@ public final class DiscoverySession {
     private var activeSearchQuery: String? {
         let trimmed = threadSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The next page of the list as it is filtered now.
+    public func loadMoreThreads() async {
+        await loadThreads(query: activeSearchQuery, archived: showArchivedThreads ? true : nil)
     }
 
     public func searchThreads() async {

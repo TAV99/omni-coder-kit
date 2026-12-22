@@ -20,7 +20,7 @@ public struct RustWindow: View {
 
     private let project: URL?
     @State private var session: WindowSession?
-    @State private var failure: String?
+    @State private var failure: CoreProblem?
     @State private var attempt = 0
 
     /// - Parameter project: a folder chosen with Mở dự án. Nil reads the launch variables.
@@ -38,19 +38,16 @@ public struct RustWindow: View {
                         await session.workspace.reload()
                         await session.workspace.watchHistory()
                     }
-            } else if let failure {
-                ContentUnavailableView {
-                    Label("Chưa kết nối Rust Core", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failure)
-                    if Bundle.main.bundleIdentifier == LaunchStart.betaBundleID {
-                        Text(LaunchStart.betaCoreHint).textSelection(.enabled)
+                    .onChange(of: session.workspace.project, initial: true) {
+                        // Launch variables name a development project, which must not replace the person's own.
+                        if project != nil { LastProject.save(session.workspace.canonicalProject) }
                     }
-                } actions: {
-                    Button("Thử lại") { self.failure = nil; attempt += 1 }
-                }
+            } else if let failure {
+                CoreProblemView(problem: failure) { self.failure = nil; attempt += 1 }
+                    .frame(minWidth: 560, minHeight: 460)
             } else {
-                ProgressView("Đang kết nối Rust Core…")
+                ProgressView("Đang chuẩn bị…")
+                    .frame(minWidth: 560, minHeight: 460)
             }
         }
         .task(id: attempt) {
@@ -58,18 +55,23 @@ public struct RustWindow: View {
             do {
                 if let project { session = try await Self.open(project) }
                 else { session = try await Self.connect(ProcessInfo.processInfo.environment) }
-            } catch { failure = error.localizedDescription }
+            } catch { failure = CoreProblem(error) }
         }
     }
 
-    /// Open a project folder. Restores the last run shown for it; never starts work.
+    /// A run that still works or waits for the person reopens by itself. Finished work stays in the sidebar.
+    nonisolated static func reopens(_ status: String) -> Bool {
+        ["running", "paused", "cancelling", "awaiting_human"].contains(status)
+    }
+
+    /// Open a project folder, on its last run while that one is unfinished. Never starts work.
     @MainActor
     static func open(_ project: URL, home: URL? = nil) async throws -> WindowSession {
-        let client = try await RustCoreClient.connect(home: home)
+        let client = try await CoreLink.connect(home: home)
         let core = try RustSession(client: client, project: project, preset: "", team: [])
         let window = make(core: core, project: project, name: project.lastPathComponent, team: [])
         if let id = WorkspaceModel.lastRun(project: window.workspace.canonicalProject),
-           (try? await client.run(id))?.project == window.workspace.canonicalProject {
+           let last = try? await client.run(id), last.project == window.workspace.canonicalProject, reopens(last.status) {
             try await core.attach(runID: id)
         }
         return window

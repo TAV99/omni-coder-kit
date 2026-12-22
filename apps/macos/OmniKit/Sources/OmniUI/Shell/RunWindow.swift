@@ -31,9 +31,8 @@ public struct RunWindow: View {
     @State private var extensionsTab = ExtensionsTab.skills
     @State private var selectedExtension: ExtensionItem?
     @State private var confirmsCancel = false
-    @State private var selectedTeam: String?
-    /// Set when the discovery team step opens Đội & preset; seeds a new preset's Lead.
-    @State private var teamLead: CoreIPC.LeadRequirement?
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.appearsActive) private var appearsActive
     /// B2: the right pane of the AI Lead tab and the agent it shows in detail.
     @State private var leadPane = LeadPaneMode.subagents
     @State private var selectedAgent: String?
@@ -47,6 +46,31 @@ public struct RunWindow: View {
         self.config = config
         self.projectName = projectName
         self.sampleLabel = sampleLabel
+        // A real project opens on a new conversation. An unfinished run takes over once it is read.
+        let chats = workspace?.supportsDiscovery == true
+        _selection = State(initialValue: chats ? .newChat : nil)
+        _showsInspector = State(initialValue: !chats)
+    }
+
+    /// The right pane holds a run's decisions. Conversations keep it closed until asked for.
+    nonisolated static func showsInspector(for selection: SidebarItem?) -> Bool {
+        switch selection {
+        case .newChat, .thread, .providers: false
+        default: true
+        }
+    }
+
+    private var isChatting: Bool {
+        switch selection {
+        case .newChat, .thread: true
+        default: false
+        }
+    }
+
+    private func openSettings(_ page: SettingsPage?, team: String? = nil, lead: CoreIPC.LeadRequirement? = nil) {
+        guard let workspace else { return }
+        SettingsRouter.shared.show(page ?? SettingsRouter.shared.page, of: workspace, team: team, lead: lead)
+        openWindow(id: SettingsWindowID.value)
     }
 
     private nonisolated static func isCompact(_ proxy: GeometryProxy) -> Bool {
@@ -56,6 +80,8 @@ public struct RunWindow: View {
     private func setCompact(_ compact: Bool) {
         let wasCompact = isCompact
         isCompact = compact
+        // A conversation has room beside the list, so only a run folds it away.
+        if compact, isChatting { return }
         let target: NavigationSplitViewVisibility = compact ? .detailOnly : .all
         guard columns != target else { return }
         if let window = hostWindow {
@@ -72,7 +98,8 @@ public struct RunWindow: View {
 
     public var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(model: model, projectName: workspace?.projectName ?? projectName, workspace: workspace, selection: $selection)
+            SidebarView(model: model, projectName: workspace?.projectName ?? projectName, workspace: workspace, selection: $selection,
+                        openSettings: { openSettings($0) })
                 .navigationSplitViewColumnWidth(min: 200, ideal: Metrics.sidebarWidth, max: 300)
         } detail: {
             detail
@@ -82,15 +109,31 @@ public struct RunWindow: View {
                 }
         }
         .navigationTitle(title)
-        .navigationSubtitle(isRunSelected ? subtitle : selection == nil ? (workspace == nil ? sampleLabel ?? "" : "Rust Core") : workspace?.projectName ?? projectName)
+        .navigationSubtitle(workspace?.projectName ?? (isRunSelected ? subtitle : selection == nil ? sampleLabel ?? "" : projectName))
         .toolbar { toolbar }
-        // CLI and MCP settings use the full content column.
-        .onChange(of: selection) { _, newSelection in
-            showsInspector = newSelection != .providers && newSelection != .tools
+        .onChange(of: selection) { old, newSelection in
+            // Clicking empty space in the list deselects its row; the window keeps showing something.
+            guard newSelection != nil || workspace == nil else { selection = old; return }
+            let shows = Self.showsInspector(for: newSelection)
+            if shows != Self.showsInspector(for: old) { showsInspector = shows }
+            switch newSelection {
+            case .newChat: workspace?.discovery?.startNew()
+            case .thread(let id):
+                if let discovery = workspace?.discovery, discovery.threadID != id { Task { await discovery.selectThread(id) } }
+            default: break
+            }
             // Picking a history row shows that run; Core restores its gate and dispatches nothing.
             if case .run(let id) = newSelection, id != model.run?.id, let workspace, let runID = Int64(id) {
                 Task { await workspace.open(run: runID) }
             }
+        }
+        // The first message, a fork or another project changes the open conversation from inside.
+        .onChange(of: workspace?.discovery?.threadID) { _, thread in
+            guard isChatting else { return }
+            selection = thread.map(SidebarItem.thread) ?? .newChat
+        }
+        .onChange(of: appearsActive, initial: true) { _, active in
+            if let workspace, active || SettingsRouter.shared.workspace == nil { SettingsRouter.shared.workspace = workspace }
         }
         // A run that ends while the question is open has nothing left to cancel.
         .onChange(of: model.desktop?.facts.isActive) { _, active in
@@ -118,6 +161,7 @@ public struct RunWindow: View {
         }
         .focusedSceneValue(\.showPalette, WindowAction { showsPalette = true })
         .focusedSceneValue(\.newRun, WindowAction { showsNewRun = true })
+        .focusedSceneValue(\.newChat, workspace?.supportsDiscovery == true ? WindowAction { selection = .newChat } : nil)
         .onChange(of: model.newRunRequested) { _, requested in
             guard requested else { return }
             model.newRunRequested = false
@@ -144,11 +188,11 @@ public struct RunWindow: View {
             if let new, new != old { tab = .lead }
         }
         .onAppear { if model.conversation != nil { tab = .lead } }
-        // Until the first CLI check is saved, the window opens on it.
+        // The composer and Settings say which CLI needs attention, so the check runs by itself once.
         .task(id: workspace?.projectName) {
             guard let workspace, workspace.client.supportsCLICheck else { return }
             if workspace.cliStatus == nil { await workspace.checkCLIs(refresh: false) }
-            if CLICheckText.opensFirst(workspace.cliStatus), model.run == nil { selection = .providers }
+            if workspace.cliStatus?.hasChecked == false { await workspace.checkCLIs(refresh: true) }
         }
         .onChange(of: model.needsYou.first?.id) { _, taskID in
             if let taskID { selectedTaskID = taskID }
@@ -162,12 +206,11 @@ public struct RunWindow: View {
 
     private var title: String {
         switch selection {
-        case .discovery: "Trao đổi với Lead"
+        case .newChat: "Cuộc trò chuyện mới"
+        case .thread: workspace?.discovery?.snapshot?.title.map { RunTitle.short($0, limit: 48) } ?? "Trò chuyện"
         case .team: "Đội & preset"
         case .extensions: "Skills, MCP & plugin"
-        case .memory: "Ghi chú dự án"
-        case .tools: "Công cụ MCP"
-        case .providers: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp"
+        case .providers: "Nhà cung cấp"
         // The toolbar shares a narrow window with the view picker; the full goal is in the header.
         case .run, nil: model.run.map { RunTitle.short($0.goal, limit: isCompact ? 18 : 32) } ?? projectName
         }
@@ -178,8 +221,7 @@ public struct RunWindow: View {
 
     private var subtitle: String {
         // The run mode is in the header line; the toolbar keeps only where you are.
-        let source = workspace == nil ? sampleLabel : "Rust Core"
-        return [workspace?.projectName ?? projectName, source].compactMap(\.self).joined(separator: " · ")
+        [projectName, sampleLabel].compactMap(\.self).joined(separator: " · ")
     }
 
     @ToolbarContentBuilder
@@ -198,7 +240,7 @@ public struct RunWindow: View {
                 RunControls(model: model, facts: desktop.facts, confirmCancel: { confirmsCancel = true })
             }
         }
-        if selection != .providers && selection != .tools {
+        if selection != .providers {
             ToolbarItem(placement: .primaryAction) {
                 Button("Bảng chi tiết", systemImage: "sidebar.trailing") {
                 showsInspector.toggle()
@@ -226,7 +268,7 @@ public struct RunWindow: View {
         }
         items.append(PaletteItem(group: .commands, title: "Run mới…", shortcut: "⇧⌘N") { showsNewRun = true })
         if workspace?.supportsDiscovery == true {
-            items.append(PaletteItem(group: .goTo, title: "Trao đổi với Lead") { selection = .discovery })
+            items.append(PaletteItem(group: .commands, title: "Cuộc trò chuyện mới", shortcut: "⌘N") { selection = .newChat })
         }
         for runTab in RunTab.allCases {
             items.append(PaletteItem(group: .goTo, title: runTab.title) {
@@ -234,13 +276,15 @@ public struct RunWindow: View {
                 tab = runTab
             })
         }
-        items.append(PaletteItem(group: .goTo, title: "Đội & preset") { selection = .team })
-        items.append(PaletteItem(group: .goTo, title: "Skills, MCP & plugin") { selection = .extensions })
-        if workspace?.memory != nil { items.append(PaletteItem(group: .goTo, title: "Ghi chú dự án") { selection = .memory }) }
-        if workspace?.client.supportsMCPGateway == true {
-            items.append(PaletteItem(group: .settings, title: "Công cụ MCP") { selection = .tools })
+        if let workspace {
+            for page in SettingsPage.pages(gateway: workspace.client.supportsMCPGateway, memory: workspace.client.supportsMemory) {
+                items.append(PaletteItem(group: .settings, title: page.title) { openSettings(page) })
+            }
+        } else {
+            items.append(PaletteItem(group: .goTo, title: "Đội & preset") { selection = .team })
+            items.append(PaletteItem(group: .goTo, title: "Skills, MCP & plugin") { selection = .extensions })
+            items.append(PaletteItem(group: .settings, title: "Nhà cung cấp") { selection = .providers })
         }
-        items.append(PaletteItem(group: .settings, title: workspace?.client.supportsCLICheck == true ? "Kiểm tra CLI" : "Nhà cung cấp") { selection = .providers })
         items.append(PaletteItem(group: .settings, title: showsInspector ? "Ẩn bảng chi tiết" : "Hiện bảng chi tiết", shortcut: "⌥⌘I") {
             showsInspector.toggle()
         })
@@ -254,15 +298,12 @@ public struct RunWindow: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
-        case .discovery:
+        case .newChat, .thread:
             if let workspace, let discovery = workspace.discovery {
-                DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands,
-                              newRun: { showsNewRun = true },
+                DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands && !workspace.coreIsDown,
                               openRun: { id in selection = .run(String(id)); tab = .tasks },
-                              openTeam: { lead, preset in teamLead = lead; selectedTeam = preset; selection = .team })
-            } else {
-                ContentUnavailableView("Chưa hỗ trợ", systemImage: "bubble.left.and.bubble.right",
-                                       description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run. Bạn vẫn có thể tạo Run mới trực tiếp."))
+                              openTeam: { lead, preset in openSettings(.team, team: preset, lead: lead) },
+                              openSettings: { openSettings($0) })
             }
         case .run:
             Group {
@@ -282,60 +323,30 @@ public struct RunWindow: View {
             // Search belongs to a run; settings pages have nothing to search.
             .searchable(text: $searchText, placement: .toolbar, prompt: "Tìm trong run")
         case .team:
-            if let workspace {
-                CoreTeamView(workspace: workspace, selection: $selectedTeam, lead: teamLead)
-            } else if let config {
+            if let config {
                 TeamView(config: config, selection: $selectedMember)
             } else {
                 ContentUnavailableView("Chưa có preset", systemImage: "person.3")
             }
         case .extensions:
-            if let workspace, workspace.client.health.supports("v1.extensions") {
-                CoreExtensionsView(workspace: workspace)
-            } else if workspace != nil {
-                ContentUnavailableView("Chưa hỗ trợ", systemImage: "puzzlepiece.extension",
-                                       description: Text("Core này chưa có kho skill, MCP và plugin. Khởi động lại Core bản mới khi không có run nào chạy."))
-            } else if let config {
+            if let config {
                 ExtensionsView(config: config, model: model, tab: $extensionsTab, selection: $selectedExtension)
             } else {
                 ContentUnavailableView("Chưa có preset", systemImage: "puzzlepiece.extension")
             }
-        case .memory:
-            if let workspace, let memory = workspace.memory {
-                ProjectNotesView(workspace: workspace, memory: memory)
-            } else {
-                ContentUnavailableView("Chưa hỗ trợ", systemImage: "note.text",
-                                       description: Text("Core này chưa có ghi chú dự án. Khởi động lại Core bản mới khi không có run nào chạy."))
-            }
-        case .tools:
-            if let workspace, workspace.client.supportsMCPGateway {
-                MCPSettingsView(client: workspace.client, project: workspace.canonicalProject)
-                    .id(workspace.canonicalProject)
-            } else {
-                ContentUnavailableView("Core chưa hỗ trợ công cụ MCP", systemImage: "wrench.and.screwdriver")
-            }
         case .providers:
-            if let workspace, workspace.client.supportsCLICheck {
-                CLICheckView(workspace: workspace)
-            } else if let workspace {
-                CoreProvidersView(workspace: workspace)
-            } else if let config {
+            if let config {
                 ProvidersView(config: config)
             } else {
                 ContentUnavailableView("Chưa có nhà cung cấp", systemImage: "server.rack")
             }
         case nil:
-            let empty = Self.emptyRunState(hasRuns: hasRuns, discovery: workspace?.supportsDiscovery == true)
+            let empty = Self.emptyRunState(hasRuns: hasRuns)
             ContentUnavailableView {
                 Label(empty.title, systemImage: "square.stack.3d.up")
             } description: {
                 Text(empty.detail)
             } actions: {
-                if workspace?.supportsDiscovery == true {
-                    Button("Trao đổi với Lead") { selection = .discovery }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!model.canSendCommands)
-                }
                 Button("Run mới…") { showsNewRun = true }
                     .disabled(!model.canSendCommands)
             }
@@ -355,19 +366,13 @@ public struct RunWindow: View {
     @ViewBuilder
     private var inspector: some View {
         switch (selection, tab) {
-        case (.discovery, _):
+        case (.newChat, _), (.thread, _):
             if let workspace, let discovery = workspace.discovery {
                 DiscoveryInspector(workspace: workspace, session: discovery,
                                    openRun: { id in selection = .run(String(id)); tab = .tasks })
-            } else {
-                ContentUnavailableView("Trao đổi với Lead", systemImage: "bubble.left.and.bubble.right",
-                                       description: Text("Core đang kết nối chưa hỗ trợ trao đổi trước khi tạo run."))
             }
         case (.team, _): teamInspector
         case (.extensions, _): extensionInspector
-        case (.memory, _):
-            ContentUnavailableView("Ghi chú dự án", systemImage: "note.text",
-                                   description: Text("Chỉ Lead đọc ghi chú, và chỉ những phiên bản bạn chọn khi tạo run."))
         case (.providers, _):
             ContentUnavailableView("Nhà cung cấp", systemImage: "server.rack", description: Text("Mỗi CLI tự giữ thông tin đăng nhập."))
         case (.run, .activity): activityInspector
@@ -396,10 +401,7 @@ public struct RunWindow: View {
 
     @ViewBuilder
     private var teamInspector: some View {
-        if workspace != nil {
-            ContentUnavailableView("Preset cho run mới", systemImage: "person.3",
-                                   description: Text("Lưu preset chỉ ảnh hưởng run tạo sau đó. Run đang chạy giữ ảnh chụp đội của nó."))
-        } else if let config, let selectedMember {
+        if let config, let selectedMember {
             TeamMemberInspector(config: config, role: selectedMember, editPermissions: openAccess)
         } else {
             ContentUnavailableView("Chọn một agent", systemImage: "person.3", description: Text("Runtime, model và quyền của agent hiện ở đây."))
@@ -408,10 +410,7 @@ public struct RunWindow: View {
 
     @ViewBuilder
     private var extensionInspector: some View {
-        if workspace != nil {
-            ContentUnavailableView("Skill cho run mới", systemImage: "puzzlepiece.extension",
-                                   description: Text("Ghim lưu vào preset và chỉ áp dụng cho run tạo sau đó. Run cũ giữ danh sách skill đã nạp."))
-        } else if let config, let selectedExtension, extensionsTab != .access, selectedExtension.tab == extensionsTab {
+        if let config, let selectedExtension, extensionsTab != .access, selectedExtension.tab == extensionsTab {
             ExtensionInspector(config: config, item: selectedExtension, openAccess: openAccess)
         } else {
             ContentUnavailableView(extensionsTab == .access ? "Quyền theo role" : "Chọn một mục",
@@ -481,15 +480,9 @@ public struct RunWindow: View {
     private var hasRuns: Bool { workspace?.history.isEmpty == false }
 
     /// Wording for the main pane when no run is selected.
-    nonisolated static func emptyRunState(hasRuns: Bool, discovery: Bool) -> (title: String, detail: String) {
-        if hasRuns {
-            return ("Chưa chọn run", discovery
-                    ? "Chọn một run ở thanh bên, trao đổi với CLI Lead hoặc tạo run mới."
-                    : "Chọn một run ở thanh bên hoặc tạo run mới.")
-        }
-        return ("Chưa có run", discovery
-                ? "Trao đổi mục tiêu với một CLI Lead hoặc tạo run mới trực tiếp."
-                : "Tạo run mới để giao việc cho đội.")
+    nonisolated static func emptyRunState(hasRuns: Bool) -> (title: String, detail: String) {
+        hasRuns ? ("Chưa chọn run", "Chọn một run ở thanh bên hoặc tạo run mới.")
+            : ("Chưa có run", "Tạo run mới để giao việc cho đội.")
     }
 
     /// The sidebar icon for a run: a person when it needs you, otherwise what the squad is doing.

@@ -9,10 +9,11 @@ struct TeamReviewView: View {
     let snapshot: CoreIPC.DiscoverySnapshot
     let canSendCommands: Bool
     var onRunStarted: (Int64) -> Void = { _ in }
-    /// Opens Đội & preset with a new preset whose Lead keeps this thread's CLI and model.
+    /// Opens the team settings with a new preset whose Lead keeps this thread's CLI and model.
     /// With a preset name, opens that preset; without, a new one.
     var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
 
+    @Environment(\.appearsActive) private var appearsActive
     @State private var selectedPreset: String = ""
     @State private var presetTeam: [CoreIPC.Agent] = []
     @State private var loadingPreset = false
@@ -131,16 +132,21 @@ struct TeamReviewView: View {
             Label("Chọn đội & yêu cầu lập kế hoạch", systemImage: "person.3.sequence")
         }
         .task(id: workspace.teams) {
-            if selectedPreset.isEmpty, let initial = snapshot.assembly?.preset ?? workspace.teams.first {
-                selectedPreset = initial
-                await loadPreset(initial)
-            }
+            await chooseTeam()
         }
         .onChange(of: snapshot.assembly?.digest) { _, _ in
             syncFromAssembly()
         }
         .onAppear {
             syncFromAssembly()
+        }
+        // Teams are edited in the settings window. Coming back reads the saved one again.
+        .onChange(of: appearsActive) { _, active in
+            guard active, snapshot.approved, snapshot.runId == nil else { return }
+            Task {
+                await chooseTeam()
+                await loadPreset(selectedPreset)
+            }
         }
     }
 
@@ -203,10 +209,10 @@ struct TeamReviewView: View {
         VStack(alignment: .leading, spacing: Metrics.md) {
             HStack(spacing: Metrics.md) {
                 if workspace.teams.isEmpty {
-                    Text("Chưa có preset đã lưu. Tạo preset trong mục Đội & preset trước.")
+                    Text("Chưa có đội nào. Tạo một đội để giao việc.")
                         .font(.callout)
                         .foregroundStyle(Tone.attention.text)
-                    Button("Mở Đội & preset") { openTeam(snapshot.leadRequirement, nil) }
+                    Button("Tạo đội…") { openTeam(snapshot.leadRequirement, nil) }
                         .buttonStyle(.borderedProminent)
                 } else {
                     Picker("Preset đội", selection: $selectedPreset) {
@@ -344,7 +350,7 @@ struct TeamReviewView: View {
                 }
             }
 
-            Text("Đổi quyền tệp hoặc skill pin cần lưu lại preset ở mục Đội & preset rồi xem trước lại. Đổi cấu hình bất kỳ sẽ yêu cầu xem trước lại trước khi lập kế hoạch.")
+            Text("Đổi quyền tệp hoặc skill pin cần lưu lại preset ở Cài đặt › Đội rồi xem trước lại. Đổi cấu hình bất kỳ sẽ yêu cầu xem trước lại trước khi lập kế hoạch.")
                 .font(.caption)
                 .foregroundStyle(Palette.secondaryText)
         }
@@ -548,6 +554,15 @@ struct TeamReviewView: View {
                 if checked { selectedWorkers.insert(name) } else { selectedWorkers.remove(name) }
             }
         )
+    }
+
+    /// The team picked in the message box or just saved for this Lead, else the first one.
+    private func chooseTeam() async {
+        let picked = ChatDefaults.load(project: workspace.canonicalProject)?.team.flatMap { workspace.teams.contains($0) ? $0 : nil }
+        guard selectedPreset.isEmpty || (presetMissesLead && picked != nil && picked != selectedPreset),
+              let initial = snapshot.assembly?.preset ?? picked ?? workspace.teams.first else { return }
+        selectedPreset = initial
+        await loadPreset(initial)
     }
 
     private func loadPreset(_ name: String) async {

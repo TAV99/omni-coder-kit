@@ -66,7 +66,7 @@ struct CoreTeamView: View {
                 if let error = workspace.readError { Text(error).font(.callout).foregroundStyle(Tone.error.text) }
             } footer: {
                 Text(workspace.client.supportsModelCatalog
-                     ? "Chỉ kết nối CLI. Model và effort lấy từ danh sách mỗi CLI trả về (xem Kiểm tra CLI). Omni không kiểm tra hạn mức."
+                     ? "Chỉ kết nối CLI. Model và effort lấy từ danh sách mỗi CLI trả về (xem CLI và model). Omni không kiểm tra hạn mức."
                      : "Chỉ kết nối CLI. Model là tên cấu hình cho CLI; Omni không kiểm tra model có sẵn hay hạn mức.")
                     .foregroundStyle(Palette.secondaryText)
             }
@@ -190,7 +190,10 @@ struct CoreTeamView: View {
             saved = team
             selection = preset
             status = lead == nil ? "Đã lưu \(preset). Run mới sẽ dùng đội này."
-                : "Đã lưu \(preset). Quay lại Trao đổi với Lead, bấm Tải lại preset rồi chọn \(preset)."
+                : "Đã lưu \(preset). Quay lại cuộc trò chuyện để dùng đội này."
+            if let lead, team.contains(where: { $0.keeps(lead) }) {
+                ChatDefaults(lead: lead, team: preset).save(project: workspace.canonicalProject)
+            }
         }
     }
 }

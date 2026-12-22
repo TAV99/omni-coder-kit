@@ -19,7 +19,7 @@ struct OmniNativeDevApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Omni") {
+        WindowGroup("Omni", id: ProjectWindow.mainID) {
             if let model {
                 RunWindow(model: model, projectName: AtlasStore.projectName, sampleLabel: AtlasStore.sampleLabel, preset: AtlasStore.squadWeb, config: config)
             } else { RustWindow() }
@@ -27,6 +27,12 @@ struct OmniNativeDevApp: App {
         WindowGroup("Omni", id: ProjectWindow.id, for: URL.self) { $project in
             if let project { RustWindow(project: project) }
         }
-        .commands { RunCommands() }
+        .commands {
+            RunCommands()
+            SettingsCommands()
+        }
+        Window("Cài đặt", id: SettingsWindowID.value) {
+            SettingsWindow { Text("Mở một dự án trước.").padding() }
+        }
     }
 }

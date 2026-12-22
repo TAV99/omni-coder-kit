@@ -1563,7 +1563,7 @@ public actor RustSession: OmniCore {
     }
 
     public func updatePermissions(presetID: String, changes: [PermissionChange]) async throws {
-        throw CoreError.invalidState("Quyền của run đã khóa. Sửa preset trong Đội & preset; thay đổi chỉ áp dụng cho run mới")
+        throw CoreError.invalidState("Quyền của run đã khóa. Sửa preset trong Cài đặt › Đội; thay đổi chỉ áp dụng cho run mới")
     }
 }
 

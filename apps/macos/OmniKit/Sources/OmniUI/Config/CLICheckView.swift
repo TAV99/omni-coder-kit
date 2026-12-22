@@ -77,11 +77,6 @@ enum CLICheckText {
         }
     }
 
-    /// The page opens by itself until the first check is saved.
-    static func opensFirst(_ report: CoreIPC.CLIStatusReport?) -> Bool {
-        report.map { !$0.hasChecked } ?? false
-    }
-
     /// Warn when a CLI of the open preset is not ready, or when no CLI is ready.
     static func needsAttention(_ report: CoreIPC.CLIStatusReport?, preset: Set<Runtime>) -> Bool {
         guard let report, report.hasChecked else { return false }
@@ -95,7 +90,7 @@ enum CLICheckText {
     }
 }
 
-/// "Kiểm tra CLI": whether each CLI is installed and signed in, and which models it offers.
+/// "CLI và model": whether each CLI is installed and signed in, and which models it offers.
 struct CLICheckView: View {
     let workspace: WorkspaceModel
     @Environment(\.openURL) private var openURL

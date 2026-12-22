@@ -443,7 +443,7 @@ public enum DiscoveryText {
         }
         if let p = parts("Unknown model for ") {
             let cli = Runtime(rawValue: p.a).map(provider) ?? p.a
-            return "Model “\(p.b)” của \(p.agent) không có trong danh sách model của \(cli). Mở Kiểm tra CLI để quét lại rồi chọn model trong danh sách."
+            return "Model “\(p.b)” của \(p.agent) không có trong danh sách model của \(cli). Mở Cài đặt › CLI và model để quét lại rồi chọn model trong danh sách."
         }
         if let p = parts("Unsupported effort for ") {
             return p.a == "default"
@@ -473,11 +473,11 @@ public enum DiscoveryText {
         let editors = team.filter { $0.role == .worker && $0.permission == .edit }
         if editors.isEmpty {
             return "Đội cần ít nhất một worker có quyền “sửa” để viết mã cho tệp test. "
-                + "Trong Đội & preset, đặt Quyền của một worker là “sửa” và điền Tệp chính, ví dụ src/sum.js."
+                + "Trong Cài đặt › Đội, đặt Quyền của một worker là “sửa” và điền Tệp chính, ví dụ src/sum.js."
         }
         for editor in editors {
             if editor.editTargets.isEmpty {
-                return "\(editor.name) có quyền “sửa” nhưng chưa có Tệp chính. Điền Tệp chính trong Đội & preset."
+                return "\(editor.name) có quyền “sửa” nhưng chưa có Tệp chính. Điền Tệp chính trong Cài đặt › Đội."
             }
             for file in editor.editTargets
             where sourceLanguage(file) != language || file.caseInsensitiveCompare(test) == .orderedSame {

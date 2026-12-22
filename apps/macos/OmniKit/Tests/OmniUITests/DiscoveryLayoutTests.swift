@@ -87,28 +87,15 @@ import Testing
         #expect(fits <= Self.narrowDetail, "start screen needs \(fits) pt")
     }
 
-    @Test func headerFoldsThreadActionsInTheNarrowDetailColumn() {
+    // Text that wraps in a very narrow column asks for a very tall one, and the split view then
+    // grows past the window and pushes the sidebar's rows out of sight (chat home check, 2026-12-22).
+    @Test func aNewConversationNeverNeedsMoreHeightThanTheWindow() throws {
         _ = NSApplication.shared.setActivationPolicy(.prohibited)
-        let threads = [
-            CoreIPC.DiscoveryThreadSummary(thread: 2, version: 4, provider: .codex, title: "P5B thread (nhánh) with a longer title"),
-            CoreIPC.DiscoveryThreadSummary(thread: 1, version: 4, provider: .claude, title: "P5B thread"),
-        ]
-        let header = DiscoveryHeader(
-            projectName: "a-project-with-a-long-name",
-            projectPath: "/private/tmp/a-project-with-a-long-name",
-            threads: threads,
-            currentTitle: threads[0].title,
-            threadActions: .init(canEdit: true, isArchived: false, canArchive: true, archiveHelp: ""),
-            canSendCommands: true,
-            canOpenThread: true,
-            renameDraft: .constant(nil),
-            forkDraft: .constant(nil)
-        )
-        let host = NSHostingController(rootView: header)
-        let narrow = host.sizeThatFits(in: CGSize(width: 1, height: 200)).width
-        #expect(narrow <= Self.narrowDetail, "header needs \(narrow) pt")
-        // With room to spare, every action is a button again.
-        let wide = host.sizeThatFits(in: CGSize(width: 2000, height: 200)).width
-        #expect(wide > Self.narrowDetail)
+        let page = try discoveryView(project: "project")
+        let pageHeight = NSHostingController(rootView: page).sizeThatFits(in: CGSize(width: 1, height: 1)).height
+        #expect(pageHeight <= 480, "the page needs \(pageHeight) pt")
+        let composer = DiscoveryComposer(session: page.session, canSendCommands: true)
+        let composerHeight = NSHostingController(rootView: composer).sizeThatFits(in: CGSize(width: 1, height: 1)).height
+        #expect(composerHeight <= 240, "the message box needs \(composerHeight) pt")
     }
 }

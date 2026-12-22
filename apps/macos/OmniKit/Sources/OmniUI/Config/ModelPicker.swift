@@ -62,7 +62,7 @@ struct CatalogModelPicker: View {
             Text("“\(stale)” không còn trong danh sách của \(runtime.displayName).")
                 .font(.callout).foregroundStyle(Tone.error.text)
         } else if let error = catalog.flatMap({ CLICheckText.catalogError($0.error) }), options.isEmpty {
-            Text("\(error) Chỉ dùng được model mặc định của CLI. Xem trang Kiểm tra CLI.")
+            Text("\(error) Chỉ dùng được model mặc định của CLI. Xem Cài đặt › CLI và model.")
                 .font(.callout).foregroundStyle(Palette.secondaryText)
         }
         if let current, current.resolvedModel != current.id, !current.resolvedModel.isEmpty {

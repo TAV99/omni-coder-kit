@@ -11,6 +11,7 @@ struct DesignReviewView: View {
     @State private var draft = CoreIPC.DesignProposal()
     @State private var syncedDigest: String?
     @State private var hasLocalDraft = false
+    @State private var writesByHand = false
 
     private var hasUnsavedChanges: Bool {
         if let design = snapshot.design {
@@ -32,7 +33,41 @@ struct DesignReviewView: View {
         session.entries.filter { $0.op == "design_decide" }
     }
 
+    /// Talk stays talk: the form waits until there is a design to read or the person wants to write one.
+    nonisolated static func isFolded(hasDesign: Bool, editing: Bool, uncertainSend: Bool) -> Bool {
+        !hasDesign && !editing && !uncertainSend
+    }
+
     var body: some View {
+        let uncertain = session.outstanding.map { isDesignOutstanding($0.payload) } ?? false
+        Group {
+            if Self.isFolded(hasDesign: snapshot.design != nil, editing: writesByHand || hasLocalDraft, uncertainSend: uncertain) {
+                invitation
+            } else {
+                form
+            }
+        }
+        .onAppear { syncFromSnapshot(force: !hasLocalDraft) }
+        .onChange(of: snapshot.design?.digest) { _, _ in syncFromSnapshot(force: true) }
+        .onChange(of: snapshot.version) { _, _ in
+            if snapshot.design?.digest != syncedDigest {
+                syncFromSnapshot(force: true)
+            }
+        }
+    }
+
+    private var invitation: some View {
+        HStack(spacing: Metrics.md) {
+            Button("Soạn bản giao việc") { Task { _ = await session.proposeDesign() } }
+                .disabled(!canPropose)
+                .help("Lead tổng hợp cuộc trò chuyện thành bản giao việc để bạn duyệt. Chạy 1 lượt gọi CLI Lead.")
+            Button("Tự viết…") { writesByHand = true }
+                .buttonStyle(.link)
+                .disabled(!canPropose)
+        }
+    }
+
+    private var form: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: Metrics.md) {
                 header
@@ -82,13 +117,6 @@ struct DesignReviewView: View {
             .padding(Metrics.sm)
         } label: {
             Label("Rà soát thiết kế chung", systemImage: "doc.text.magnifyingglass")
-        }
-        .onAppear { syncFromSnapshot(force: !hasLocalDraft) }
-        .onChange(of: snapshot.design?.digest) { _, _ in syncFromSnapshot(force: true) }
-        .onChange(of: snapshot.version) { _, _ in
-            if snapshot.design?.digest != syncedDigest {
-                syncFromSnapshot(force: true)
-            }
         }
     }
 

@@ -1,37 +1,41 @@
 import OmniCore
 import SwiftUI
 
-/// Pre-run conversation with one CLI Lead before selecting a team, preset or test (Lead P2).
+/// The conversation with one CLI Lead: a new one, or the open thread with its design and team cards.
 /// Opening, listing and reading spend zero CLI calls; sending text or answers runs one CLI Lead turn.
 struct DiscoveryView: View {
     let workspace: WorkspaceModel
     @Bindable var session: DiscoverySession
     let canSendCommands: Bool
-    var newRun: () -> Void = {}
     var openRun: (Int64) -> Void = { _ in }
     var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
+    var openSettings: (SettingsPage) -> Void = { _ in }
     @State private var visibleHeight: CGFloat = 0
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
-            // Where this conversation sits in Think → Plan → Cook → Check → Review → Ship.
-            StageLine(office: session.snapshot.map(OfficeStage.discovery) ?? .think)
-                .padding(.horizontal, Metrics.lg)
-                .padding(.vertical, Metrics.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+            if let snapshot = session.snapshot {
+                // Where this work sits in Think → Plan → Cook → Check → Review → Ship, once there is work.
+                if snapshot.design != nil || snapshot.runId != nil {
+                    StageLine(office: OfficeStage.discovery(snapshot))
+                        .padding(.horizontal, Metrics.lg)
+                        .padding(.vertical, Metrics.sm)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Divider()
+                }
+            }
             if let problem = session.problem {
                 problemBanner(problem)
                 Divider()
             }
             if let snapshot = session.snapshot {
                 transcript(snapshot)
+            } else if session.threadID != nil {
+                ProgressView("Đang mở cuộc trò chuyện…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                startPane
+                NewChatView(workspace: workspace, session: session, canSendCommands: canSendCommands, openSettings: openSettings)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -39,21 +43,21 @@ struct DiscoveryView: View {
                 DiscoveryComposer(session: session, canSendCommands: canSendCommands)
             }
         }
-        .task(id: workspace.canonicalProject) {
-            await session.loadThreads(reset: true)
-            if session.threadID == nil, let latest = session.threads.first {
-                await session.selectThread(latest.thread)
+        // The window's title already names the conversation.
+        .toolbar {
+            if session.snapshot != nil, session.supportsThreadLibrary {
+                ToolbarItem(placement: .primaryAction) { threadMenu }
             }
         }
     }
 
-    private var headerBar: some View {
+    private var threadMenu: some View {
         let snapshot = session.snapshot
-        let threadActions: DiscoveryHeader.ThreadActions? = snapshot.flatMap { snapshot in
+        let threadActions: ThreadMenu.Actions? = snapshot.flatMap { snapshot in
             guard session.supportsThreadLibrary else { return nil }
             let isArchived = snapshot.archived == true
             let blocked = !canSendCommands || snapshot.pending
-            return DiscoveryHeader.ThreadActions(
+            return ThreadMenu.Actions(
                 canEdit: !blocked && !session.isReadOnly,
                 isArchived: isArchived,
                 canArchive: !blocked && (isArchived || !snapshot.hasActiveLinkedRun),
@@ -62,23 +66,10 @@ struct DiscoveryView: View {
                     : isArchived ? "Khôi phục hội thoại để tiếp tục trao đổi." : "Lưu trữ hội thoại (giữ lại toàn bộ lịch sử cục bộ)."
             )
         }
-        return DiscoveryHeader(
-            projectName: workspace.projectName,
-            projectPath: workspace.canonicalProject,
-            threads: session.threads,
-            currentTitle: snapshot.map { $0.title ?? "Hội thoại #\($0.thread)" }
-                ?? session.threadID.map { "Hội thoại #\($0)" },
-            threadActions: threadActions,
-            canSendCommands: canSendCommands,
-            canOpenThread: canSendCommands && !session.isOpening && session.supportsDiscovery,
+        return ThreadMenu(
+            actions: threadActions,
             renameDraft: $renamePopoverDraft,
             forkDraft: $forkPopoverDraft,
-            changeProject: {
-                ProjectWindow.choose { url in
-                    Task { await workspace.open(project: url) }
-                }
-            },
-            selectThread: { thread in Task { await session.selectThread(thread) } },
             startRename: {
                 guard let snapshot = session.snapshot else { return }
                 renamePopoverDraft = ThreadRenameDraft(initialTitle: snapshot.title ?? "")
@@ -99,9 +90,7 @@ struct DiscoveryView: View {
             toggleArchive: {
                 let archive = session.snapshot?.archived != true
                 Task { _ = await session.archiveThread(archive) }
-            },
-            openThread: { Task { _ = await session.openThread() } },
-            newRun: newRun
+            }
         )
     }
 
@@ -119,112 +108,6 @@ struct DiscoveryView: View {
         .padding(.horizontal, Metrics.contentPadding)
         .padding(.vertical, Metrics.sm)
         .background(Tone.error.mark.opacity(0.08))
-    }
-
-    private var providerPicker: some View {
-        Picker("Nhà cung cấp CLI", selection: $session.selectedProvider) {
-            ForEach(Runtime.allCases, id: \.self) { runtime in
-                Text(DiscoveryText.provider(runtime)).tag(runtime)
-            }
-        }
-        .labelsHidden()
-        .accessibilityLabel("Chọn CLI Lead")
-    }
-
-    private var startPane: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Metrics.inspectorBlock) {
-                VStack(alignment: .leading, spacing: Metrics.sm) {
-                    Text("Trao đổi mục tiêu với AI Lead").font(.title2).bold()
-                    Text("Làm rõ yêu cầu, phạm vi và tiêu chí nghiệm thu với một CLI Lead trước khi chọn đội, preset hay bộ test.")
-                        .foregroundStyle(Palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                GroupBox("Chọn CLI Lead") {
-                    VStack(alignment: .leading, spacing: Metrics.md) {
-                        // AppKit's segmented control cannot shrink below its labels, and the split view
-                        // grows the window to fit it. The group title names the choice, so the picker
-                        // drops its own label and turns into a menu when even the segments do not fit.
-                        ViewThatFits(in: .horizontal) {
-                            providerPicker.pickerStyle(.segmented).fixedSize()
-                            providerPicker.pickerStyle(.menu)
-                        }
-
-                        if workspace.client.supportsModelCatalog {
-                            // The pickers' own sizes must not reach the split view, or it narrows the sidebar.
-                            VStack(alignment: .leading, spacing: Metrics.sm) {
-                                CatalogModelPicker(
-                                    title: "Model", runtime: session.selectedProvider,
-                                    model: Binding { session.selectedModel.isEmpty ? nil : session.selectedModel }
-                                        set: { session.selectedModel = $0 ?? "" },
-                                    effort: Binding { session.selectedEffort.isEmpty ? nil : session.selectedEffort }
-                                        set: { session.selectedEffort = $0 ?? "" },
-                                    workspace: workspace)
-                            }
-                            .frame(minWidth: 0, idealWidth: 320, maxWidth: .infinity, alignment: .leading)
-                            .onChange(of: session.selectedProvider) { _, _ in
-                                session.selectedModel = ""
-                                session.selectedEffort = ""
-                            }
-                        } else {
-                            TextField("Model (để trống để dùng mặc định của CLI)", text: $session.selectedModel)
-                                .textFieldStyle(.roundedBorder)
-                                .accessibilityLabel("Tên model tùy chọn cho CLI Lead")
-                        }
-
-                        Text("Mở hội thoại là thao tác cục bộ, không gọi CLI và không tạo run. Chỉ khi bạn gửi tin nhắn hoặc trả lời câu hỏi mới chạy 1 lượt gọi CLI.")
-                            .font(.callout)
-                            .foregroundStyle(Palette.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        HStack {
-                            Button(session.isOpening ? "Đang mở…" : "Bắt đầu hội thoại") {
-                                Task { _ = await session.openThread() }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!canSendCommands || session.isOpening || !session.supportsDiscovery)
-                            Spacer()
-                            Button("Tạo run trực tiếp…", action: newRun)
-                                .disabled(!canSendCommands)
-                        }
-                    }
-                    .padding(Metrics.sm)
-                }
-
-                if !session.threads.isEmpty {
-                    GroupBox("Hội thoại gần đây của \(workspace.projectName)") {
-                        VStack(alignment: .leading, spacing: Metrics.sm) {
-                            ForEach(session.threads) { item in
-                                Button {
-                                    Task { await session.selectThread(item.thread) }
-                                } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.title ?? "Hội thoại #\(item.thread)").bold()
-                                            Text("\(DiscoveryText.leadLine(item.leadRequirement)) · v\(item.version)")
-                                                .font(.callout)
-                                                .foregroundStyle(Palette.secondaryText)
-                                        }
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .foregroundStyle(Palette.secondaryText)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                if item.thread != session.threads.last?.thread { Divider() }
-                            }
-                        }
-                        .padding(Metrics.sm)
-                    }
-                }
-            }
-            .padding(.horizontal, Metrics.contentPadding)
-            .padding(.vertical, Metrics.xl)
-            .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func transcript(_ snapshot: CoreIPC.DiscoverySnapshot) -> some View {
@@ -248,7 +131,7 @@ struct DiscoveryView: View {
 
                     if session.hasOlder {
                         Button(session.isLoadingOlder ? "Đang tải…" : "Tải lượt cũ hơn") {
-                            let anchor = session.entries.first?.version
+                            let anchor = session.talk.first?.version
                             Task {
                                 if await session.loadOlder(), let anchor {
                                     proxy.scrollTo(anchor, anchor: .top)
@@ -259,16 +142,16 @@ struct DiscoveryView: View {
                         .id("older")
                     }
 
-                    if session.entries.isEmpty {
+                    if session.talk.isEmpty {
                         VStack(alignment: .leading, spacing: Metrics.xs) {
-                            Text("Hội thoại #\(snapshot.thread) · \(leadName)").bold()
-                            Text("Nhập mục tiêu ở ô bên dưới để bắt đầu trao đổi. Không có đội hay worker nào chạy ở bước này.")
+                            Text("Chưa có tin nhắn").bold()
+                            Text("Nhập tin ở ô bên dưới để bắt đầu với \(leadName).")
                                 .foregroundStyle(Palette.secondaryText)
                         }
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                     }
 
-                    ForEach(session.entries) { entry in
+                    ForEach(session.talk) { entry in
                         let previousQuestions = questionsBefore(entry.version)
                         DiscoveryEntryRow(
                             entry: entry,
@@ -320,7 +203,7 @@ struct DiscoveryView: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
-            .onChange(of: session.entries.last?.version) { _, last in
+            .onChange(of: session.talk.last?.version) { _, last in
                 if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }
         }
@@ -331,7 +214,7 @@ struct DiscoveryView: View {
     }
 }
 
-/// One versioned discovery step: user input, localized settlement state, untrusted Lead reply or safe failure.
+/// One step of the talk: what the person wrote, then the Lead's untrusted reply, a result or a safe failure.
 struct DiscoveryEntryRow: View {
     let entry: CoreIPC.DiscoveryEntry
     let leadName: String
@@ -340,19 +223,13 @@ struct DiscoveryEntryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(Text(actorLabel).bold())  \(Text("v\(entry.version)").monospaced().foregroundStyle(Palette.secondaryText))  \(Text(entry.at, format: .dateTime.hour().minute()).foregroundStyle(Palette.secondaryText))")
-                Spacer()
-                Label(DiscoveryText.state(entry.state), systemImage: stateSymbol)
-                    .foregroundStyle(stateTone.text)
-                    .font(.callout)
+            if isMessage {
+                bubble
+            } else {
+                Text(actorLabel).font(.callout.bold()).help(when)
             }
 
-            if let text = entry.inputText {
-                Text(text).textSelection(.enabled)
-            } else if let answers = entry.inputAnswers {
-                DiscoveryAnswerSummaryView(answers: answers, previousQuestions: previousQuestions)
-            } else if entry.op == "design_decide", let decision = entry.designDecision {
+            if entry.op == "design_decide", let decision = entry.designDecision {
                 Text("\(DesignReviewText.decision(decision))\(entry.stepDigest.map { " · \(String($0.prefix(10)))" } ?? "")")
                     .font(.callout)
             } else if entry.op == "team_propose" || entry.op == "team_route" {
@@ -370,14 +247,13 @@ struct DiscoveryEntryRow: View {
             if entry.isPending {
                 HStack(spacing: Metrics.md) {
                     ProgressView().controlSize(.small)
-                    Text("Đang chờ \(leadName) phản hồi…")
+                    Text("\(leadName) đang trả lời…")
                         .font(.callout)
                         .foregroundStyle(Palette.secondaryText)
                 }
-                .padding(.leading, Metrics.lg)
             } else if entry.state == "done", let reply = entry.reply {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Text("\(leadName) · văn bản từ CLI, chỉ để tham khảo")
+                    Text(leadName)
                         .font(.callout)
                         .foregroundStyle(Palette.secondaryText)
                     Text(reply).textSelection(.enabled)
@@ -385,7 +261,6 @@ struct DiscoveryEntryRow: View {
                         ForEach(asked) { QuestionSummary(question: $0) }
                     }
                 }
-                .padding(.leading, Metrics.lg)
             } else if entry.state == "done", let design = entry.designOutput {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("\(entry.op == "design_edit" ? "Bản sửa thiết kế cục bộ" : "\(leadName) đề xuất thiết kế") · \(String(design.digest.prefix(10)))")
@@ -394,7 +269,6 @@ struct DiscoveryEntryRow: View {
                     Text(design.goal).bold().textSelection(.enabled)
                     Text(design.approach).font(.callout).textSelection(.enabled)
                 }
-                .padding(.leading, Metrics.lg)
             } else if entry.state == "done", let assembly = entry.assemblyOutput {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Bản xem trước đội · \(assembly.preset) · \(String(assembly.digest.prefix(10)))")
@@ -402,29 +276,24 @@ struct DiscoveryEntryRow: View {
                         .foregroundStyle(Palette.secondaryText)
                     Text(assembly.reason).font(.callout).textSelection(.enabled)
                 }
-                .padding(.leading, Metrics.lg)
             } else if entry.state == "failed" {
                 Label(DiscoveryText.failure(entry.failureReason), systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(Tone.error.text)
-                    .padding(.leading, Metrics.lg)
-            } else if entry.state == "interrupted" {
+                } else if entry.state == "interrupted" {
                 Text("Lượt này bị ngắt khi Core dừng và không tự chạy lại. Bạn có thể gửi lại một lượt mới khi sẵn sàng.")
                     .font(.callout)
                     .foregroundStyle(Tone.attention.text)
-                    .padding(.leading, Metrics.lg)
-            } else if entry.state == "cancelled" {
+                } else if entry.state == "cancelled" {
                 Text("Lượt đã được hủy theo yêu cầu của bạn.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
-                    .padding(.leading, Metrics.lg)
-            } else if entry.isUnknownState {
+                } else if entry.isUnknownState {
                 Label("Trạng thái “\(entry.state)” chưa được phiên bản này nhận diện. Hội thoại được giữ ở chế độ chỉ đọc.",
                       systemImage: "lock")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
-                    .padding(.leading, Metrics.lg)
-            }
+                }
         }
         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -442,24 +311,28 @@ struct DiscoveryEntryRow: View {
         }
     }
 
-    private var stateSymbol: String {
-        switch entry.state {
-        case "pending": "ellipsis.bubble"
-        case "done": "checkmark.bubble"
-        case "cancelled": "xmark.circle"
-        case "failed": "exclamationmark.bubble"
-        case "interrupted": "bolt.slash.circle"
-        default: "lock"
-        }
+    /// What the person wrote. Everything else in the talk is a step or an answer.
+    private var isMessage: Bool { entry.inputText != nil || entry.inputAnswers != nil }
+
+    private var when: String {
+        "\(entry.at.formatted(date: .abbreviated, time: .shortened)) · v\(entry.version) · \(DiscoveryText.state(entry.state))"
     }
 
-    private var stateTone: Tone {
-        switch entry.state {
-        case "pending": .active
-        case "done": .evidence
-        case "failed": .error
-        case "interrupted": .attention
-        default: .neutral
+    private var bubble: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: Metrics.contentPadding)
+            Group {
+                if let text = entry.inputText {
+                    Text(text).textSelection(.enabled)
+                } else if let answers = entry.inputAnswers {
+                    DiscoveryAnswerSummaryView(answers: answers, previousQuestions: previousQuestions)
+                }
+            }
+            .padding(.horizontal, Metrics.lg)
+            .padding(.vertical, Metrics.sm)
+            .background(.quaternary, in: .rect(cornerRadius: Metrics.groupRadius))
+            .help(when)
+            .accessibilityLabel("\(actorLabel): \(entry.inputText ?? "")")
         }
     }
 }
@@ -556,7 +429,7 @@ struct DiscoveryInspector: View {
             }
 
             VStack(alignment: .leading, spacing: Metrics.xs) {
-                Text("Thiết kế & đội (P3)").bold()
+                Text("Thiết kế & đội").bold()
                 if let runID = session.snapshot?.runId {
                     Label("Đã gắn Run #\(runID)", systemImage: "link.circle.fill")
                         .font(.callout)
@@ -618,161 +491,51 @@ struct DiscoveryInspector: View {
     }
 }
 
-/// Discovery toolbar: project, thread picker and thread actions. In a narrow detail column the
-/// actions fold into one menu, so the header never needs more width than the column has.
-struct DiscoveryHeader: View {
-    struct ThreadActions {
+/// What can be done with the open conversation, in one toolbar menu.
+struct ThreadMenu: View {
+    struct Actions {
         var canEdit: Bool
         var isArchived: Bool
         var canArchive: Bool
         var archiveHelp: String
     }
 
-    let projectName: String
-    let projectPath: String
-    let threads: [CoreIPC.DiscoveryThreadSummary]
-    let currentTitle: String?
-    let threadActions: ThreadActions?
-    let canSendCommands: Bool
-    let canOpenThread: Bool
+    let actions: Actions?
     @Binding var renameDraft: ThreadRenameDraft?
     @Binding var forkDraft: ThreadForkDraft?
-    var changeProject: () -> Void = {}
-    var selectThread: (Int64) -> Void = { _ in }
     var startRename: () -> Void = {}
     var startFork: () -> Void = {}
     var rename: (String) -> Void = { _ in }
     var fork: (Int64, String) -> Void = { _, _ in }
     var toggleArchive: () -> Void = {}
-    var openThread: () -> Void = {}
-    var newRun: () -> Void = {}
-
-    private static let changeProjectTitle = "Đổi dự án…"
-    private static let newThreadTitle = "Hội thoại mới"
-    private static let newThreadHelp = "Mở hội thoại mới với CLI Lead đã chọn. Không gọi CLI cho tới khi bạn gửi tin."
-    private static let newRunTitle = "Run mới…"
-    private static let newRunHelp = "Tạo run trực tiếp với preset đã lưu (⇧⌘N)."
 
     var body: some View {
-        HStack(spacing: Metrics.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(projectName).font(.headline).lineLimit(1)
-                Text(projectPath)
-                    .font(.caption)
-                    .foregroundStyle(Palette.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .frame(minWidth: 48, alignment: .leading)
-            .help(projectPath)
-
-            // Widest layout that fits: every action as a button, then a menu beside "Run mới…", then the
-            // menu alone. Only the last one lets the thread title shrink, so the header never needs more
-            // width than the detail column has.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Metrics.md) {
-                    threadMenu.fixedSize()
-                    Spacer(minLength: Metrics.md)
-                    Button(Self.changeProjectTitle, action: changeProject)
-                        .disabled(!canSendCommands)
-                    if let actions = threadActions {
-                        Button("Đổi tên", action: startRename).disabled(!actions.canEdit)
-                        Button("Tách nhánh", action: startFork).disabled(!actions.canEdit)
-                        Button(actions.isArchived ? "Khôi phục" : "Lưu trữ", action: toggleArchive)
-                            .disabled(!actions.canArchive)
-                            .help(actions.archiveHelp)
-                    }
-                    newThreadButton.fixedSize()
-                    newRunButton.fixedSize()
-                }
-                HStack(spacing: Metrics.md) {
-                    threadMenu.fixedSize()
-                    Spacer(minLength: Metrics.md)
-                    moreMenu(includesNewRun: false).fixedSize()
-                    newRunButton.fixedSize()
-                }
-                HStack(spacing: Metrics.md) {
-                    threadMenu
-                    Spacer(minLength: 0)
-                    moreMenu(includesNewRun: true).fixedSize()
-                }
-            }
-            // Both popovers point at the thread menu, which leads every layout.
-            .background(alignment: .leading) {
-                Color.clear.frame(width: 1).popover(item: $renameDraft, arrowEdge: .bottom) { draft in
-                    ThreadRenamePopover(initialTitle: draft.initialTitle, dismiss: { renameDraft = nil }, onSubmit: rename)
-                }
-            }
-            .overlay(alignment: .leading) {
-                Color.clear.frame(width: 1).allowsHitTesting(false).popover(item: $forkDraft, arrowEdge: .bottom) { draft in
-                    ThreadForkPopover(atVersion: draft.atVersion, initialTitle: draft.initialTitle,
-                                      dismiss: { forkDraft = nil }) { title in fork(draft.atVersion, title) }
-                }
-            }
-        }
-        .padding(.horizontal, Metrics.contentPadding)
-        .padding(.vertical, Metrics.md)
-        .background(.bar)
+        if let actions { menu(actions) }
     }
 
-    @ViewBuilder private var threadMenu: some View {
-        if hasThreadMenu {
-            Menu {
-                ForEach(threads) { item in
-                    Button {
-                        selectThread(item.thread)
-                    } label: {
-                        let label = item.title ?? "Hội thoại #\(item.thread)"
-                        let archived = item.archived == true ? " · đã lưu trữ" : ""
-                        Text("\(label) · \(DiscoveryText.provider(item.provider)) · v\(item.version)\(archived)")
-                    }
-                }
-            } label: {
-                Label(currentTitle ?? "Chọn hội thoại (\(threads.count))", systemImage: "list.bullet")
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: 220)
-            .accessibilityLabel("Chọn hội thoại trao đổi của dự án")
-        }
-    }
-
-    private var hasThreadMenu: Bool { !threads.isEmpty || currentTitle != nil }
-
-    private func moreMenu(includesNewRun: Bool) -> some View {
+    private func menu(_ actions: Actions) -> some View {
         Menu {
-            Button(Self.changeProjectTitle, action: changeProject)
-                .disabled(!canSendCommands)
-            if let actions = threadActions {
-                Divider()
-                Button("Đổi tên…", action: startRename).disabled(!actions.canEdit)
-                Button("Tách nhánh…", action: startFork).disabled(!actions.canEdit)
-                Button(actions.isArchived ? "Khôi phục" : "Lưu trữ", action: toggleArchive)
-                    .disabled(!actions.canArchive)
-            }
+            Button("Đổi tên…", action: startRename).disabled(!actions.canEdit)
+            Button("Tách nhánh…", action: startFork).disabled(!actions.canEdit)
             Divider()
-            Button(Self.newThreadTitle, action: openThread).disabled(!canOpenThread)
-            if includesNewRun {
-                Button(Self.newRunTitle, action: newRun).disabled(!canSendCommands)
-            }
+            Button(actions.isArchived ? "Khôi phục" : "Lưu trữ", action: toggleArchive)
+                .disabled(!actions.canArchive)
+                .help(actions.archiveHelp)
         } label: {
-            Label("Thao tác hội thoại", systemImage: "ellipsis.circle")
-                .labelStyle(.iconOnly)
+            Label("Thao tác với cuộc trò chuyện", systemImage: "ellipsis")
         }
         .menuIndicator(.hidden)
-        .help("Dự án, đổi tên, tách nhánh, lưu trữ và hội thoại mới")
-        .accessibilityLabel("Thao tác hội thoại")
-    }
-
-    private var newThreadButton: some View {
-        Button(Self.newThreadTitle, action: openThread)
-            .disabled(!canOpenThread)
-            .help(Self.newThreadHelp)
-    }
-
-    private var newRunButton: some View {
-        Button(Self.newRunTitle, action: newRun)
-            .disabled(!canSendCommands)
-            .help(Self.newRunHelp)
+        .help("Đổi tên, tách nhánh hoặc lưu trữ")
+        // Both popovers point at the menu that opened them.
+        .popover(item: $renameDraft, arrowEdge: .bottom) { draft in
+            ThreadRenamePopover(initialTitle: draft.initialTitle, dismiss: { renameDraft = nil }, onSubmit: rename)
+        }
+        .background {
+            Color.clear.popover(item: $forkDraft, arrowEdge: .bottom) { draft in
+                ThreadForkPopover(atVersion: draft.atVersion, initialTitle: draft.initialTitle,
+                                  dismiss: { forkDraft = nil }) { title in fork(draft.atVersion, title) }
+            }
+        }
     }
 }
 

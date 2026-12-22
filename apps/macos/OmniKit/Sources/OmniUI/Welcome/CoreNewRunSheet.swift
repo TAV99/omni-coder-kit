@@ -52,7 +52,7 @@ struct CoreNewRunSheet: View {
                         .font(.callout).foregroundStyle(Palette.secondaryText)
                 }
                 if workspace.teams.isEmpty, seed == nil {
-                    Text("Chưa có preset. Tạo đội trong Đội & preset.").font(.callout).foregroundStyle(Palette.secondaryText)
+                    Text("Chưa có đội. Tạo đội trong Cài đặt › Đội.").font(.callout).foregroundStyle(Palette.secondaryText)
                 }
                 if let draft { roster(draft) }
             }

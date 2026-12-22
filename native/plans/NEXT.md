@@ -34,6 +34,8 @@ The stall measurement used the release build on a throwaway data folder with no 
 
 ### Desktop, by Claude
 
+[Chat first](CHAT-FIRST.md), approved on 2026-12-22, now sets this order: S1 and S2 (built), S3, S4, then U2 and U3. It absorbs U4 and U5. U1 is committed.
+
 | Order | Work | Depends on Core |
 | --- | --- | --- |
 | U1 | **New Run, goal first** (below) | No |

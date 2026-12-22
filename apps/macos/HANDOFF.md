@@ -1,5 +1,39 @@
 # OmniKit desktop handoff · 2026-12-22
 
+## Chat first, S1 and S2 · 2026-12-22
+
+Steps S1 and S2 of [Chat first](../../native/plans/CHAT-FIRST.md). SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.
+
+**S1 · Opens ready**
+- **Core starts by itself.** When nothing answers on the socket, the installed beta runs `omni-beta restart-after-update` (`Shell/CoreStarter.swift`), then connects. Windows that open together share one start. Development builds and a custom `OMNI_NATIVE_HOME` are left alone.
+- **The last project reopens** (`Shell/LastProject.swift`, `ProjectHome`). The first launch is one page: CLI status with sign-in or install links, and a folder button.
+- **A failed start** shows the reason, a retry button and "Sao chép chi tiết", with the home path shortened to `~`.
+
+**S2 · Chat home**
+- **The first message starts the conversation.** `DiscoverySession.startConversation()` opens the thread, names it from the first line and sends the text. A refused start keeps the draft.
+- **Message box:** project, team and Lead menus sit inside it (`Lead/NewChatView.swift`). `ChatDefaults` remembers the Lead and team per project. A picked team brings its own Lead, because Core refuses any other.
+- **Sidebar:** new conversation, conversations, handed-over runs and Settings. Teams, CLIs, skills, MCP and notes moved to a Settings window (`Shell/SettingsWindow.swift`, ⌘,). ⌘N starts a conversation and ⇧⌘N opens New Run.
+- **The right pane** stays closed for conversations and opens for runs.
+- **The design form** waits behind "Soạn bản giao việc" until there is a design to read. The step bar appears at the same moment.
+- **A lost Core** now shows while chatting, with "Khởi động lại Core". `WorkspaceModel.coreIsDown` follows the periodic history read, and the conversation reads itself back once Core answers.
+
+Requests to Core and every gate are unchanged. Chat text never counts as approval.
+
+**Found on screen and fixed**
+- The hint under the message box could wrap without limit. The split view then grew taller than the window and pushed the sidebar rows out of sight. `DiscoveryLayoutTests` now checks the height.
+- macOS restored the settings window in front of the project on launch. Its restoration is now off.
+
+**Verification**
+- `swift test` with warnings as errors: 260 + 26 + 164 tests pass.
+- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 101 tests. New cases cover the first message, a refused start and a Core that stops and returns.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- **Screen check** at 1024 × 772, in light and dark mode, with a renamed Release app, a throwaway beta install and CLI doubles. It covered: first launch with Core stopped, folder choice, relaunch, first message, reopening a conversation, design draft, Settings, and stopping then restarting Core.
+
+**Not covered**
+- Picking from the project and team menus on screen; the background tools cannot open menus. The team rule has a unit test.
+- The run view after a hand-over in the new shell, a real Mac restart and real CLIs.
+- `native/beta/install.sh` still tells people to restart Core by hand after a Mac restart. It is now unnecessary but harmless.
+
 ## U1 · New Run, goal first · 2026-12-22
 
 Item U1 of [the direction](../../native/plans/NEXT.md). SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.

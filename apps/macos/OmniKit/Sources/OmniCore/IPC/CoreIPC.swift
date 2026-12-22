@@ -61,7 +61,7 @@ public enum CoreIPC {
     public enum Permission: String, Codable, Sendable { case prompt, read, propose, edit }
 
     /// The Lead CLI, model and effort a discovery thread was opened with.
-    public struct LeadRequirement: Sendable, Equatable {
+    public struct LeadRequirement: Codable, Sendable, Equatable {
         public let provider: Runtime
         public let model: String
         public let effort: String

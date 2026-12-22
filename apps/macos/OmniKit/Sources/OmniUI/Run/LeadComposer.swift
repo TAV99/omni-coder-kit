@@ -46,9 +46,11 @@ struct LeadComposer: View {
 
 /// Pre-run Lead discovery composer (Lead P2): one distinct pre-run destination, multiline draft
 /// preserved across reconnects, 8,192 UTF-8 byte enforcement, explicit receipt recovery and cancel.
-struct DiscoveryComposer: View {
+struct DiscoveryComposer<Setup: View>: View {
     @Bindable var session: DiscoverySession
     let canSendCommands: Bool
+    /// What the next conversation will use, shown in the box until one is open.
+    @ViewBuilder var setup: Setup
     @FocusState private var isFocused: Bool
     @State private var selection: TextSelection?
     /// The tester reopened the box while the thread has no use for it.
@@ -56,7 +58,8 @@ struct DiscoveryComposer: View {
 
     private var bytes: Int { session.draft.utf8.count }
     private var fits: Bool { RustCoreClient.fitsDiscoveryText(session.draft) }
-    private var textEnabled: Bool { session.canSendText && canSendCommands }
+    private var startsNew: Bool { session.threadID == nil }
+    private var textEnabled: Bool { (startsNew ? session.canStartConversation : session.canSendText) && canSendCommands }
     private var overLimit: Bool { bytes > CoreIPC.maxDiscoveryTextBytes }
     private var isBlank: Bool { session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var canSend: Bool { textEnabled && fits && !isBlank }
@@ -65,15 +68,6 @@ struct DiscoveryComposer: View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             if let outstanding = session.outstanding, case .text = outstanding.payload {
                 DiscoveryOutstandingBar(session: session, outstanding: outstanding, canSendCommands: canSendCommands)
-            }
-
-            if session.isPending {
-                HStack(spacing: Metrics.sm) {
-                    ProgressView().controlSize(.small)
-                    Text("Lead đang xử lý lượt v\(session.lastReadVersion)…")
-                        .font(.callout)
-                        .foregroundStyle(Tone.active.text)
-                }
             }
 
             if let resting {
@@ -92,6 +86,8 @@ struct DiscoveryComposer: View {
                 Text(hint)
                     .font(.caption)
                     .foregroundStyle(overLimit ? Tone.error.text : Palette.secondaryText)
+                    // Unlimited wrapping would ask for more height than the window has.
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -100,8 +96,9 @@ struct DiscoveryComposer: View {
         .padding(.top, Metrics.sm)
         .padding(.bottom, Metrics.lg)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background { if !startsNew { Rectangle().fill(.bar) } }
         .focusedSceneValue(\.focusLead, FocusLeadAction { isFocused = true })
+        .onAppear { if startsNew { isFocused = true } }
         .onChange(of: session.focusRecoveryToken) { _, _ in
             if textEnabled { isFocused = true }
         }
@@ -153,7 +150,7 @@ struct DiscoveryComposer: View {
     private var box: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             TextField(text: $session.draft, selection: $selection, prompt: Text(prompt), axis: .vertical) {
-                Text("Trao đổi mục tiêu với AI Lead trước khi tạo run")
+                Text("Tin nhắn cho Lead")
             }
             .textFieldStyle(.plain)
             .font(.body)
@@ -175,8 +172,10 @@ struct DiscoveryComposer: View {
                         .font(.caption)
                         .foregroundStyle(Palette.secondaryText)
                         .help("Mỗi tin gửi chạy 1 lượt gọi CLI Lead. Chưa tạo run hay gọi worker.")
+                    Spacer()
+                } else {
+                    setup.frame(maxWidth: .infinity)
                 }
-                Spacer()
                 if bytes > CoreIPC.maxDiscoveryTextBytes * 3 / 4 || overLimit {
                     Text("\(bytes)/\(CoreIPC.maxDiscoveryTextBytes) byte")
                         .font(.caption)
@@ -226,15 +225,12 @@ struct DiscoveryComposer: View {
     }
 
     private var prompt: String {
-        session.snapshot?.design == nil ? "Mô tả mục tiêu cho AI Lead…" : "Nhắn tiếp cho AI Lead…"
+        startsNew ? "Mô tả việc cần làm hoặc hỏi Lead" : "Nhắn tiếp cho Lead"
     }
 
     private var statusHint: String? {
         if overLimit {
             return "Vượt giới hạn \(CoreIPC.maxDiscoveryTextBytes) byte UTF-8. Rút gọn nội dung trước khi gửi."
-        }
-        if session.snapshot == nil {
-            return "Mở hoặc chọn một hội thoại với CLI Lead để bắt đầu."
         }
         if session.isReadOnly {
             return "Hội thoại đang ở chế độ chỉ đọc nên không thể gửi thêm tin."
@@ -248,7 +244,7 @@ struct DiscoveryComposer: View {
         if !canSendCommands {
             return "Chưa kết nối Core. Bản nháp của bạn vẫn được giữ."
         }
-        return nil
+        return "Câu trả lời của Lead chỉ để tham khảo. Chưa có gì chạy trên dự án cho đến khi bạn giao việc."
     }
 
     /// Puts a line break at the caret, replacing any selected text.
@@ -267,7 +263,13 @@ struct DiscoveryComposer: View {
 
     private func send() {
         guard canSend else { return }
-        Task { _ = await session.sendText() }
+        Task { _ = startsNew ? await session.startConversation() : await session.sendText() }
+    }
+}
+
+extension DiscoveryComposer where Setup == EmptyView {
+    init(session: DiscoverySession, canSendCommands: Bool) {
+        self.init(session: session, canSendCommands: canSendCommands) { EmptyView() }
     }
 }
 
