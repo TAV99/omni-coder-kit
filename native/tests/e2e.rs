@@ -783,3 +783,6 @@ mod worker_readiness;
 
 #[path = "e2e/cli_catalog.rs"]
 mod cli_catalog;
+
+#[path = "e2e/control_lanes.rs"]
+mod control_lanes;
