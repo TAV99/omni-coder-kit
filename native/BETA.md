@@ -149,6 +149,20 @@ cd ../apps/macos/OmniKit && swift test --filter "BetaUpdaterTests|LaunchStartTes
 
 ## Trials
 
+**2026-12-23, update from the published version.** Packages built with `--core-from-source` at `32f2a055` (the published 2026-12-19 beta) and `270120fb`. The older one was installed into a scratch home with CLI doubles, and a local feed served the newer one. Its store held a team, a note, two runs (58 events) and a Lead conversation.
+
+| Step | Result |
+| --- | --- |
+| Update from the app | Pass. The app offered the new build, downloaded it, backed up the store, installed and reopened in about 4 seconds. |
+| Data | Pass. The backup matched the old store. After the update every stored value was unchanged, with five new empty tables and one new column. |
+| Old work on the new Core | Pass. The old conversation and runs opened, the conversation took another message, and a new run with the old team reached its decision. |
+| Core stopped, then the app opened | Pass. The app started Core itself. |
+| Rollback | Pass. The previous app and Core came back with data identical to before the update. The newer store was kept in the backups. |
+
+- `open` was a stand-in that kept the app in the scratch home.
+- macOS keeps app preferences in the real account whatever `HOME` says. The beta copy was therefore never used to open a project. That part ran in a copy with its own bundle ID.
+- Not covered: the published download itself (both packages were local builds), a browser download on a second Mac, and real CLIs.
+
 **2026-12-19, update path.** Ad-hoc builds 100 and 200 of the app, with the pinned Core. Build 100 was installed into a scratch home with Core running, and a local feed served build 200.
 
 | Step | Result |
@@ -171,7 +185,7 @@ cd ../apps/macos/OmniKit && swift test --filter "BetaUpdaterTests|LaunchStartTes
 
 ## Known limits
 
-- **Core starts from Terminal** (`omni-beta start`). It does not start at login; updates restart it.
+- **Core does not start at login.** The app starts it when it opens, updates restart it, and `omni-beta start` still works from Terminal.
 - **TypeScript** needs Node 24 on PATH and a package built after the portability change.
 - **arm64 only**, as for the release pair.
 - **Rollback is reoffered.** After `omni-beta rollback`, the app offers the newer build again at launch.
