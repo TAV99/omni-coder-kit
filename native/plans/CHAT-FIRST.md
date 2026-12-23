@@ -50,7 +50,7 @@ The desktop work cannot remove these limits:
 | --- | --- | --- |
 | K1 | **The Lead reads the project in chat**, read-only and bounded. [Approved design](core/K1-lead-reads-project.md). Built with its desktop part and merged on 2026-12-23 | The chat prompt forbids tools and carries no project files, so the Lead cannot answer questions about the code. |
 | K2 | **The Lead proposes files, team and test** (was B2c) | A new project still needs its files chosen by hand once. The person still approves the exact grants. |
-| K3 | **Replies appear as they are written** | The conversation shows a spinner until the whole reply is saved. |
+| K3 | **One agent or a team in the same conversation, with live replies**. [Design](core/K3-live-direct-chat.md), approved 2026-12-23. Step 1 ([K3a](core/K3A-live-replies.md), live replies and clear errors) is built and tested. Step 2 ([K3b](core/K3B-chat-or-team.md), chat or team and any CLI) is planned | The conversation shows a spinner until the whole reply is saved, every chat is steered towards a design, and work needs a team of at least three. |
 
 K1 and K2 change what a CLI can see, so each needs its own design and owner approval. B1a and D2 are unaffected.
 

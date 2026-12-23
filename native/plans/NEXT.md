@@ -30,7 +30,8 @@ The stall measurement used the release build on a throwaway data folder with no 
 | 2 | **Security review and fixes (SEC1)** | The [review](../SECURITY-REVIEW-2026-12-23.md) covered Phases A and C, the CLI check, D2, B1a and K1. | [SEC1-review-fixes](core/SEC1-review-fixes.md). Built on 2026-12-23. Findings 8 to 13 are open and do not block a beta. With them, reduce the extra `git config` call before each project Git command without weakening the hook guard; see [P16](../P16.md#test-evidence) |
 | 3 | **B2c · File grants proposed by the Lead** | Removes the need to know file paths first. The person still approves the exact grants. | Needs a design and owner approval |
 | 4 | **B3 · Notes for conversation runs, workers and reviewer** | Conventions should reach the whole team. | Needs a design and owner approval |
-| 5 | **D1 · Live worker activity, then Intercom** | Fills the Subagents detail view. | After 1 to 4 |
+| 5 | **Long content between agents and from tools** | MCP results are cut at 8 KiB with no way to read the rest. D1 needs the same mechanism. | [Direction](core/LONG-AGENT-CONTENT.md) agreed on 2026-12-23. Needs a design and owner approval |
+| 6 | **D1 · Live worker activity, then Intercom** | Fills the Subagents detail view. | After 1 to 5 |
 
 ### Desktop, by Claude
 
