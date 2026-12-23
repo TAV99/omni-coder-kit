@@ -72,7 +72,7 @@ The [verified builds](P15.md#p15b-adapter-results) meet the [P15C entry criteria
 | Plan | Milestone | Expected result |
 | --- | --- | --- |
 | [P15C](plans/P15C-full-application.md) | Full application E2E | Two bounded live routes passed on the baseline. Offline cases, accessibility and the integrated desktop retest remain open. Further live use requires separate authorization. |
-| [P16](plans/P16-production-readiness.md) | Production Readiness | On 2026-12-19 the [release pair was rotated](P16.md) to Core `22d4effe` with extended credential screening (pin `eca429c`, prior `c9cf945`). Audit, release matrix, rollback drill, 15-minute soak, diagnostics and desktop upgrade, reconnect and rollback passed on arm64. A Discovery page sidebar clipping found in that check is fixed in the app. The [security addendum](SECURITY-PRIVACY.md#addendum--controls-added-since-c9cf945--2026-12-19) for the new controls found no blocking issue. Signing, notarization and release approval remain open. |
+| [P16](plans/P16-production-readiness.md) | Production Readiness | On 2026-12-23 the [release pair was rotated](P16.md) to Core `cd5684de` with Phase A, the Phase C MCP gateway, D2, B1a, K1 and the security review fixes (pin `6fb16a0e`, prior `eca429c`, Core `22d4effe`). Audit, release matrix, rollback drill, 15-minute soak, diagnostics, desktop upgrade, reconnect and rollback, and a local beta package build passed on arm64. The [security review](SECURITY-REVIEW-2026-12-23.md) covers everything added since `22d4effe`; its blocking findings are fixed and six low ones stay open. Signing, notarization and release approval remain open. |
 
 ### Lead workflow on `codex/lead-design`
 

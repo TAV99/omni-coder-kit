@@ -18,11 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
 AUDIT = ROOT.parent / "scripts/core-reliability"
 # Reviewed source snapshots containing the release evidence. Update both pins
 # only after a new offline matrix and independent review of the binary hashes.
-CURRENT = "eca429ca0e78e8c6848f019894be4837bae6b600"
-OLD = "c9cf945a28c962de6e07604d5a2c6c15758a0596"
+CURRENT = "6fb16a0e24fff487d921f225d4876343d9109aa3"
+OLD = "eca429ca0e78e8c6848f019894be4837bae6b600"
 # Audit report prefix for each pin, read at that pin's revision. Both are
 # post-fix candidates, so both must report no findings.
-EVIDENCE = {CURRENT: "candidate", OLD: "fixed"}
+EVIDENCE = {CURRENT: "candidate", OLD: "candidate"}
 BUILD = ["Cargo.toml", "Cargo.lock", "src", "tools/package-lock.json", "tools/package.json",
          "../templates/workflows/superpower-sdlc.md"]
 FIXTURES = ["tests/fixtures", "tests/e2e.rs", "tests/scenarios", "tests/support/mod.rs",

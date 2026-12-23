@@ -27,7 +27,7 @@ The stall measurement used the release build on a throwaway data folder with no 
 | --- | --- | --- | --- |
 | 1 | **B1a · Autonomy profiles** | Approved on 2026-12-20. Largest cut in decisions per run. | [B1A-autonomy](core/B1A-autonomy.md). Built and merged on 2026-12-23. Its [follow-up](core/B1A-follow-up.md) is included |
 | 1, in parallel | **D2 · Control lanes** | Stop must work whatever else is happening. Small and mostly in `service.rs`. | [D2-control-lanes](core/D2-control-lanes.md). Built and merged on 2026-12-23 |
-| 2 | **Security review and fixes (SEC1)** | The [review](../SECURITY-REVIEW-2026-12-23.md) covered Phases A and C, the CLI check, D2, B1a and K1. | [SEC1-review-fixes](core/SEC1-review-fixes.md). Built on 2026-12-23. Findings 8 to 13 are open and do not block a beta |
+| 2 | **Security review and fixes (SEC1)** | The [review](../SECURITY-REVIEW-2026-12-23.md) covered Phases A and C, the CLI check, D2, B1a and K1. | [SEC1-review-fixes](core/SEC1-review-fixes.md). Built on 2026-12-23. Findings 8 to 13 are open and do not block a beta. With them, reduce the extra `git config` call before each project Git command without weakening the hook guard; see [P16](../P16.md#test-evidence) |
 | 3 | **B2c · File grants proposed by the Lead** | Removes the need to know file paths first. The person still approves the exact grants. | Needs a design and owner approval |
 | 4 | **B3 · Notes for conversation runs, workers and reviewer** | Conventions should reach the whole team. | Needs a design and owner approval |
 | 5 | **D1 · Live worker activity, then Intercom** | Fills the Subagents detail view. | After 1 to 4 |
@@ -68,7 +68,7 @@ Notes are not preselected here. B1 ties that to a profile, so it ships with U3.
 ## Release rule
 
 - Any change under `native/src` makes the beta build fail until the P16 pins rotate. Merge a Core batch first, then rotate once: audit, rollback drill, soak and desktop check.
-- Every push to `main` that touches `native/` or `apps/macos/` starts the beta workflow, and a passing build is published to testers. The last published beta is `32f2a055` from 2026-12-19. The six builds since then failed, so testers have none of the work after it: the CLI check page, the Subagents pane and Phases A and C. Finish the security review before a passing build lands.
+- Every push to `main` that touches `native/` or `apps/macos/` starts the beta workflow, and a passing build is published to testers. The last published beta is `32f2a055` from 2026-12-19. The six builds since then failed, so testers have none of the work after it: the CLI check page, the Subagents pane and Phases A and C. The security review is done and its blocking findings are fixed. The pins rotated to Core `cd5684de` on 2026-12-23, so the next push to `main` can publish a build.
 
 ## Measures
 

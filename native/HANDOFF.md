@@ -21,6 +21,17 @@ Core owns the CLI checks, the model catalog and validation (owner choice A). See
 - **Tests.** `effort_flags_follow_each_cli`; e2e `cli_catalog.rs`, including `cli_catalog_discovery_lead_keeps_its_effort`; the C double `fixtures/check.h`. E2E tests that save presets now seed catalogs.
 - **Still open (owner approval).** A live read-only check on the owner's Mac (status and model scans, no model turn). P16 qualification of the effort flags on the pinned CLI versions, then a pin rotation; the beta builds Core from pinned source.
 
+## P16 rotation to Core cd5684de · 2026-12-23
+
+The release pins now name candidate `6fb16a0e` and prior `eca429c` (Core `22d4effe`, the Core in the released beta). The candidate is Core `cd5684de`, the release build of `08f1052e`: Phase A delivery, the Phase C MCP gateway, D2, B1a, K1 and the security review fixes. The beta workflow refuses to build while `native/src` differs from the pinned revision.
+
+- **Earlier attempt.** A rotation to `e67b7558` was prepared on 2026-12-20 and never committed, because the security review changed Core. Its reports are kept in `evidence/p16/e67b7558/` and `scripts/core-reliability/candidate-e67b7558/`.
+- **Two commits.** The verifier reads the audit files at the pinned revision. The audit record is therefore committed first (`6fb16a0e`), and the pins second.
+- **Results.** Release check (12/12 P15), rollback drill from `22d4effe`, 15-minute soak, diagnostics, desktop flows and a local `beta.sh build --core-from-source` passed. See [P16](P16.md).
+- **Audit runner.** Two of five attempts stopped with `sleeping worker not observed`. The runner can catch a CLI call of 2 to 3 ms that Core makes before the worker. It needs a fix, which changes its digest and so must come with the next rotation.
+- **Rebuilding the prior.** The binary hash depends on the build folder. `22d4effe` came back byte for byte from `c5228037` at its original path, `worker-i4-integration` in the Codex worktrees.
+- **Still open.** Live requalification on `cd5684de` and live MCP acceptance (both need approval), review findings 8 to 13, signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
+
 ## Beta updates from GitHub · 2026-12-19
 
 Owner decisions: no Apple Developer account, so packages are ad-hoc signed and testers accept an unsigned install once. GitHub Actions builds every push to `main`, and the prereleases are public. The app reports a newer beta and installs it only when the tester clicks. Core in GitHub builds is built from the pinned sources rather than the pinned binary, because that binary contains build-machine paths. See [BETA.md](BETA.md).
@@ -35,7 +46,7 @@ Owner decisions: no Apple Developer account, so packages are ad-hoc signed and t
 - **Checks.** `beta_checks.py` (7 tests), `BetaUpdaterTests` (7) and `LaunchStartTests` (4).
 - **Trial.** Scratch home with a local feed: build 100 offered build 200, downloaded it, quit, and backed up the store. It installed with no quarantine, restarted Core and reopened. Build 200 then reported it was up to date, and rollback to 100 with the real Core passed.
 - **Historical limit of the pinned beta.** That binary keeps the build-time `native/` path for its TypeScript tools, so TypeScript test runs fail on testers' Macs. This was already true of the pinned binary.
-- **Still open.** The first workflow run on `main`, a browser download on a second Mac, and live CLI requalification on `22d4effe`.
+- **Still open.** The first workflow run on `main`, a browser download on a second Mac, and live CLI requalification on the pinned Core.
 
 ## Internal beta package · 2026-12-19
 

@@ -3,7 +3,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{
     process::{Command, Stdio},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 fn hash(text: impl AsRef<[u8]>) -> String {
@@ -90,6 +90,12 @@ fn worker_large_approved_grants() {
         job["execution_policy"] = policy();
         let id = f.start(job);
         f.approve(id);
+        // Core lists configured hooks before each project Git command. On a debug build, this
+        // much Git work can outlast the shared 18-second wait.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while f.get("run", id)["status"] == "running" && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
         f.status(id, "awaiting_human");
         trial.finish(f, "synthetic", &[id], &expected);
     }

@@ -5,136 +5,136 @@
     "awaiting_human": 15,
     "cancelled": 300
   },
-  "elapsed_seconds": 900.04,
-  "events": 2070,
+  "elapsed_seconds": 900.05,
+  "events": 2385,
   "findings": [],
   "health_ms": {
     "n": 300,
-    "p100": 1.367,
-    "p50": 0.32,
-    "p95": 0.453,
-    "p99": 0.636
+    "p100": 3.277,
+    "p50": 0.403,
+    "p95": 0.682,
+    "p99": 1.615
   },
   "idle": [
     {
-      "cpu_s": 0.01,
-      "fds": 8,
-      "rss_kib": 5168,
+      "cpu_s": 0.02,
+      "fds": 10,
+      "rss_kib": 10080,
       "second": 0.02,
-      "threads": 7
+      "threads": 13
     },
     {
-      "cpu_s": 0.14,
-      "fds": 8,
-      "rss_kib": 5776,
-      "second": 60.02,
-      "threads": 7
+      "cpu_s": 0.2,
+      "fds": 10,
+      "rss_kib": 10208,
+      "second": 60.05,
+      "threads": 13
     },
     {
-      "cpu_s": 0.23,
-      "fds": 8,
-      "rss_kib": 4896,
-      "second": 120.05,
-      "threads": 7
+      "cpu_s": 0.4,
+      "fds": 10,
+      "rss_kib": 11760,
+      "second": 120.06,
+      "threads": 13
     },
     {
-      "cpu_s": 0.33,
-      "fds": 8,
-      "rss_kib": 6880,
+      "cpu_s": 0.58,
+      "fds": 10,
+      "rss_kib": 10048,
       "second": 180.05,
-      "threads": 7
-    },
-    {
-      "cpu_s": 0.44,
-      "fds": 8,
-      "rss_kib": 7520,
-      "second": 240.04,
-      "threads": 7
-    },
-    {
-      "cpu_s": 0.55,
-      "fds": 8,
-      "rss_kib": 5376,
-      "second": 300.05,
-      "threads": 7
-    },
-    {
-      "cpu_s": 0.65,
-      "fds": 8,
-      "rss_kib": 7696,
-      "second": 360.04,
-      "threads": 7
+      "threads": 13
     },
     {
       "cpu_s": 0.76,
-      "fds": 8,
-      "rss_kib": 7520,
-      "second": 420.05,
-      "threads": 7
+      "fds": 10,
+      "rss_kib": 11856,
+      "second": 240.04,
+      "threads": 13
     },
     {
-      "cpu_s": 0.87,
-      "fds": 8,
-      "rss_kib": 5696,
-      "second": 480.13,
-      "threads": 7
+      "cpu_s": 0.95,
+      "fds": 10,
+      "rss_kib": 11680,
+      "second": 300.05,
+      "threads": 13
     },
     {
-      "cpu_s": 0.96,
-      "fds": 8,
-      "rss_kib": 6272,
-      "second": 540.04,
-      "threads": 7
+      "cpu_s": 1.14,
+      "fds": 10,
+      "rss_kib": 10048,
+      "second": 360.04,
+      "threads": 13
     },
     {
-      "cpu_s": 1.08,
-      "fds": 8,
-      "rss_kib": 7648,
-      "second": 600.03,
-      "threads": 7
+      "cpu_s": 1.34,
+      "fds": 10,
+      "rss_kib": 6432,
+      "second": 420.06,
+      "threads": 13
     },
     {
-      "cpu_s": 1.17,
-      "fds": 8,
-      "rss_kib": 5088,
-      "second": 660.05,
-      "threads": 7
+      "cpu_s": 1.54,
+      "fds": 10,
+      "rss_kib": 11760,
+      "second": 480.05,
+      "threads": 13
     },
     {
-      "cpu_s": 1.28,
-      "fds": 8,
-      "rss_kib": 7088,
+      "cpu_s": 1.72,
+      "fds": 10,
+      "rss_kib": 10320,
+      "second": 540.05,
+      "threads": 13
+    },
+    {
+      "cpu_s": 1.93,
+      "fds": 10,
+      "rss_kib": 11904,
+      "second": 600.05,
+      "threads": 13
+    },
+    {
+      "cpu_s": 2.11,
+      "fds": 10,
+      "rss_kib": 9472,
+      "second": 660.06,
+      "threads": 13
+    },
+    {
+      "cpu_s": 2.33,
+      "fds": 10,
+      "rss_kib": 9888,
       "second": 720.05,
-      "threads": 7
+      "threads": 13
     },
     {
-      "cpu_s": 1.4,
-      "fds": 8,
-      "rss_kib": 6528,
+      "cpu_s": 2.52,
+      "fds": 10,
+      "rss_kib": 9888,
       "second": 780.05,
-      "threads": 7
+      "threads": 13
     },
     {
-      "cpu_s": 1.49,
-      "fds": 8,
-      "rss_kib": 5632,
+      "cpu_s": 2.71,
+      "fds": 10,
+      "rss_kib": 9472,
       "second": 840.05,
-      "threads": 7
+      "threads": 13
     },
     {
-      "cpu_s": 1.58,
-      "fds": 8,
-      "rss_kib": 7120,
-      "second": 900.04,
-      "threads": 7
+      "cpu_s": 2.91,
+      "fds": 10,
+      "rss_kib": 9472,
+      "second": 900.05,
+      "threads": 13
     }
   ],
   "minutes": 15,
   "protocol": 1,
-  "provider_invocations": 90,
+  "provider_invocations": 435,
   "runner_sha256": "e7c2067143ba0b1f7c8e76b39f08da4bc7e4d0f3c68d8d5ea3479ece3dbda956",
   "schema": 3,
-  "sha256": "22d4effeecc6f7963ab30754f32ce4884fca775aa16ac81399eccf50c1fdc21d",
-  "source_revision": "eca429ca0e78e8c6848f019894be4837bae6b600",
+  "sha256": "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5",
+  "source_revision": "6fb16a0e24fff487d921f225d4876343d9109aa3",
   "timeouts": 0
 }

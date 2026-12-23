@@ -74,11 +74,13 @@ fn p16_release_manifest() {
     let restored: Value =
         serde_json::from_str(include_str!("../evidence/p16/restore.json")).unwrap();
     let candidate: Value = serde_json::from_str(include_str!(
+        "../../scripts/core-reliability/candidate-1.json"
+    ))
+    .unwrap();
+    let prior: Value = serde_json::from_str(include_str!(
         "../../scripts/core-reliability/candidate-22d4effe/candidate-1.json"
     ))
     .unwrap();
-    let prior: Value =
-        serde_json::from_str(include_str!("../../scripts/core-reliability/fixed-1.json")).unwrap();
     assert_eq!(current["sha256"], candidate["sha256"]);
     assert_eq!(restored["old_sha256"], prior["sha256"]);
     for field in [
@@ -119,7 +121,7 @@ fn p16_release_stage() {
     assert_eq!(report["architecture"], "arm64");
     assert_eq!(
         report["sha256"],
-        "22d4effeecc6f7963ab30754f32ce4884fca775aa16ac81399eccf50c1fdc21d"
+        "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5"
     );
 }
 
