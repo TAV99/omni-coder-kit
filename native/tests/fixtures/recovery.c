@@ -73,6 +73,7 @@ static int structural(const char *prompt,const char *exe) {
 #include "w7.h"
 #include "w8.h"
 #include "check.h"
+#include "project_read.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -89,6 +90,7 @@ int main(int argc, char **argv) {
     size_t n = fread(prompt, 1, sizeof(prompt)-1, stdin);
     prompt[n] = 0;
 #ifdef P15
+    if (strstr(prompt, "k1-")) return project_read(prompt);
     if (strstr(prompt,"Replan the unfinished") && (strstr(prompt,"w5-timeout") || strstr(prompt,"w5-partial"))) {
         if(!strstr(prompt,strstr(prompt,"w5-partial")?"worker_error":"\"timeout\"")) return 89;
         reply("{\"changes\":[{\"id\":\"b\",\"worker\":\"Backend\"}]}",1);

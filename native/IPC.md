@@ -965,3 +965,87 @@ retry uses only the profile explicitly named in that new request.
 Every profile retains human design/team and plan approval, final candidate
 acceptance, each tool invocation, delivery/Git actions, paid API consent and
 credential/sign-in decisions. B1a provides no standing tool grants.
+
+## K1 · Project reads in discovery
+
+`health.project_read_capabilities` is `{"version":1,"rounds":3,"bytes":49152}`.
+`v1.project_read` is an ordinary-lane local setting method. It performs no Git,
+provider, dialog or network work. It has no CLI command or new CLI argument.
+
+- `{"project":"canonical absolute directory"}` returns `{"allowed":false,"revision":0}` initially.
+- Add all three of `allow` (boolean), `revision` (current integer), and `key`
+  (stable mutation label) to change it. The receipt adds `replayed:false` and
+  the new revision. Identical replay returns the old receipt with `replayed:true`,
+  even after a later revocation; it never reapplies the old mutation. Changed
+  input under the same key and stale revisions are refused. Unknown fields fail.
+- The setting and receipts bind both the canonical path and filesystem device
+  and inode. A replacement folder cannot inherit consent. Chat, files and model
+  replies cannot mutate this setting. Default is off, across all project threads.
+
+Only consent-enabled chat and design turns accept a sole `read` JSON envelope:
+`{"read":[{"list":"src"},{"search":"checkout"},{"file":"src/cart.ts","from":1,"lines":200}]}`.
+Fields are strict, duplicate keys and mixed read/reply envelopes fail. Ranges
+start at 1, default to 400 lines, and cannot exceed 400. Search terms must be
+nonempty, at most 256 UTF-8 bytes, single-line and pass credential screening.
+Up to six requests are answered in order per round, with up to three read rounds
+and four CLI calls per message. The 180-second CLI timeout stays **per call**;
+a message can therefore spend up to 720 seconds in provider calls, plus bounded
+Core read work. The fourth call must answer; another read fails as
+`invalid_proposal`. Team recommendations never gain project reading.
+
+Successful operations and short refusal reasons are JSON-encoded untrusted data.
+The sum of serialized outcome bytes, including names, search excerpts and JSON
+encoding, is capped at 49,152 per turn. Core reserves bounded space for refusal
+reasons; a file outcome that does not fit is refused with the remaining budget.
+A file is never silently cut to fit. A whole file over 1 MiB is refused. Smaller
+files are entirely decoded and credential-screened before selecting a range.
+
+List returns at most 200 names at one level. Search returns at most 40 matching
+lines, at most 200 Unicode characters each. Each scan visits at most 4,096
+entries and screens at most 256 files / 4 MiB. Its traversal has a two-second
+cooperative deadline; Git inventory has two existing five-second subprocess
+limits before traversal. Thus external Git plus traversal has a 12-second
+budget per operation, excluding operating-system filesystem stalls. Cancellation
+is checked while scanning. Partial list/search results carry `truncated:true`.
+No output contains ineligible, ignored or link names; a credential-bearing file
+contributes no search lines. Non-Git traversal skips `node_modules`, `target`,
+`build`, `dist` and `vendor`.
+
+Git detection includes `.git` files in linked worktrees and ancestor repositories
+when the project is a subfolder. Inventory uses the existing hardened Git helper.
+Failure or timeout refuses the operation; there is no plain-walk fallback. Project
+`.gitignore` and repository exclude rules apply. Global ignore files are not read
+(`core.excludesFile=/dev/null`), so global-only exclusions do not hide a file.
+The existing context rules apply at every path component. Exact additional
+manifest basenames are `package.json`, `tsconfig.json`, `Cargo.toml`,
+`pyproject.toml` and `go.mod`.
+
+`discovery_read.entries[].reads` is optional and absent if no operation was
+recorded. Metadata is committed in `discovery_reads` **before** any subsequent
+CLI call can carry the outcomes. It is visible on pending, cancelled, failed and
+interrupted steps. Audit failure prevents sending the text. Step `output` retains
+its existing meaning, including null output on cancellation/interruption.
+File metadata has `path,from,lines,bytes,digest,outcome_bytes`. List metadata has
+`path` (the requested folder), `operation:"list"`, `bytes:0` and `outcome_bytes`
+(the serialized outcome byte count); it stores neither entry counts nor returned
+names. Search records the screened term and per-file path/range/byte/digest
+metadata, never matched lines or source text.
+
+Consent and root identity are rechecked immediately before each read, and consent
+is checked again before the next CLI dispatch. Revocation or identity change
+removes all retained read outcomes from later prompts, including earlier rounds.
+The turn stays revoked even if another action enables reading again. Requests
+receive a short disabled reason and the Lead can answer without the text. Cancel
+uses the same flag across all calls; restart interrupts a pending turn without
+resuming it. Stop continues to refuse an active discovery turn. There are no new
+discovery usage or cost records.
+
+The setting, receipt and audit tables are additive; `user_version` remains 3.
+No pre-K1 table, column, index or trigger is changed. Foreign keys point only
+from the new audit table to existing steps, never the reverse. An older v3 Core
+ignores these tables, executes the same bootstrap/migrations and pending-step
+interruption, and can continue its existing reads/writes. It neither interprets
+nor applies saved consent. Existing unsupported versions still fail the same
+version check. A legacy binary rollback drill has not been run for this package.
+With consent off, discovery prompts, digests, stored steps and responses retain
+the prior bytes, apart from the intentionally added health capability/method.

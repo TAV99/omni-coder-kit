@@ -61,7 +61,7 @@ rpc_methods! {
     ThreadRename => "v1.thread_rename", ThreadArchive => "v1.thread_archive", ThreadFork => "v1.thread_fork",
     ProviderRegistry => "v1.provider_registry", TeamRoute => "v1.team_route",
     ThreadTimeline => "v1.thread_timeline",
-    DiscoveryOpen => "v1.discovery_open", DiscoveryRead => "v1.discovery_read",
+    ProjectRead => "v1.project_read", DiscoveryOpen => "v1.discovery_open", DiscoveryRead => "v1.discovery_read",
     DiscoveryList => "v1.discovery_list", DiscoverySend => "v1.discovery_send",
     DiscoveryCancel => "v1.discovery_cancel", DesignPropose => "v1.design_propose",
     DesignEdit => "v1.design_edit", DesignDecide => "v1.design_decide", TeamPropose => "v1.team_propose",
@@ -120,7 +120,8 @@ impl Method {
             | Self::Models
             | Self::Providers
             | Self::Start => Lane::Slow,
-            Self::DiscoverySend
+            Self::ProjectRead
+            | Self::DiscoverySend
             | Self::DesignPropose
             | Self::RecoveryStatus
             | Self::ThreadRename
@@ -409,9 +410,31 @@ fn launch_discovery(
     match thread::Builder::new()
         .name(format!("discovery-{}", turn.thread))
         .spawn(move || {
-            let result =
-                std::panic::catch_unwind(|| provider::invoke(&task.lead, &task.prompt, &cancel))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Discovery provider failed")));
+            let result = std::panic::catch_unwind(|| {
+                crate::store::discovery::reading::run(
+                    &task,
+                    &cancel,
+                    || {
+                        Ok(service
+                            .state
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Service requires restart"))?
+                            .db
+                            .read_setting(&task.project, &task.identity)?["allowed"]
+                            == true)
+                    },
+                    |reads| {
+                        service
+                            .state
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("Service requires restart"))?
+                            .db
+                            .audit_reads(&task, reads)
+                    },
+                    |prompt| provider::invoke(&task.lead, prompt, &cancel),
+                )
+            })
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Discovery provider failed")));
             finish_discovery(&service, &task, result, &cancel);
         }) {
         Ok(worker) => shared.track(worker),
@@ -473,6 +496,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             "Service is shutting down"
         );
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
+            "project_read_capabilities":{"version":1,"rounds":3,"bytes":49152},
             "worker_capabilities":crate::graph::Policy::worker_capabilities(),
             "run_budget_capabilities":crate::run_budget::Limits::capabilities(),
             "autonomy_capabilities":{"version":1,"profiles":["strict","balanced","trusted_local"],"auto_correction_rounds":2,"assign_findings":true},
@@ -482,6 +506,19 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             health["restart_required"] = json!(true);
         }
         return Ok(health);
+    }
+    if matches!(method, Method::ProjectRead) {
+        let p: crate::store::discovery::reading::Setting = from_value(params)?;
+        let id = crate::store::discovery::reading::identity(&p.project)?;
+        let mut state = shared
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Service requires restart"))?;
+        ensure!(
+            !shared.stopping.load(Ordering::Acquire),
+            "Service is shutting down"
+        );
+        return state.db.project_read(p, &id);
     }
     let mut state = shared
         .state
@@ -886,6 +923,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             recovery.preflight();
             Ok(json!(recovery.status))
         }
+        Method::ProjectRead => unreachable!("setting preflight runs outside the state lock"),
         Method::DiscoveryOpen => state.db.discovery_open(from_value(params)?),
         Method::ProviderRegistry => state.db.provider_registry(from_value(params)?),
         Method::ThreadTimeline => state.db.thread_timeline(from_value(params)?),
@@ -1749,3 +1787,6 @@ mod control_lane_tests {
         drop(releases);
     }
 }
+
+#[cfg(test)]
+mod project_read_tests;

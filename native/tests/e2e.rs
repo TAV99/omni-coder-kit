@@ -789,3 +789,5 @@ mod control_lanes;
 
 #[path = "e2e/autonomy.rs"]
 mod autonomy;
+#[path = "e2e/project_read.rs"]
+mod project_read;
