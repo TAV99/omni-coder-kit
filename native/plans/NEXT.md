@@ -27,7 +27,7 @@ The stall measurement used the release build on a throwaway data folder with no 
 | --- | --- | --- | --- |
 | 1 | **B1a · Autonomy profiles** | Approved on 2026-12-20. Largest cut in decisions per run. | [B1A-autonomy](core/B1A-autonomy.md). Built and merged on 2026-12-23. Its [follow-up](core/B1A-follow-up.md) is included |
 | 1, in parallel | **D2 · Control lanes** | Stop must work whatever else is happening. Small and mostly in `service.rs`. | [D2-control-lanes](core/D2-control-lanes.md). Built and merged on 2026-12-23 |
-| 2 | **Security review of Phases A and C** | They added Git delivery, Keychain, OAuth and MCP calls. The reviewer must not be an author. | To write. Finish before the next beta. |
+| 2 | **Security review and fixes (SEC1)** | The [review](../SECURITY-REVIEW-2026-12-23.md) covered Phases A and C, the CLI check, D2, B1a and K1. | [SEC1-review-fixes](core/SEC1-review-fixes.md). Built on 2026-12-23. Findings 8 to 13 are open and do not block a beta |
 | 3 | **B2c · File grants proposed by the Lead** | Removes the need to know file paths first. The person still approves the exact grants. | Needs a design and owner approval |
 | 4 | **B3 · Notes for conversation runs, workers and reviewer** | Conventions should reach the whole team. | Needs a design and owner approval |
 | 5 | **D1 · Live worker activity, then Intercom** | Fills the Subagents detail view. | After 1 to 4 |
