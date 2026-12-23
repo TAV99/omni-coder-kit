@@ -48,7 +48,7 @@ The desktop work cannot remove these limits:
 
 | Order | Work | Limit today |
 | --- | --- | --- |
-| K1 | **The Lead reads the project in chat**, read-only and bounded. [Approved design](core/K1-lead-reads-project.md). Built on `codex/k1-project-read` with its desktop part, not merged | The chat prompt forbids tools and carries no project files, so the Lead cannot answer questions about the code. |
+| K1 | **The Lead reads the project in chat**, read-only and bounded. [Approved design](core/K1-lead-reads-project.md). Built with its desktop part and merged on 2026-12-23 | The chat prompt forbids tools and carries no project files, so the Lead cannot answer questions about the code. |
 | K2 | **The Lead proposes files, team and test** (was B2c) | A new project still needs its files chosen by hand once. The person still approves the exact grants. |
 | K3 | **Replies appear as they are written** | The conversation shows a spinner until the whole reply is saved. |
 

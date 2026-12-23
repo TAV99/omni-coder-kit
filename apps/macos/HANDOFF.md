@@ -2,7 +2,7 @@
 
 ## Lead reads the project (K1) and autonomy (B1a) · 2026-12-23
 
-The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [B1a](../../native/plans/core/B1A-autonomy.md). Both Core halves are on their own branches (`codex/k1-project-read`, `codex/b1a-autonomy`) and are not merged. Each part shows only when the connected Core offers it, so this build still works with today's Core.
+The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [B1a](../../native/plans/core/B1A-autonomy.md). Both Core halves are merged into `claude/phase-c-mcp-gateway`, together with [D2](../../native/plans/core/D2-control-lanes.md). Nothing is pushed. Each part shows only when the connected Core offers it, so this build still works with today's Core.
 
 **Reading the project**
 - **Asked once per project,** before its first message (`Lead/ProjectReadViews.swift`). "Cho đọc" and "Không, chỉ trò chuyện" both save the answer and send the message. "Hủy" keeps the draft. The question says that file contents go to the provider of the chosen Lead CLI, and that the credential check does not catch everything.
@@ -20,8 +20,8 @@ The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [
 
 **Verification**
 - `swift test`: 277 + 26 + 177 tests pass, no warnings.
-- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 105 tests against today's Core and B1a with its follow-up. K1 and a throwaway merge of both passed the same run before the last change, which only touches findings with no task. New cases cover the read question, the list of files, switching off, two windows, and a profile reaching the plan gate.
-- The throwaway merge had two conflicts, in `native/IPC.md` and `native/tests/e2e.rs`. Both sides only added lines. Its full Rust suite and clippy pass, without the follow-up.
+- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 105 tests on the merged tree, and on Cores without K1 and B1a. New cases cover the read question, the list of files, switching off, two windows, and a profile reaching the plan gate.
+- The merge had two conflicts, in `native/IPC.md` and `native/tests/e2e.rs`. Both sides only added lines, and both were kept. On the merged tree the full Rust suite (534 tests), clippy, fmt and `npm test` pass.
 - `npm test`: 3425 pass, 0 fail, 12 skipped.
 - **Screen check** at 1024 × 772, dark mode, with a renamed Release app, the merged Core and CLI doubles: the question and its three answers, the list of files, the picker on the card, the level in the plan and the message box, and the Settings switch, whose change Core confirmed.
 
@@ -29,7 +29,7 @@ The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [
 - On screen: the picker in New Run, an automatic correction in the journal, choosing a task for a finding, and light mode. Tests cover the labels and the rules.
 - Real CLIs.
 
-**Next:** merge D2, B1a and K1 with this desktop work, then S4.
+**Next:** S4. Before a push to `main`: rotate the P16 pins once for this Core, and finish the security review of Phases A and C, D2, B1a and K1.
 
 
 ## Chat first, S3 · 2026-12-22

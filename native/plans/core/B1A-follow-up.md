@@ -1,6 +1,6 @@
 # B1a follow-up · A finding without a task can be sent back
 
-- **Status:** built by Codex on `codex/b1a-autonomy`, reviewed and tested on 2026-12-23. Not committed.
+- **Status:** built by Codex on `codex/b1a-autonomy`, reviewed, tested and merged on 2026-12-23.
 - **Desktop:** built. The person opens a task and sends the finding to it. With an older Core the run page says it cannot be sent.
 
 ## Problem

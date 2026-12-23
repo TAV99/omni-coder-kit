@@ -25,8 +25,8 @@ The stall measurement used the release build on a throwaway data folder with no 
 
 | Order | Work | Why now | Plan |
 | --- | --- | --- | --- |
-| 1 | **B1a · Autonomy profiles** | Approved on 2026-12-20. Largest cut in decisions per run. | [B1A-autonomy](core/B1A-autonomy.md). Built on `codex/b1a-autonomy`, not merged. Its [follow-up](core/B1A-follow-up.md) is included |
-| 1, in parallel | **D2 · Control lanes** | Stop must work whatever else is happening. Small and mostly in `service.rs`. | [D2-control-lanes](core/D2-control-lanes.md). Built on `codex/d2-control-lanes`, not merged |
+| 1 | **B1a · Autonomy profiles** | Approved on 2026-12-20. Largest cut in decisions per run. | [B1A-autonomy](core/B1A-autonomy.md). Built and merged on 2026-12-23. Its [follow-up](core/B1A-follow-up.md) is included |
+| 1, in parallel | **D2 · Control lanes** | Stop must work whatever else is happening. Small and mostly in `service.rs`. | [D2-control-lanes](core/D2-control-lanes.md). Built and merged on 2026-12-23 |
 | 2 | **Security review of Phases A and C** | They added Git delivery, Keychain, OAuth and MCP calls. The reviewer must not be an author. | To write. Finish before the next beta. |
 | 3 | **B2c · File grants proposed by the Lead** | Removes the need to know file paths first. The person still approves the exact grants. | Needs a design and owner approval |
 | 4 | **B3 · Notes for conversation runs, workers and reviewer** | Conventions should reach the whole team. | Needs a design and owner approval |
@@ -40,7 +40,7 @@ The stall measurement used the release build on a throwaway data folder with no 
 | --- | --- | --- |
 | U1 | **New Run, goal first** (below) | No |
 | U2 | **Call the person back:** a notification and a Dock badge when a run needs a decision or ends | No |
-| U3 | **Autonomy:** picker, what each level asks, composer badge, "decided by profile" labels. Built, not merged | B1a |
+| U3 | **Autonomy:** picker, what each level asks, composer badge, "decided by profile" labels. Built and merged | B1a |
 | U4 | **Right pane:** Diff and Graph beside Subagents, so the Lead thread stays in view | No |
 | U5 | **Lead conversation:** design and team on one screen | No. Core needs the design approval saved before it previews a team, so the app must chain the two calls. |
 | U6 | **Live worker detail** | D1 |
