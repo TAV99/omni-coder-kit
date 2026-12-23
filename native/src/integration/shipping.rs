@@ -45,6 +45,8 @@ impl Git<'_> {
         if let Some(index) = &self.index {
             cmd.env("GIT_INDEX_FILE", index);
         }
+        crate::project_git::disable_hooks(&mut cmd, &AtomicBool::new(false))
+            .map_err(|_| anyhow::anyhow!("Local Git command unavailable or timed out"))?;
         cmd.args(args);
         let (status, bytes, _) =
             capture_process(cmd, input, &AtomicBool::new(false), Duration::from_secs(5))

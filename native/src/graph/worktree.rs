@@ -47,6 +47,7 @@ pub(super) fn git_input(
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "--no-pager",
@@ -64,6 +65,7 @@ pub(super) fn git_input(
             "user.email=core@localhost",
         ])
         .args(args);
+    crate::project_git::disable_hooks(&mut cmd, cancel).map_err(|_| anyhow::anyhow!(FAILURE))?;
     let (status, stdout, _) =
         crate::provider::capture_process(cmd, input, cancel, Duration::from_secs(5))?;
     ensure!(status.success(), FAILURE);

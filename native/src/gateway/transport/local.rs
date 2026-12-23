@@ -18,6 +18,10 @@ pub(crate) fn node_for_npx(path: &Path) -> Result<PathBuf> {
 
 pub(super) struct Process<'a> {
     child: Child,
+    markers: super::ownership::Markers,
+    cleanup_end: Option<Instant>,
+    reaped: bool,
+    closed: bool,
     cancel: &'a AtomicBool,
     deadline: Instant,
     _temp: tempfile::TempDir,
@@ -27,11 +31,7 @@ pub(super) struct Process<'a> {
 
 impl Drop for Process<'_> {
     fn drop(&mut self) {
-        // SAFETY: group leader has not been reaped so its PID cannot be reused.
-        unsafe {
-            libc::kill(-(self.child.id() as i32), libc::SIGKILL);
-        }
-        let _ = self.child.wait();
+        let _ = self.close();
     }
 }
 fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
@@ -66,6 +66,7 @@ impl<'a> Process<'a> {
             .env("TMPDIR", &dir)
             .env("PATH", "/usr/bin:/bin")
             .env("PYTHONDONTWRITEBYTECODE", "1");
+        let markers = super::ownership::Markers::new()?;
         let mut policy = String::from(
             r#"(version 1)
 (deny default)
@@ -77,6 +78,7 @@ impl<'a> Process<'a> {
 (allow network-outbound (remote tcp "*:*") (literal "/private/var/run/mDNSResponder"))
 "#,
         );
+        policy.push_str(&markers.rule());
         cmd.arg("-D")
             .arg(format!("EXE={}", runtime.display()))
             .arg("-D")
@@ -145,17 +147,52 @@ impl<'a> Process<'a> {
                 Ok(())
             });
         }
-        let proc = Self {
+        let mut proc = Self {
             child: cmd.spawn()?,
+            markers,
+            cleanup_end: None,
+            reaped: false,
+            closed: false,
             cancel,
             deadline,
             _temp: tmp,
             pending: vec![],
             size: 0,
         };
-        nonblocking(proc.child.stdin.as_ref().unwrap())?;
-        nonblocking(proc.child.stdout.as_ref().unwrap())?;
+        let pipes = nonblocking(proc.child.stdin.as_ref().unwrap())
+            .and_then(|()| nonblocking(proc.child.stdout.as_ref().unwrap()));
+        if let Err(error) = pipes {
+            proc.close()?;
+            return Err(error);
+        }
         Ok(proc)
+    }
+    pub(super) fn close(&mut self) -> Result<()> {
+        if self.closed {
+            return Ok(());
+        }
+        let end = *self
+            .cleanup_end
+            .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+        if !self.reaped {
+            // SAFETY: the unreaped direct child retains the process group identity.
+            let result = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+            ensure!(
+                result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH),
+                "MCP group cleanup failed"
+            );
+            loop {
+                if self.child.try_wait()?.is_some() {
+                    self.reaped = true;
+                    break;
+                }
+                ensure!(Instant::now() < end, "MCP child cleanup timed out");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.markers.cleanup(end)?;
+        self.closed = true;
+        Ok(())
     }
     fn check(&self) -> Result<()> {
         ensure!(
@@ -164,15 +201,30 @@ impl<'a> Process<'a> {
         );
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn exchange(&mut self, msg: &Value) -> Result<Value> {
+        self.exchange_checked(msg, &|| Ok(()))
+    }
+    pub(super) fn exchange_checked(
+        &mut self,
+        msg: &Value,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
         let mut bytes = serde_json::to_vec(msg)?;
         bytes.push(b'\n');
         let mut rest = bytes.as_slice();
+        let mut first = true;
         while !rest.is_empty() {
             self.check()?;
+            if first {
+                check()?;
+            }
             match self.child.stdin.as_mut().unwrap().write(rest) {
                 Ok(0) => bail!("MCP input closed"),
-                Ok(n) => rest = &rest[n..],
+                Ok(n) => {
+                    first = false;
+                    rest = &rest[n..];
+                }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5))
                 }
@@ -211,5 +263,139 @@ impl<'a> Process<'a> {
                 Err(e) => return Err(e.into()),
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod sec1_tests {
+    use super::*;
+    use std::fs;
+
+    fn detached_case(mode: &str) {
+        let dir = crate::private_scratch().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let exe = root.join("lib/node_modules/npm/bin/npx-cli.js");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::create_dir(root.join("bin")).unwrap();
+        fs::write(&exe, "/* offline resolver double */").unwrap();
+        let source = root.join("detached.c");
+        fs::write(
+            &source,
+            r#"
+#include <unistd.h>
+#include <sys/wait.h>
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    alarm(6);
+    char line[1024];
+    if (!fgets(line, sizeof(line), stdin)) return 1;
+    int fds[2]; if (pipe(fds)) return 2;
+    pid_t first=fork(); if (first<0) return 3;
+    if (!first) {
+        close(fds[0]);
+        if (setsid()<0) _exit(4);
+        pid_t second=fork(); if(second<0) _exit(5);
+        if(second) _exit(0);
+        alarm(3);
+        pid_t me=getpid(); write(fds[1], &me, sizeof(me));
+        close(fds[1]); close(0); close(1); close(2);
+        for (;;) pause();
+    }
+    close(fds[1]); pid_t detached=0;
+    ssize_t n=read(fds[0], &detached, sizeof(detached)); close(fds[0]);
+    waitpid(first, NULL, 0);
+    if(n!=sizeof(detached)) return 6;
+    printf("{\"pid\":%d}\n", detached); fflush(stdout);
+    // Malformed reply exercises transport failure after the child has detached.
+    if (fgets(line, sizeof(line), stdin)) { puts("not-json"); fflush(stdout); }
+    for (;;) pause();
+}
+"#,
+        )
+        .unwrap();
+        let mut cc = Command::new("/usr/bin/cc");
+        cc.args(["-Wall", "-Wextra", "-Werror"])
+            .arg(source)
+            .arg("-o")
+            .arg(root.join("bin/node"));
+        let (status, _, err) = crate::provider::capture_process(
+            cc,
+            "",
+            &AtomicBool::new(false),
+            Duration::from_secs(20),
+        )
+        .unwrap();
+        assert!(status.success(), "{}", String::from_utf8_lossy(&err));
+        let server = Server {
+            command: Some(exe),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let mut proc = Process::start(
+            &server,
+            &cancel,
+            Instant::now() + Duration::from_secs(2),
+            &mut vec![],
+        )
+        .unwrap();
+        // The detached fixture owns an independent 3s alarm. Always wait past it on unwind,
+        // without signalling a PID that might have been recycled by launchd.
+        struct Expiry(Instant);
+        impl Drop for Expiry {
+            fn drop(&mut self) {
+                if let Some(left) = self.0.checked_duration_since(Instant::now()) {
+                    thread::sleep(left);
+                }
+            }
+        }
+        let expiry = Expiry(Instant::now() + Duration::from_secs(6));
+        let ready = proc.exchange(&json!({"id":1,"method":"spawn"})).unwrap();
+        let pid = ready["pid"].as_i64().unwrap() as i32;
+        assert!(pid > 1 && pid != std::process::id() as i32);
+        match mode {
+            "success" => (),
+            "failure" => {
+                assert!(proc.exchange(&json!({"id":2,"method":"stall"})).is_err());
+            }
+            "cancel" => {
+                cancel.store(true, Ordering::SeqCst);
+                assert!(proc.exchange(&json!({"id":2,"method":"stall"})).is_err());
+            }
+            "timeout" => {
+                proc.deadline = Instant::now();
+                assert!(proc.exchange(&json!({"id":2,"method":"stall"})).is_err());
+            }
+            _ => unreachable!(),
+        }
+        let cleanup_start = Instant::now();
+        proc.close().unwrap();
+        assert!(cleanup_start.elapsed() <= Duration::from_millis(2100));
+        drop(proc);
+        // Allow a killed grandchild to be reaped by launchd before probing it.
+        thread::sleep(Duration::from_millis(100));
+        // SAFETY: signal zero only probes this fixture-reported PID, never sends a signal.
+        let survived = unsafe { libc::kill(pid, 0) } == 0;
+        drop(expiry);
+        assert!(
+            !survived,
+            "detached setsid/double-fork child survived {mode}"
+        );
+    }
+    #[test]
+    fn sec1_detached_child_success() {
+        detached_case("success");
+    }
+    #[test]
+    fn sec1_detached_child_failure() {
+        detached_case("failure");
+    }
+    #[test]
+    fn sec1_detached_child_cancel() {
+        detached_case("cancel");
+    }
+    #[test]
+    fn sec1_detached_child_timeout() {
+        detached_case("timeout");
     }
 }

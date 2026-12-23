@@ -32,6 +32,15 @@ fn fetch(url: &Url, kind: &str, data: Option<&str>) -> Result<Value> {
     crate::strict_json::parse(body.as_bytes())
         .map_err(|_| anyhow::anyhow!("Invalid OAuth response"))
 }
+#[derive(Debug)]
+struct OAuthDenied;
+impl std::fmt::Display for OAuthDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OAuth denied")
+    }
+}
+impl std::error::Error for OAuthDenied {}
+
 fn callback(request: &str, state: &str) -> Result<String> {
     let path = request
         .strip_prefix("GET /callback?")
@@ -40,6 +49,7 @@ fn callback(request: &str, state: &str) -> Result<String> {
         .0;
     let mut code = None;
     let mut checked = false;
+    let mut denied = false;
     for (key, value) in url::form_urlencoded::parse(path.as_bytes()) {
         match key.as_ref() {
             "code" => {
@@ -50,35 +60,63 @@ fn callback(request: &str, state: &str) -> Result<String> {
                 ensure!(!checked && value == state, "OAuth state mismatch");
                 checked = true;
             }
-            "error" => bail!("OAuth denied"),
+            "error" => {
+                ensure!(!denied, "Invalid OAuth error");
+                denied = true;
+            }
             _ => (),
         }
     }
     ensure!(checked, "Missing OAuth state");
+    if denied {
+        return Err(OAuthDenied.into());
+    }
     code.context("Missing OAuth code")
 }
+
+fn connection(stream: &mut std::net::TcpStream, state: &str, end: Instant) -> Result<String> {
+    stream.set_nonblocking(false)?;
+    let remaining = || -> Result<Duration> {
+        let left = end.saturating_duration_since(Instant::now());
+        ensure!(!left.is_zero(), "OAuth connection timeout");
+        Ok(left)
+    };
+    let mut buf = [0; 8192];
+    let mut size = 0;
+    while !buf[..size].contains(&b'\n') {
+        ensure!(size < buf.len(), "Invalid OAuth callback");
+        stream.set_read_timeout(Some(remaining()?))?;
+        let n = stream.read(&mut buf[size..])?;
+        ensure!(n > 0, "Invalid OAuth callback");
+        size += n;
+    }
+    let code = callback(std::str::from_utf8(&buf[..size])?, state)?;
+    let mut reply = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\nReturn to Omni to check sign-in.".as_slice();
+    while !reply.is_empty() {
+        stream.set_write_timeout(Some(remaining()?))?;
+        let n = stream.write(reply)?;
+        ensure!(n > 0, "OAuth response closed");
+        reply = &reply[n..];
+    }
+    Ok(code)
+}
+
 fn wait(listener: TcpListener, state: &str) -> Result<String> {
     listener.set_nonblocking(true)?;
     let end = Instant::now() + Duration::from_secs(90);
     while Instant::now() < end {
         match listener.accept() {
             Ok((mut stream, _)) => {
-                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-                stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-                let mut buf = [0; 8192];
-                let mut end = 0;
-                while !buf[..end].contains(&b'\n') {
-                    let n = stream.read(&mut buf[end..])?;
-                    ensure!(n > 0, "Invalid callback");
-                    end += n;
+                let connection_end = end.min(Instant::now() + Duration::from_secs(2));
+                match connection(&mut stream, state, connection_end) {
+                    Ok(code) => return Ok(code),
+                    Err(e) if e.is::<OAuthDenied>() => return Err(e),
+                    Err(_) => (), // Empty, malformed, unrelated and slow clients spend only their own connection.
                 }
-                let code = callback(std::str::from_utf8(&buf[..end])?, state)?;
-                stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\n\r\nReturn to Omni to check sign-in.")?;
-                return Ok(code);
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(100))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(
+                Duration::from_millis(20).min(end.saturating_duration_since(Instant::now())),
+            ),
             Err(e) => return Err(e.into()),
         }
     }
@@ -208,5 +246,167 @@ fn callback_binds_unique_state_and_code() {
     assert_eq!(
         callback("GET /callback?state=ok&code=ab%2Bc HTTP/1.1", "ok").unwrap(),
         "ab+c"
+    );
+}
+
+#[cfg(test)]
+mod sec1_tests {
+    use super::*;
+    use std::net::{Shutdown, TcpStream};
+
+    // The receiver bounds the test even though the current production wait has a 90s cap.
+    // A final, valid callback releases a corrected waiter; no browser/token endpoint is used.
+    fn sequence(first: Option<&str>, fragmented: bool) -> Result<String> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = tx.send(wait(listener, "sec1-state"));
+        });
+        struct Waiter(Option<std::thread::JoinHandle<()>>);
+        impl Drop for Waiter {
+            fn drop(&mut self) {
+                if let Some(worker) = self.0.take() {
+                    let _ = worker.join();
+                }
+            }
+        }
+        // The existing production deadline bounds joining even on assertion unwinding.
+        let mut worker = Waiter(Some(worker));
+        let send = |text: &str| {
+            if let Ok(mut socket) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) {
+                socket
+                    .set_write_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let _ = socket.write_all(text.as_bytes());
+                let _ = socket.shutdown(Shutdown::Write);
+            }
+        };
+        if let Some(first) = first {
+            if first == "silent" {
+                let socket = TcpStream::connect_timeout(&addr, Duration::from_secs(1)).unwrap();
+                std::thread::sleep(Duration::from_millis(2300));
+                drop(socket);
+            } else {
+                send(first);
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let good = "GET /callback?state=sec1-state&code=fixture-code HTTP/1.1\r\n\r\n";
+        if fragmented {
+            if let Ok(mut socket) = TcpStream::connect_timeout(&addr, Duration::from_secs(1)) {
+                socket
+                    .set_write_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let _ = socket.write_all(b"GET /callback?");
+                std::thread::sleep(Duration::from_millis(250));
+                let _ = socket.write_all(b"state=sec1-state&code=fixture-code HTTP/1.1\r\n\r\n");
+            }
+        } else {
+            send(good);
+        }
+        let out = rx
+            .recv_timeout(Duration::from_secs(4))
+            .expect("OAuth fixture exceeded 4 seconds");
+        worker.0.take().unwrap().join().unwrap();
+        out
+    }
+    pub(super) fn sequence_for_silent() -> Result<String> {
+        sequence(Some("silent"), false)
+    }
+    #[test]
+    fn sec1_correct_oauth_callback_control() {
+        assert_eq!(sequence(None, false).unwrap(), "fixture-code");
+    }
+    #[test]
+    fn sec1_oauth_empty_connection_then_correct_callback() {
+        assert_eq!(sequence(Some(""), false).unwrap(), "fixture-code");
+    }
+    #[test]
+    fn sec1_oauth_wrong_state_then_correct_callback() {
+        assert_eq!(
+            sequence(
+                Some("GET /callback?state=wrong&code=x HTTP/1.1\r\n\r\n"),
+                false
+            )
+            .unwrap(),
+            "fixture-code"
+        );
+    }
+    #[test]
+    fn sec1_oauth_fragmented_correct_callback() {
+        assert_eq!(sequence(None, true).unwrap(), "fixture-code");
+    }
+    #[test]
+    fn sec1_oauth_matching_denial_control() {
+        assert!(
+            sequence(
+                Some("GET /callback?state=sec1-state&error=denied HTTP/1.1\r\n\r\n"),
+                false
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("OAuth denied")
+        );
+    }
+}
+
+#[test]
+fn sec1_oauth_silent_connection_then_correct_callback() {
+    // Bounded by the existing 2-second per-connection read timeout.
+    assert_eq!(sec1_tests::sequence_for_silent().unwrap(), "fixture-code");
+}
+
+#[test]
+fn sec1_oauth_error_requires_matching_state_in_any_order() {
+    for query in ["error=denied", "error=denied&state=wrong"] {
+        let error = callback(&format!("GET /callback?{query} HTTP/1.1"), "ok").unwrap_err();
+        assert!(!error.is::<OAuthDenied>());
+    }
+    let error = callback("GET /callback?error=denied&state=ok HTTP/1.1", "ok").unwrap_err();
+    assert!(error.is::<OAuthDenied>());
+}
+
+#[test]
+fn sec1_oauth_slow_drip_has_one_connection_deadline() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let sender = std::thread::spawn(move || {
+        let mut socket =
+            std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(1)).unwrap();
+        socket
+            .set_write_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        for _ in 0..12 {
+            if socket.write_all(b"x").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+    listener.set_nonblocking(true).unwrap();
+    let accept_end = Instant::now() + Duration::from_secs(2);
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    Instant::now() < accept_end,
+                    "slow-drip sender did not connect"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    let start = Instant::now();
+    let outcome = connection(&mut stream, "ok", start + Duration::from_secs(2));
+    let elapsed = start.elapsed();
+    drop(stream);
+    sender.join().unwrap();
+    assert!(outcome.is_err());
+    assert!(
+        elapsed < Duration::from_millis(2800),
+        "slow drip extended the deadline: {elapsed:?}"
     );
 }

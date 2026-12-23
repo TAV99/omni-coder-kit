@@ -889,7 +889,7 @@ Negotiate both `v1.mcp_inventory` and `v1.mcp_configure` before showing MCP sett
 | refresh | id, pin | Lists tools again. Changed tools clear all grants |
 | enable | id, pin, enabled | Turning off also clears grants |
 | role | id, pin, role, enabled | Turning off also clears that role's grants |
-| grant | id, pin, role, operation, enabled | Standing grant for one read-only tool on an eligible server |
+| grant | id, pin, role, operation, enabled | Standing grant for one server-reported read-only tool on an eligible server |
 | secret | id, pin, key, value | Stores a declared header or variable in the Keychain |
 | authorize | id, pin | OAuth for a remote server |
 | limit | limit | Calls per run, 1 to 3 |
@@ -897,7 +897,7 @@ Negotiate both `v1.mcp_inventory` and `v1.mcp_configure` before showing MCP sett
 
 Enabling anything, refresh, secret, authorize and limit require the Core-owned macOS confirmation. Secret, authorize and remove first disable the server and clear its grants. Every change rotates the pin, so a request with an old id or pin fails with "MCP configuration changed. Refresh Tools".
 
-During a run, a model asks for a call by returning only `{"mcp_request":{"server":"id","operation":"name","arguments":{}}}`. Core answers in the next prompt with `{"state":"ok","untrusted":"...","truncated":false}`, `{"state":"declined"}` or `{"state":"failed"}`. Requests over the limit, for another role or for an unknown tool end the turn with an error.
+During a run, a model asks for a call by returning only `{"mcp_request":{"server":"id","operation":"name","arguments":{}}}`. Core answers in the next prompt with `{"state":"ok","untrusted":"...","truncated":false}`, `{"state":"declined"}` or `{"state":"failed"}`. Requests over the limit, for another role or for an unknown tool end the turn with an error. Arguments over 500 characters or a call review exceeding 24 wrapped display lines are declined before any dialog, with the slot spent and no reason exposed to the model. Settings confirmations use the same display limit; oversized settings fail with the existing display-limit error. Live authority and run status are rechecked after tools/list, immediately before emission. See PHASE-C for the remaining revocation window and local descendant cleanup guarantees.
 
 ## Autonomy profiles (B1a)
 

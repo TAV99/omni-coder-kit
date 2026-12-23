@@ -10,6 +10,7 @@ use std::{
 
 mod local;
 mod login;
+mod ownership;
 mod remote;
 pub(super) use local::node_for_npx;
 pub(super) use login::authorize;
@@ -108,24 +109,45 @@ impl<'a> Session<'a> {
             seq: 0,
             sensitive,
         };
-        let info=session.rpc("initialize",json!({"protocolVersion":"2025-11-25","clientInfo":{"name":"Omni","version":"1"},"capabilities":{}}))?;
-        let version = info["protocolVersion"]
-            .as_str()
-            .context("Missing MCP version")?;
-        ensure!(
-            matches!(
-                version,
-                "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25"
-            ) && info["capabilities"]["tools"].is_object(),
-            "Unsupported MCP server"
-        );
-        if let Wire::Remote(http) = &mut session.wire {
-            http.version = Some(version.to_owned())
+        let init = (|| -> Result<()> {
+            let info=session.rpc("initialize",json!({"protocolVersion":"2025-11-25","clientInfo":{"name":"Omni","version":"1"},"capabilities":{}}))?;
+            let version = info["protocolVersion"]
+                .as_str()
+                .context("Missing MCP version")?;
+            ensure!(
+                matches!(
+                    version,
+                    "2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25"
+                ) && info["capabilities"]["tools"].is_object(),
+                "Unsupported MCP server"
+            );
+            if let Wire::Remote(http) = &mut session.wire {
+                http.version = Some(version.to_owned())
+            }
+            session.rpc("notifications/initialized", json!({}))?;
+            Ok(())
+        })();
+        if let Err(error) = init {
+            session.close()?;
+            return Err(error);
         }
-        session.rpc("notifications/initialized", json!({}))?;
         Ok(session)
     }
+    fn close(&mut self) -> Result<()> {
+        match &mut self.wire {
+            Wire::Local(proc) => proc.close(),
+            Wire::Remote(_) => Ok(()),
+        }
+    }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.rpc_checked(method, params, &|| Ok(()))
+    }
+    fn rpc_checked(
+        &mut self,
+        method: &str,
+        params: Value,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
         self.seq += 1;
         let mut msg = json!({"jsonrpc":"2.0","method":method,"params":params});
         let expects_reply = !method.starts_with("notifications/");
@@ -133,8 +155,8 @@ impl<'a> Session<'a> {
             msg["id"] = json!(self.seq);
         }
         let reply = match &mut self.wire {
-            Wire::Local(proc) => proc.exchange(&msg)?,
-            Wire::Remote(http) => http.exchange(&msg)?,
+            Wire::Local(proc) => proc.exchange_checked(&msg, check)?,
+            Wire::Remote(http) => http.exchange(&msg, check)?,
         };
         if !expects_reply {
             return Ok(Value::Null);
@@ -231,15 +253,19 @@ fn descriptor(raw: &Value) -> Result<Tool> {
 }
 
 pub(super) fn list(server: &Server, cancel: &AtomicBool) -> Result<Vec<Tool>> {
-    Session::connect(server, cancel)?
+    let mut session = Session::connect(server, cancel)?;
+    let result = session
         .tools()
-        .map_err(|_| anyhow::anyhow!("Unable to list MCP tools"))
+        .map_err(|_| anyhow::anyhow!("Unable to list MCP tools"));
+    session.close()?;
+    result
 }
 pub(super) fn call(
     server: &Server,
     operation: &str,
     arguments: &Value,
     cancel: &AtomicBool,
+    check: &dyn Fn() -> Result<()>,
 ) -> Result<String> {
     ensure!(
         arguments.is_object() && serde_json::to_vec(arguments)?.len() <= 16384,
@@ -251,19 +277,24 @@ pub(super) fn call(
         .find(|t| t.name == operation)
         .context("Unknown MCP operation")?;
     let mut session = Session::connect(server, cancel)?;
-    let live = session
-        .tools()?
-        .into_iter()
-        .find(|t| t.name == operation)
-        .context("Operation removed")?;
-    ensure!(
-        serde_json::to_value(live)? == serde_json::to_value(approved)?,
-        "MCP descriptor changed"
-    );
-    output(session.rpc(
-        "tools/call",
-        json!({"name":operation,"arguments":arguments}),
-    )?)
+    let result = (|| {
+        let live = session
+            .tools()?
+            .into_iter()
+            .find(|t| t.name == operation)
+            .context("Operation removed")?;
+        ensure!(
+            serde_json::to_value(live)? == serde_json::to_value(approved)?,
+            "MCP descriptor changed"
+        );
+        output(session.rpc_checked(
+            "tools/call",
+            json!({"name":operation,"arguments":arguments}),
+            check,
+        )?)
+    })();
+    session.close()?;
+    result
 }
 fn output(result: Value) -> Result<String> {
     ensure!(
@@ -340,11 +371,11 @@ rl.on('line', line=>{
         server.tools = list(&server, &c).unwrap();
         assert_eq!(server.tools.len(), 2);
         assert_eq!(
-            call(&server, "second", &json!({}), &c).unwrap(),
+            call(&server, "second", &json!({}), &c, &|| Ok(())).unwrap(),
             r#"{"ok":true}"#
         );
         server.tools[1].read_only = false;
-        assert!(call(&server, "second", &json!({}), &c).is_err());
+        assert!(call(&server, "second", &json!({}), &c, &|| Ok(())).is_err());
         c.store(true, Ordering::Release);
         assert!(list(&server, &c).is_err());
     }

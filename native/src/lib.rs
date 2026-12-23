@@ -244,6 +244,7 @@ pub mod client;
 mod context;
 mod conversation;
 mod engine;
+mod project_git;
 mod provider;
 #[doc(hidden)]
 pub use provider::provider_owner;

@@ -315,6 +315,9 @@ pub(super) fn review(home: &Path, req: &Configure) -> Result<String> {
     if let Some(enabled) = req.enabled {
         text.push_str(if enabled { " · ON" } else { " · OFF" });
     }
+    if req.action == "grant" && req.enabled == Some(true) {
+        text.push_str("\nChỉ đọc do máy chủ tự báo cáo; Omni không thể xác minh.");
+    }
     ensure!(
         visible(&req.action) && text.len() <= 1600,
         "Unsafe MCP request"

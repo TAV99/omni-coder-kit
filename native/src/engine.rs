@@ -1172,6 +1172,9 @@ fn execute(
                         || profiled && f.severity == "must_fix"),
                 "Invalid reviewer finding"
             );
+            if let Some(path) = &f.path {
+                reviewer_path(path)?;
+            }
             context::check_text(&f.title)?;
             context::check_text(&f.suggestion)?;
         }
@@ -1288,6 +1291,68 @@ mod tests {
             instructions: String::new(),
         })
         .collect()
+    }
+
+    #[test]
+    fn sec1_profiled_must_fix_with_credential_path_is_refused() {
+        let dir = crate::private_scratch().unwrap();
+        let agents = team();
+        let mut ui = Interaction::new(false);
+        ui.execution_policy = Some(serde_json::from_value(json!({"autonomy":"balanced"})).unwrap());
+        let mut resume = Resume::default();
+        // Reuse completed, validated proposals so no worker CLI is invoked.
+        for worker in agents.iter().filter(|a| a.role == "worker") {
+            resume
+                .proposals
+                .insert(worker.name.clone(), "proposal".into());
+        }
+        let path = ["src/gh", "p_", &"Abc123".repeat(8), ".rs"].concat();
+        let result = execute(
+            dir.path(),
+            Brief {
+                quota: None,
+                source: None,
+                interactive: Some(&ui),
+                resume: Some(Box::new(resume)),
+                coordinated: false,
+                goal: "review",
+                handoff: "",
+                test: None,
+            },
+            &agents,
+            false,
+            &AtomicBool::new(false),
+            &|_, _, kind, message| {
+                if kind == "awaiting_input" {
+                    let gate: Value = serde_json::from_str(message).unwrap();
+                    assert_eq!(
+                        gate["kind"], "plan",
+                        "unsafe finding reached a correction gate"
+                    );
+                    ui.publish(message);
+                    ui.command(
+                        "v1.approve_plan",
+                        &json!({"id":0,"version":gate["version"]}),
+                        |_, _| Ok(()),
+                    )
+                    .unwrap();
+                }
+            },
+            &|agent, _| {
+                match agent.role.as_str() {
+                    "lead" => Ok(PLAN.into()),
+                    "reviewer" => Ok(json!({"verdict":"NEEDS_FIX","notes":"Needs correction","findings":[{
+                        "id":"F1","task_id":"outside","severity":"must_fix","title":"Fix","suggestion":"Inspect","path":path}]}).to_string()),
+                    _ => panic!("unexpected worker call"),
+                }
+            },
+        );
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Possible credential")
+        );
     }
 
     const PLAN: &str = r#"{"assignments":[{"worker":"One","task":"Investigate"},{"worker":"Two","task":"Design"}]}"#;
@@ -2008,5 +2073,34 @@ mod autonomy_tests {
             serde_json::from_str(raw).expect("preserve the finding for the human gate");
         assert_eq!(review.findings.len(), 1);
         assert!(review.findings[0].task_id.is_empty());
+    }
+}
+
+fn reviewer_path(path: &str) -> Result<()> {
+    ensure!(
+        path.len() <= 512 && !path.chars().any(char::is_control),
+        "Invalid reviewer path"
+    );
+    context::check_text(path)
+}
+
+#[cfg(test)]
+mod sec1_path_tests {
+    use super::*;
+    #[test]
+    fn sec1_reviewer_path_byte_limit() {
+        assert!(reviewer_path(&"a".repeat(512)).is_ok());
+        assert!(reviewer_path(&"a".repeat(513)).is_err());
+    }
+    #[test]
+    fn sec1_reviewer_path_controls() {
+        for c in ['\n', '\r', '\t', '\0', '\u{7f}'] {
+            assert!(reviewer_path(&format!("src/a{c}.rs")).is_err());
+        }
+    }
+    #[test]
+    fn sec1_reviewer_path_credentials() {
+        let path = ["src/gh", "p_", &"Abc123".repeat(8), ".rs"].concat();
+        assert!(reviewer_path(&path).is_err());
     }
 }

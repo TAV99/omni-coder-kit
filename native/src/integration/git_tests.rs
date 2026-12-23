@@ -2,20 +2,28 @@ use super::{tests::fixture, *};
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 pub(super) fn git(project: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .env_clear()
+    let mut cmd = Command::new("/usr/bin/git");
+    cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap();
+        .args(args);
+    if std::env::var_os("SEC1_GLOBAL_GIT_TEST_WORKER").is_some() {
+        cmd.env("HOME", std::env::var_os("HOME").unwrap());
+    }
+    let (status, stdout, stderr) = crate::provider::capture_process(
+        cmd,
+        "",
+        &std::sync::atomic::AtomicBool::new(false),
+        std::time::Duration::from_secs(5),
+    )
+    .unwrap();
     assert!(
-        out.status.success(),
+        status.success(),
         "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
+        String::from_utf8_lossy(&stderr)
     );
-    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    String::from_utf8(stdout).unwrap().trim_end().to_owned()
 }
 
 pub(super) fn repo(home: &Path) -> (Connection, PathBuf, String) {
@@ -166,4 +174,184 @@ fn active_jobs_and_signing_requirements_block_local_commits() {
     assert_eq!(status(&db)["state"], "signing_required");
     assert!(shipping::create(&mut db, 1, &digest, &head).is_err());
     assert_eq!(git(&project, &["branch", "--list", "codex/*"]), "");
+}
+
+#[test]
+fn sec1_configured_hooks_are_disabled_during_delivery() {
+    let mut failures = vec![];
+    for (name, event) in [
+        ("sec1.Ref.Hook", "reference-transaction"),
+        ("sec1= mixed.Name", "post-index-change"),
+    ] {
+        let dir = crate::private_scratch().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let (mut db, project, digest) = repo(&home);
+        let marker = home.join("hook-ran");
+        let key = format!("hook.{name}");
+        git(&project, &["config", &format!("{key}.event"), event]);
+        git(
+            &project,
+            &[
+                "config",
+                &format!("{key}.command"),
+                &format!("touch '{}'", marker.display()),
+            ],
+        );
+        // Duplicate names from multiple entries must be harmless to the eventual enumerator.
+        git(
+            &project,
+            &["config", "--add", &format!("{key}.event"), event],
+        );
+        let head = git(&project, &["rev-parse", "HEAD"]);
+        let result = shipping::create(&mut db, 1, &digest, &head);
+        if result.is_err() || marker.exists() {
+            failures.push(format!(
+                "{name}: create={:?}, hook ran={}",
+                result.err(),
+                marker.exists()
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn sec1_unprotected_configured_hook_control() {
+    let dir = crate::private_scratch().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let (_db, project, _) = repo(&home);
+    let marker = home.join("hook-control");
+    git(
+        &project,
+        &["config", "hook.sec1.event", "reference-transaction"],
+    );
+    git(
+        &project,
+        &[
+            "config",
+            "hook.sec1.command",
+            &format!("touch '{}'", marker.display()),
+        ],
+    );
+    git(&project, &["update-ref", "refs/heads/sec1-control", "HEAD"]);
+    assert!(
+        marker.exists(),
+        "Git must support configured hooks for this regression suite"
+    );
+}
+
+#[test]
+fn sec1_program_starting_git_settings_control() {
+    let dir = crate::private_scratch().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let (mut db, project, digest) = repo(&home);
+    let marker = home.join("program-ran");
+    let program = home.join("marker-program");
+    fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    for key in [
+        "core.fsmonitor",
+        "core.pager",
+        "diff.external",
+        "diff.x.textconv",
+        "filter.x.clean",
+        "filter.x.process",
+        "gpg.program",
+        "credential.helper",
+        "alias.ls-files",
+    ] {
+        git(&project, &["config", key, program.to_str().unwrap()]);
+    }
+    // Exercise driver/filter selection as well as merely storing the settings.
+    fs::write(project.join(".gitattributes"), "*.py diff=x filter=x\n").unwrap();
+    // K1 uses this exact Git reader and inventory argv; no read-consent state is changed.
+    let inventory = crate::graph::read_project_git(
+        &project,
+        &[
+            "-c",
+            "core.excludesFile=/dev/null",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ],
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(inventory.split('\0').any(|p| p == "value.py"));
+    let view = status(&db);
+    assert_eq!(view["state"], "ready");
+    shipping::create(&mut db, 1, &digest, view["head"].as_str().unwrap()).unwrap();
+    assert!(!marker.exists());
+}
+
+#[test]
+fn sec1_global_configured_hooks_are_disabled() {
+    // Re-enter only this test with a disposable HOME. No process-wide environment mutation,
+    // real user config write, or production consent seam is needed.
+    const WORKER: &str = "SEC1_GLOBAL_GIT_TEST_WORKER";
+    if std::env::var_os(WORKER).is_none() {
+        let dir = crate::private_scratch().unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", dir.path())
+            .env(WORKER, "1")
+            .args([
+                "--exact",
+                "integration::git_tests::sec1_global_configured_hooks_are_disabled",
+                "--nocapture",
+            ]);
+        let (status, out, err) = crate::provider::capture_process(
+            cmd,
+            "",
+            &std::sync::atomic::AtomicBool::new(false),
+            std::time::Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(
+            status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
+        );
+        return;
+    }
+    let dir = crate::private_scratch().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let (mut db, project, digest) = repo(&home);
+    let marker = home.join("global-hook-ran");
+    for (name, event) in [
+        ("global.Ref= Hook", "reference-transaction"),
+        ("global.Index", "post-index-change"),
+    ] {
+        git(
+            &project,
+            &["config", "--global", &format!("hook.{name}.event"), event],
+        );
+        git(
+            &project,
+            &[
+                "config",
+                "--global",
+                &format!("hook.{name}.command"),
+                &format!("touch '{}'", marker.display()),
+            ],
+        );
+    }
+    let head = git(&project, &["rev-parse", "HEAD"]);
+    let result = shipping::create(&mut db, 1, &digest, &head);
+    assert!(
+        result.is_ok() && !marker.exists(),
+        "global hook ran={}, error={:?}",
+        marker.exists(),
+        result.err()
+    );
 }

@@ -34,6 +34,16 @@ pub(super) fn request(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<(String, String)> {
+    request_checked(url, headers, body, cancel, timeout, &|| Ok(()))
+}
+fn request_checked(
+    url: &Url,
+    headers: &[String],
+    body: Option<&str>,
+    cancel: &AtomicBool,
+    timeout: Duration,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<(String, String)> {
     ensure!(!timeout.is_zero(), "MCP timed out");
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.env_clear().current_dir("/").args([
@@ -60,6 +70,7 @@ pub(super) fn request(
         ensure!(!text.starts_with('@'), "Unsafe request");
         line(&mut cfg, "data-binary", text)?;
     }
+    check()?;
     let (status, out, _) = crate::provider::capture_process(cmd, &cfg, cancel, timeout)?;
     ensure!(status.success(), "HTTPS request failed");
     let text = String::from_utf8(out)
@@ -164,17 +175,22 @@ impl<'a> Http<'a> {
             deadline,
         })
     }
-    pub(super) fn exchange(&mut self, msg: &Value) -> Result<Value> {
+    pub(super) fn exchange(
+        &mut self,
+        msg: &Value,
+        check: &dyn Fn() -> Result<()>,
+    ) -> Result<Value> {
         let mut headers = self.headers.clone();
         if let Some(v) = &self.version {
             headers.push(format!("MCP-Protocol-Version: {v}"));
         }
-        let (head, body) = request(
+        let (head, body) = request_checked(
             &self.url,
             &headers,
             Some(&msg.to_string()),
             self.cancel,
             self.deadline.saturating_duration_since(Instant::now()),
+            check,
         )?;
         if self.version.is_none()
             && let Some(token) = header(&head, "mcp-session-id")
