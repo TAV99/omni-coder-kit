@@ -1,6 +1,70 @@
-# Release candidate audit · Core with Phase A and Phase C · 2026-12-20
+# Release candidate audit · Core after the security review · 2026-12-23
 
-These runs pin the current P16 candidate. The audited binary is the release build of `43a60d6d` on `claude/phase-c-mcp-gateway`. Against the previous candidate `22d4effe` it adds Phase A delivery and isolated editing, the Phase C MCP gateway, the sandbox fixes for Node's private libraries and OpenSSL configuration, and the scratch folder fix below.
+These runs pin the current P16 candidate. The audited binary is the release build of `08f1052e` on `claude/phase-c-mcp-gateway`. Against `e67b7558` it adds the control lanes (D2), autonomy profiles (B1a), project reads for the Lead (K1) and the fixes from the [security review](../../native/SECURITY-REVIEW-2026-12-23.md).
+
+- Core 0.1.0, macOS arm64;
+- SHA-256 `cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5`.
+
+The [audit runner](audit.py) is unchanged since `1237abe`, digest `99a5d4e4…`.
+
+**Before the audit:**
+- `cargo fmt --check` and Clippy with warnings denied passed.
+- The full Rust suite passed 626 tests, the Swift contract 109 and `npm test` 3,424, with 0 failed.
+- A second build from the clean tree gave the same hash.
+
+## Runs
+
+Five attempts were made. Three gave a complete report. Two stopped without one.
+
+| Attempt | File | Result |
+| --- | --- | --- |
+| 1 | None | Stopped: `sleeping worker not observed` |
+| 2 | None | Stopped: `sleeping worker not observed` |
+| 3 | [candidate-1.json](candidate-1.json) | No findings |
+| 4 | [candidate-2.json](candidate-2.json) | No findings |
+| 5 | [candidate-3.json](candidate-3.json) | No findings |
+
+The pin uses `candidate-1.json` and `candidate-2.json`. Cleanup passed in every complete run, and no crash sample left a scratch folder.
+
+**Why two attempts stopped.** The runner looks for a live worker every 25 ms after it approves a plan, then expects the same process to be alive 100 ms later. Core first makes three short CLI calls of 2 to 3 ms each. If the runner sees one of those, its check fails before it measures anything. A trace of eight runs on each Core showed the same three calls on `e67b7558`, so this is not new in the candidate. The runner was left unchanged so that results stay comparable. It should wait for a worker that stays alive.
+
+## Observations
+
+Each cell lists the three complete runs. Values are milliseconds unless marked.
+
+| Observation | `e67b7558` | This candidate |
+| --- | ---: | ---: |
+| Worker exit after daemon kill | 1.61 / 1.62 / 1.62 | 1.36 / 1.40 / 1.33 |
+| Worker exit after cancel | 36.63 / 36.80 / 36.74 | 30.84 / 29.23 / 31.58 |
+| Health during SQLite contention | 0.48 / 0.52 / 0.48 | 0.28 / 0.59 / 0.69 |
+| Health p95, 10,000-run history | 0.39 / 0.38 / 0.43 | 0.57 / 0.54 / 0.60 |
+| Filtered history p95, 10,000-run history | 3.12 / 3.19 / 3.22 | 2.90 / 3.36 / 2.65 |
+| Project list p95, 10,000-run history | 3.27 / 3.25 / 3.31 | 3.07 / 3.25 / 3.21 |
+| Start through observed cancellation p95 | 77.59 / 77.55 / 77.02 | 61.65 / 66.33 / 65.84 |
+| Daemon RSS after the large history (KiB) | 13,920 / 11,536 / 13,840 | 11,808 / 14,240 / 12,096 |
+
+**Reading the table:**
+- Cancellation is 10 to 16 ms faster end to end.
+- A health request takes about 0.2 ms longer with a large history. It stays far below the 500 ms limit for control requests.
+- The daemon holds 10 file descriptors when idle instead of 8, constant in every sample.
+- Memory is level with the previous candidate. Across the 200 churn runs it rose by about 0.1 to 0.6 MiB. The 15-minute soak is the check for steady growth.
+- In the trace, the first worker started 435 to 721 ms after approval, against 301 to 358 ms before. Core now lists the configured Git hooks before each Git command, which is the likely cause. It was not measured separately.
+- These observations come from one shared Mac and do not set a throughput target.
+
+## Reproduction
+
+```sh
+cd native
+cargo build --locked --offline --release
+shasum -a 256 target/release/omni-core
+/usr/bin/python3 -B ../scripts/core-reliability/audit.py --sha256 "$VERIFIED_SHA256"
+```
+
+The hash depends on the folder the build runs in. The prior Core `22d4effe` was rebuilt byte for byte from `c5228037` at its original path on 2026-12-23.
+
+## Previous candidate · `e67b7558` · 2026-12-20
+
+These runs were pinned as `9d689439` for a rotation that was never committed or shipped: a security review came first, and its fixes changed Core. The audited binary is the release build of `43a60d6d` on `claude/phase-c-mcp-gateway`. Against the previous candidate `22d4effe` it adds Phase A delivery and isolated editing, the Phase C MCP gateway, the sandbox fixes for Node's private libraries and OpenSSL configuration, and the scratch folder fix below.
 
 - Core 0.1.0, macOS arm64;
 - SHA-256 `e67b75589881b993fc5fb5498159aee06bd57a1bf24a042583a98aeeebc639b1`.
@@ -12,24 +76,24 @@ The [audit runner](audit.py) is unchanged since `1237abe`, digest `99a5d4e4…`.
 - The full Rust suite passed with 0 failed, and so did `npm test` and the Swift suites.
 - A fresh rebuild from the clean tree gave the same hash.
 
-## What changed to make the audit pass
+### What changed to make the audit pass
 
 Phase A made isolated editing the default for new runs. The unchanged audit then failed in two ways:
 
 1. **The offline provider.** [recovery.c](../../native/tests/fixtures/recovery.c) only handled the legacy worker prompts in the `sum` and `p10-steer` goals. [w5.h](../../native/tests/fixtures/w5.h) now gives the isolated path the same behaviour: `agy` reports quota on task `b` of `sum`, so Backend takes it over, and Claude holds task `a` of `p10-steer` for 2 seconds so the audit can cancel or kill Core while a worker runs.
 2. **A Core regression, `worker_cleanup_crash`.** After a hard kill, isolated views and task worktrees stayed in the system temporary directory: 2 folders in every crash sample. The serving Core now keeps them in `scratch/` under its locked state directory. The next `serve` deletes that folder before it accepts connections, and it refuses a linked `scratch/`. Core never sweeps the system temporary directory. [WORKER-ISOLATION.md](../../native/WORKER-ISOLATION.md) records the rule.
 
-## Runs
+### Runs
 
 | Run | File | Findings |
 | --- | --- | --- |
-| 1 | [candidate-1.json](candidate-1.json) | none |
-| 2 | [candidate-2.json](candidate-2.json) | none |
-| 3 | [candidate-3.json](candidate-3.json) | none |
+| 1 | [candidate-1.json](candidate-e67b7558/candidate-1.json) | none |
+| 2 | [candidate-2.json](candidate-e67b7558/candidate-2.json) | none |
+| 3 | [candidate-3.json](candidate-e67b7558/candidate-3.json) | none |
 
-The pin uses runs 1 and 2. Run 3 is kept as an extra sample. Cleanup passed in every run, and no crash sample left a scratch folder.
+That pin used runs 1 and 2. All three reports are archived unchanged in [candidate-e67b7558](candidate-e67b7558/). Cleanup passed in every run, and no crash sample left a scratch folder.
 
-## Observations
+### Observations
 
 Each cell lists runs 1, 2 and 3. Values are milliseconds unless marked.
 
@@ -50,15 +114,6 @@ Each cell lists runs 1, 2 and 3. Values are milliseconds unless marked.
 - Daemon memory after the large history rose by about 4 MiB, and churn starts near 11.6 MiB instead of 6.9 MiB. The cause is not measured.
 - Across the 200 churn runs, memory rose about 0.4 MiB in runs 1 and 3 (11,696 → 12,128 KiB) and fell back midway in run 2. The `22d4effe` samples were flat. The 15-minute soak is the check for steady growth.
 - These observations come from one shared Mac and do not set a throughput target.
-
-## Reproduction
-
-```sh
-cd native
-cargo build --locked --offline --release
-shasum -a 256 target/release/omni-core
-/usr/bin/python3 -B ../scripts/core-reliability/audit.py --sha256 "$VERIFIED_SHA256"
-```
 
 ## Previous candidate · `22d4effe` · 2026-12-19
 

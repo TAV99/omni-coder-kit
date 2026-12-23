@@ -1,0 +1,285 @@
+{
+  "arch": "arm64",
+  "audit_sha256": "99a5d4e4a475a60f158436acbc4891ed6acad038aa2e745be035e6bafe7915da",
+  "churn": {
+    "already_saved": 9,
+    "approval_winners": 1,
+    "capacity": 4,
+    "chat_answers": 14,
+    "cycle_ms": {
+      "n": 200,
+      "p100": 78.057,
+      "p50": 6.178,
+      "p95": 77.02,
+      "p99": 77.575
+    },
+    "immediate_disconnects": 12,
+    "pause_resume_pairs": 5,
+    "projects": 20,
+    "race_clients": 4,
+    "samples_every_40_runs": [
+      {
+        "cpu_s": 0.11,
+        "fds": 8,
+        "rss_kib": 11600
+      },
+      {
+        "cpu_s": 0.19,
+        "fds": 8,
+        "rss_kib": 11744
+      },
+      {
+        "cpu_s": 0.26,
+        "fds": 8,
+        "rss_kib": 11824
+      },
+      {
+        "cpu_s": 0.34,
+        "fds": 8,
+        "rss_kib": 11904
+      },
+      {
+        "cpu_s": 0.42,
+        "fds": 8,
+        "rss_kib": 12000
+      },
+      {
+        "cpu_s": 0.5,
+        "fds": 8,
+        "rss_kib": 12080
+      }
+    ],
+    "terminal_counts": {
+      "awaiting_human": 1,
+      "cancelled": 203
+    }
+  },
+  "cleanup": true,
+  "contention": {
+    "health_pending_after_300ms": false,
+    "observed_completion_ms": 0.48
+  },
+  "core": "0.1.0",
+  "corrupt": {
+    "refused": true,
+    "unchanged": true
+  },
+  "findings": [],
+  "future": {
+    "refused": true,
+    "unchanged": true
+  },
+  "large": {
+    "after": {
+      "cpu_s": 0.91,
+      "fds": 8,
+      "rss_kib": 13840
+    },
+    "before": {
+      "cpu_s": 0.02,
+      "fds": 8,
+      "rss_kib": 13008
+    },
+    "concurrent_ms": {
+      "health": {
+        "n": 100,
+        "p100": 0.634,
+        "p50": 0.214,
+        "p95": 0.428,
+        "p99": 0.545
+      },
+      "history": {
+        "n": 100,
+        "p100": 3.731,
+        "p50": 1.811,
+        "p95": 3.217,
+        "p99": 3.642
+      },
+      "projects": {
+        "n": 100,
+        "p100": 3.492,
+        "p50": 2.611,
+        "p95": 3.306,
+        "p99": 3.46
+      },
+      "snapshot": {
+        "n": 100,
+        "p100": 3.949,
+        "p50": 1.171,
+        "p95": 2.778,
+        "p99": 3.7
+      }
+    },
+    "events": 32000,
+    "events_replay_ms": 40.04,
+    "history_pages": 200,
+    "migration_to_health_ms": 37.53,
+    "projects": 100,
+    "restored_note_count": 1,
+    "restored_runs_and_events_match": true,
+    "runs": 10000,
+    "serial_ms": {
+      "filtered": {
+        "n": 100,
+        "p100": 3.361,
+        "p50": 1.955,
+        "p95": 2.244,
+        "p99": 2.478
+      },
+      "health": {
+        "n": 100,
+        "p100": 0.481,
+        "p50": 0.332,
+        "p95": 0.404,
+        "p99": 0.449
+      },
+      "history": {
+        "n": 100,
+        "p100": 3.023,
+        "p50": 1.786,
+        "p95": 1.971,
+        "p99": 2.33
+      },
+      "projects": {
+        "n": 100,
+        "p100": 4.736,
+        "p50": 2.724,
+        "p95": 3.792,
+        "p99": 4.455
+      }
+    },
+    "timeline_ms": {
+      "first": 0.437,
+      "n": 41,
+      "p100": 0.846,
+      "p50": 0.671,
+      "p95": 0.837,
+      "p99": 0.846,
+      "total": 26.471
+    },
+    "wal_receipt_replayed": true
+  },
+  "macos": "26.6.2",
+  "python": "3.9.6",
+  "recovery": {
+    "automatic_a_attempts": 1,
+    "automatic_b": [
+      "Frontend",
+      "Backend"
+    ],
+    "children": 1,
+    "fresh_tests_and_review": true,
+    "recover_clients": 4,
+    "reused": [
+      "a"
+    ]
+  },
+  "seed_sqlite": "3.51.0",
+  "settlement": {
+    "active": 0,
+    "after_restart": "interrupted",
+    "durable_status": "interrupted",
+    "project_blocked": false,
+    "restart_unblocked": true
+  },
+  "sha256": "e67b75589881b993fc5fb5498159aee06bd57a1bf24a042583a98aeeebc639b1",
+  "small": {
+    "after": {
+      "cpu_s": 0.42,
+      "fds": 8,
+      "rss_kib": 9840
+    },
+    "before": {
+      "cpu_s": 0.01,
+      "fds": 8,
+      "rss_kib": 10224
+    },
+    "concurrent_ms": {
+      "health": {
+        "n": 100,
+        "p100": 0.904,
+        "p50": 0.4,
+        "p95": 0.788,
+        "p99": 0.864
+      },
+      "history": {
+        "n": 100,
+        "p100": 2.508,
+        "p50": 0.626,
+        "p95": 1.353,
+        "p99": 1.418
+      },
+      "projects": {
+        "n": 100,
+        "p100": 2.488,
+        "p50": 1.086,
+        "p95": 1.595,
+        "p99": 1.899
+      },
+      "snapshot": {
+        "n": 100,
+        "p100": 1.871,
+        "p50": 0.725,
+        "p95": 1.412,
+        "p99": 1.734
+      }
+    },
+    "events": 2300,
+    "events_replay_ms": 34.19,
+    "history_pages": 2,
+    "migration_to_health_ms": 37.15,
+    "projects": 100,
+    "runs": 100,
+    "serial_ms": {
+      "filtered": {
+        "n": 100,
+        "p100": 0.914,
+        "p50": 0.456,
+        "p95": 0.646,
+        "p99": 0.82
+      },
+      "health": {
+        "n": 100,
+        "p100": 0.804,
+        "p50": 0.347,
+        "p95": 0.557,
+        "p99": 0.661
+      },
+      "history": {
+        "n": 100,
+        "p100": 2.198,
+        "p50": 1.83,
+        "p95": 2.03,
+        "p99": 2.072
+      },
+      "projects": {
+        "n": 100,
+        "p100": 2.07,
+        "p50": 1.039,
+        "p95": 1.23,
+        "p99": 1.809
+      }
+    },
+    "timeline_ms": {
+      "first": 0.342,
+      "n": 41,
+      "p100": 0.795,
+      "p50": 0.624,
+      "p95": 0.77,
+      "p99": 0.795,
+      "total": 23.816
+    }
+  },
+  "worker_exit": {
+    "cancel": {
+      "alive_at_return": false,
+      "exit_observed_ms": 36.74,
+      "remaining_scratch_dirs": 0
+    },
+    "crash": {
+      "alive_at_return": false,
+      "exit_observed_ms": 1.62,
+      "remaining_scratch_dirs": 0
+    }
+  }
+}
