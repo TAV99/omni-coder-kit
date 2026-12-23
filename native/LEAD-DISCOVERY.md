@@ -107,3 +107,37 @@ This reason also covers invalid provider output. Refresh the thread and preset, 
 After P15C, use a separate branch that includes this Rust revision. Add capability-gated adapters in OmniCore. Leave the ordinary New Run route available for legacy services. Offer a single Lead composer before team selection. Render outstanding P8 groups in place. Keep a local draft and one stable request per uncertain submission. Read again after reconnect. Never silently resubmit, change the key or enable stale controls.
 
 Show the exact design revision with edit, reject and approve actions. Show the roster separately, including model defaults, grants, omitted fallback coverage and exact shared goal. Distinguish recommending a team, explicit selection, requesting a plan and approving the run plan. Surface the quota implications before each provider call. Reuse the existing run views and agent cards for linked runs. Preserve historical thread entries and focus. Test two windows, changed presets, concurrent starts, cancellation, lost receipts, rejected sign-in, offline provider doubles, project replacement, VoiceOver and keyboard navigation.
+
+## K1 · Consent-gated project reading
+
+Chat and `design_propose` may ask Core for list, search or file-range outcomes
+once the person enables `v1.project_read` for that project identity. Reading is
+off by default. **File contents go to the chosen CLI's provider.** The setting
+is a human/client action; conversation text, project instructions and Lead replies
+cannot grant consent or approve designs, plans or execution. Team recommendation
+turns never use the reader. Provider filesystem sandbox and arguments are unchanged.
+
+See [the K1 IPC contract](IPC.md#k1--project-reads-in-discovery) for requests,
+limits, reasons, audit fields and replay rules. A message has at most three read
+rounds and four CLI calls. Each call retains its own 180-second timeout, so four
+calls can take up to 720 seconds plus Core work. Existing capacity, cancellation,
+stop refusal and restart interruption cover the whole message. No discovery usage
+or cost records are introduced.
+
+Outcomes are JSON-encoded untrusted data. The 48 KiB budget counts file text,
+names, search lines and JSON encoding. Files over 1 MiB are refused; smaller files
+are screened in full even when only a range is requested. Listing/search are
+bounded in traversal as well as output and report truncation. Git failures refuse
+reads, including linked worktrees and project subfolders. Global ignore files
+are deliberately not read; only project/repository ignore rules apply.
+
+The optional step `reads` array is durable before any text is sent to a later CLI
+call. It remains available during pending work and after failure, cancellation or
+restart. List records contain `path` (the requested folder), `operation:"list"`,
+`bytes:0` and `outcome_bytes` (the serialized outcome byte count), with no entry
+counts or returned names. Other read records contain file metadata, screened
+search terms and digests, never file text or search excerpts. Replies remain
+durable private conversation and may quote source; transient read outcomes are not reused in later messages. Disabling reads
+scrubs earlier-round outcomes from every later prompt of that turn. A fresh
+message reads current files again if consent is still enabled. Offline doubles
+test Core boundaries, not a real provider's response to prompt injection.

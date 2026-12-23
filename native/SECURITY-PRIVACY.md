@@ -67,3 +67,48 @@ It used no real CLI, account or customer data.
 Use the [filtered support report](SUPPORT.md) for incident triage. The [candidate report](evidence/p16/candidate.json) and [restore report](evidence/p16/restore.json) provide build evidence. Review each report before sending. They contain version identifiers, digests, aggregate counts, gate outcomes and synthetic check results. Keep all raw files local, especially `private/*.sqlite3`, provider config, compiled executables, sockets, histories, stderr, environment dumps and absolute paths.
 
 For an incident, record the build hash, failing check name, affected lifecycle stage and whether a restart was requested. Preserve the original state before troubleshooting. Do not paste conversation text, customer source or token values into the issue. Reproduce with a minimal disposable project and share only the filtered result.
+
+## K1 · Discovery project-read boundary
+
+Reading is off until a person/client explicitly enables it for the canonical
+project path and filesystem identity. **File contents go to the chosen CLI's
+provider. The credential check is a pattern list, not a guarantee that all
+secrets are detected.** Consent text must state both facts. A replaced directory
+cannot inherit consent; replay of an old allow receipt cannot undo revocation.
+Neither chat, project text nor model output can change consent or approve a run.
+
+Core alone reads project files. The provider sandbox and CLI arguments gain no
+filesystem access. Chat/design can request only bounded reads or their existing
+reply/question/design output; team turns cannot read. All outcomes are serialized
+JSON marked as untrusted data, not instructions, grants or approval. Path rules,
+no-follow opens, regular-file/hard-link checks and full-file credential screening
+precede range disclosure. Directory enumeration uses a no-follow opened descriptor
+to resist a path-to-link replacement. A credential-bearing file supplies no search
+lines. Exact safe manifest basenames are admitted through the same screening.
+
+Consent and root identity are rechecked for each read. Revocation strips all
+retained source outcomes before later provider calls and stays effective for the
+rest of that turn. Already transmitted contents cannot be recalled. Durable
+metadata is committed before the CLI call carrying text; failed audit writes
+prevent transmission. Pending/cancelled/failed/interrupted steps retain metadata
+without changing the meaning of step output. List audit fields are `path` (the
+requested folder), `operation:"list"`, `bytes:0` and `outcome_bytes` (the serialized
+outcome byte count); entry counts and returned names are not stored. Search terms
+are screened before storage. Read source and search excerpts are transient;
+generated replies may quote them and remain durable private conversation.
+
+[IPC](IPC.md#k1--project-reads-in-discovery) documents output/work bounds, including
+1 MiB whole-file screening, 48 KiB serialized outcomes, bounded scans and Git
+subprocess limits. Git inventory fails closed for repositories, linked worktrees
+and project subfolders. Global ignore files are not read, so a globally ignored
+file may be disclosed if project rules allow it. Keep sensitive files excluded
+in the project and leave consent off when disclosure is inappropriate.
+
+No read paths, search terms or source text are added to service logs, unrelated
+method errors, diagnostics or usage/cost records. The diagnostics script was read
+without modification: it projects an allowlisted health summary and does not
+query discovery/audit content. The SQLite journal, WAL and backups remain private
+plaintext; audit metadata is also private. No real provider retention, billing or
+prompt-injection behavior is qualified by offline doubles. Filesystem stalls are
+outside cooperative scan deadlines; cancellation is checked between bounded work
+units. The 180-second timeout is per CLI call, at most four calls per message.

@@ -28,7 +28,7 @@ struct FileStat {
     deletions: usize,
 }
 
-pub(super) fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn git(root: &Path, args: &[&str], cancel: &AtomicBool) -> Result<String> {
     git_input(root, args, cancel, "")
 }
 

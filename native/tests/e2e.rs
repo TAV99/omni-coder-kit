@@ -786,3 +786,6 @@ mod cli_catalog;
 
 #[path = "e2e/control_lanes.rs"]
 mod control_lanes;
+
+#[path = "e2e/project_read.rs"]
+mod project_read;

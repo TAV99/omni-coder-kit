@@ -17,6 +17,7 @@ mod wave;
 pub(crate) use wave::Wave;
 mod worktree;
 pub(crate) use worktree::FAILURE as WORKSPACE_FAILURE;
+pub(crate) use worktree::git as read_project_git;
 mod schedule;
 pub(crate) use schedule::Policy;
 mod steering;
