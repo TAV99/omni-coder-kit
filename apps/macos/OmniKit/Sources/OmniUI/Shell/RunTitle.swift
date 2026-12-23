@@ -8,13 +8,18 @@ public enum RunTitle {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         let clause = trimmed.split(whereSeparator: { ",.;:—".contains($0) }).first.map(String.init) ?? trimmed
         let candidate = clause.trimmingCharacters(in: .whitespaces)
-        guard candidate.count > limit else { return candidate.isEmpty ? trimmed : candidate }
+        return cut(candidate.isEmpty ? trimmed : candidate, limit: limit)
+    }
+
+    /// The whole text, at most `limit` characters, cut at a word.
+    static func cut(_ text: String, limit: Int) -> String {
+        guard text.count > limit else { return text }
         var result = ""
-        for word in candidate.split(separator: " ") {
+        for word in text.split(separator: " ") {
             let next = result.isEmpty ? String(word) : result + " " + word
             if next.count > limit - 1 { break }
             result = next
         }
-        return (result.isEmpty ? String(candidate.prefix(limit - 1)) : result) + "…"
+        return (result.isEmpty ? String(text.prefix(limit - 1)) : result) + "…"
     }
 }

@@ -1,5 +1,59 @@
 # OmniKit desktop handoff · 2026-12-23
 
+## Live replies in chat, K3 step 1 · 2026-12-23
+
+Step 1 of [K3](../../native/plans/core/K3-live-direct-chat.md). Core ([K3a](../../native/plans/core/K3A-live-replies.md)) was implemented by Codex and reviewed and tested here. The desktop part is in `LiveReply.swift`, `DiscoverySession.swift`, `LiveReplyView.swift` and `ScrollFollow.swift`.
+
+**What the person sees**
+- **Reply:** the text grows in the conversation while Claude or AGY writes it. Codex sends no partial text, so its reply still appears whole.
+- **Reasoning summary:** open while the CLI thinks, folded to "Đã suy nghĩ 7 giây" once the reply starts. Claude and Codex send one; AGY does not. It lives in memory and is gone when the conversation closes.
+- **Scrolling:** the end stays in view while text arrives. Scrolling up stops that, and returning to the end starts it again.
+- **Failures:** the reason in words and the provider's error number, with "Gửi lại" and, where it helps, "Kiểm tra CLI và model…".
+- **Older Core:** without `discovery_preview_capabilities` the app shows the spinner as before.
+
+**How it works:** the app reads `v1.discovery_preview` every 100 ms while a turn is pending, and the saved turn once a second. The saved turn is the only record.
+
+**Limits**
+- Core holds back the last 64 characters until the reply is complete, so a password split across two pieces is never shown. A short reply therefore appears at once at its end.
+- A turn still ends only when the CLI process exits, some time after its last word.
+- Replies are shown as plain text: `**bold**` and code fences keep their marks. This was so before.
+
+**Verification**
+- Core, outside the agent sandbox: 343 unit, 205 e2e, 50 lifecycle and 7 live-reply tests pass, with fmt and clippy clean. The unit and lifecycle suites need the machine to themselves: 13 of their timing tests failed while three suites ran at once, and passed alone.
+- Review found that the first version stopped the text at common words such as "nghĩ", "ghi" and "Claude", and at the first colon. `k3a_01_ordinary_prose_keeps_streaming` now covers this, and every credential form Core refuses is still held.
+- Desktop: 286 + 26 + 208 tests pass, built with warnings as errors. The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 112 tests, three of them new for live replies.
+- On screen, in the Release app at 1024 × 772 in dark mode, with a slow scripted CLI: waiting, reasoning, partial reply, finished reply, cancel, failure 529 and "Gửi lại".
+- Scrolling: the first version followed on screen only in part, and a test with a real scroll view then showed it losing the end. The final version passes that test (follow, leave alone when scrolled up, follow again). **It has not been seen on screen**, because the Mac was locked.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+
+**Not covered:** the final scrolling on screen, real CLIs, which need the owner's approval, and light mode on screen (seen only in off-screen pictures).
+
+**Before a push to `main`:** this changes `native/src`, so the beta build fails until the P16 pins rotate to the new Core.
+
+## Sidebar motion and conversation names · 2026-12-23
+
+Owner feedback on beta `325fce9`. No Core change.
+
+- **Extra icon at the right:** macOS clipped its own sidebar button while the sidebar slid in and showed the overflow arrow for about 135 ms, which pushed the two right-hand buttons 44 pt aside and back. An empty `NavigationSplitView` does the same. The window now removes that button and puts its own beside the title.
+- **Column width:** the chat column takes its width from the window, with room for the sidebar whether that is open or not. Text keeps its line breaks while the sidebar slides. `Metrics.chatColumn` and `Metrics.scrollBar` hold the rule.
+- **Window size:** the minimum size now has an open maximum, so the animation does not measure the whole window for each frame. The 1024 pt minimum still holds.
+- **Name:** the window title shows a conversation's whole name. It used to stop at the first comma, so "chào, bạn là model nào ?" read "chào".
+
+Measured in a debug test window with a 12-message conversation, median of six moves:
+
+| 1024 pt window | Before | After |
+| --- | --- | --- |
+| Frames with the extra icon, opening | 9 | 0 |
+| Longest main-thread stall, closing / opening | 31 / 32 ms | 17 / 21 ms |
+| Main-thread work, closing / opening | 198 / 270 ms | 154 / 214 ms |
+
+Opening at 1024 pt still has about 16 updates over 8 ms, so a 120 Hz display does not reach its full rate there. An empty window has a first stall of about 25 ms.
+
+- `swift test`: 277 + 26 + 199 tests pass, built with warnings as errors.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- The Release build was opened on sample data at 1024 × 772 in dark mode: the right-hand buttons keep their place with the sidebar open and closed. Light mode was not checked on screen.
+- In an inactive window the scrolled text shows more strongly behind the title than in an active one. Whether that predates this change was not checked.
+
 ## Calling the person back, U2 · 2026-12-23
 
 Step U2 of [the plan](../../native/plans/NEXT.md): a notification and a Dock badge when a run needs a decision or ends. SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`. The code is in `OmniUI/Calls/`.

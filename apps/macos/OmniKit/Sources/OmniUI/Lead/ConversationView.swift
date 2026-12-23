@@ -13,6 +13,7 @@ struct ConversationView: View {
     var links = CardLinks()
     /// B2: opens an agent in the Subagents pane. Nil keeps the full cards in the thread.
     var openAgent: ((String) -> Void)? = nil
+    @Environment(\.chatColumnWidth) private var column
     @State private var loadingOlder = false
     @State private var showsMoment = true
     /// Visible height of the thread, so a short thread can sit on the composer by its own layout.
@@ -40,7 +41,7 @@ struct ConversationView: View {
                             openDetails: showTasks, reveal: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } },
                             showsMoment: $showsMoment)
                 }
-                .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: column - Metrics.scrollBar, alignment: .leading)
                 .padding(.horizontal, Metrics.contentPadding)
                 .padding(.vertical, Metrics.xl)
                 .frame(maxWidth: .infinity)
@@ -239,6 +240,7 @@ struct GateBanner: View {
 struct ChatComposer: View {
     let model: AppModel
     let thread: ChatThread
+    @Environment(\.chatColumnWidth) private var column
     @State private var text = ""
     @State private var sending = false
     @FocusState private var isFocused: Bool
@@ -291,7 +293,7 @@ struct ChatComposer: View {
                 .font(.caption)
                 .foregroundStyle(Palette.secondaryText)
         }
-        .frame(maxWidth: Metrics.contentMaxWidth)
+        .frame(maxWidth: column)
         .padding(.horizontal, Metrics.contentPadding)
         .padding(.top, Metrics.sm)
         .padding(.bottom, Metrics.lg)

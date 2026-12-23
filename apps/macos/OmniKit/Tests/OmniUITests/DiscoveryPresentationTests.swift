@@ -1,5 +1,5 @@
 import Foundation
-import OmniCore
+@testable import OmniCore
 import Testing
 @testable import OmniUI
 
@@ -70,5 +70,38 @@ import Testing
         #expect(answers[0].other == "Passkey" && answers[0].selected == [])
         // Declared choice order preserved.
         #expect(answers[1].selected == ["mac", "ios"])
+    }
+
+    @Test func aFailedTurnNamesTheCauseAndTheNextStep() throws {
+        func entry(_ output: String) throws -> CoreIPC.DiscoveryEntry {
+            try RPC.decoder().decode(CoreIPC.DiscoveryEntry.self, from: Data(
+                #"{"version":1,"op":"send","input":{"text":"hi"},"output":\#(output),"state":"failed","at":1,"run_id":null}"#.utf8))
+        }
+        let denied = LiveText.failure(try entry(#"{"reason":"access_denied","exit":{"code":1,"api_status":403}}"#), lead: "Claude Code")
+        #expect(denied.contains("Claude Code") && denied.contains("Mã lỗi 403") && !denied.contains("thoát"))
+        let crashed = LiveText.failure(try entry(#"{"reason":"provider_error","exit":{"code":2,"api_status":null}}"#), lead: "Claude Code")
+        #expect(crashed.contains("CLI thoát với mã 2"))
+        #expect(!LiveText.failure(try entry(#"{"reason":"timeout"}"#), lead: "AGY").contains("mã"))
+        #expect(LiveText.needsCLICheck("access_denied") && !LiveText.needsCLICheck("overloaded") && !LiveText.needsCLICheck(nil))
+    }
+
+    @Test func thinkingTimeReadsNaturally() {
+        #expect(LiveText.thought(6) == "Đã suy nghĩ 6 giây")
+        #expect(LiveText.thought(75) == "Đã suy nghĩ 1 phút 15 giây")
+    }
+
+    /// Something on screen always says that work goes on, also while Core holds back the first characters.
+    @Test func aRunningTurnNeverLooksIdle() throws {
+        func status(_ state: String, text: String = "", thinking: String = "") throws -> String? {
+            let json = try JSONSerialization.data(withJSONObject: ["thread": 1, "version": 1, "generation": 1, "revision": 1,
+                                                                   "state": state, "text": text, "thinking": thinking])
+            var live = LiveTurn(thread: 1, version: 1)
+            live.apply(try RPC.decoder().decode(CoreIPC.DiscoveryPreview.self, from: json))
+            return LiveText.status(live)
+        }
+        #expect(try status("answering", thinking: "Xem") == "Đang trả lời…")
+        #expect(try status("answering", text: "Xin") == nil)
+        #expect(try status("thinking", thinking: "Xem") == nil)
+        #expect(LiveText.status(nil) == "Đang trả lời…")
     }
 }

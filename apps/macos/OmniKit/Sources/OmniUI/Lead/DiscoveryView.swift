@@ -13,9 +13,12 @@ struct DiscoveryView: View {
     var openSettings: (SettingsPage) -> Void = { _ in }
     var links = CardLinks()
     var openAgent: ((String) -> Void)?
+    @Environment(\.chatColumnWidth) private var column
     @State private var showsMoment = true
     @State private var isOpeningRun = false
     @State private var visibleHeight: CGFloat = 0
+    @State private var follow = ScrollFollow()
+    @State private var position = ScrollPosition()
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
 
@@ -242,7 +245,7 @@ struct DiscoveryView: View {
                     }
                     Color.clear.frame(height: 0).id(Self.end)
                 }
-                .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
+                .frame(maxWidth: column - Metrics.scrollBar, alignment: .leading)
                 .padding(.horizontal, Metrics.contentPadding)
                 .padding(.vertical, Metrics.xl)
                 .frame(maxWidth: .infinity)
@@ -251,12 +254,14 @@ struct DiscoveryView: View {
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
+            .followsEnd($follow, position: $position, isLive: session.isPending && !session.isHandingOver)
             .onChange(of: session.talk.last?.version) { _, last in
+                follow.restart()
                 // The steps of a hand-over are written above its card. The card and its button stay in view.
                 if session.isHandingOver {
                     proxy.scrollTo(cardID(snapshot), anchor: .bottom)
-                } else if let last {
-                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                } else if last != nil {
+                    withAnimation { position.scrollTo(edge: .bottom) }
                 }
             }
             .onChange(of: session.isHandingOver) { _, isRunning in
@@ -292,7 +297,10 @@ struct DiscoveryView: View {
                 previousQuestions: questionsBefore(entry.version),
                 isLatestActiveQuestions: entry.version == snapshot.version && session.activeQuestions != nil,
                 designOnCard: snapshot.runId == nil ? snapshot.design?.digest : nil,
-                handedTo: row.team
+                handedTo: row.team,
+                session: session,
+                resend: resend(entry),
+                checkCLI: { openSettings(.cli) }
             )
             // Only the newest run continues here. An earlier one keeps its page.
             if isEarlierRun, entry.op == "design_start_plan", let earlier = entry.runId {
@@ -318,6 +326,13 @@ struct DiscoveryView: View {
         }
     }
 
+    /// Only the newest message can be sent again: an older one would answer out of order.
+    private func resend(_ entry: CoreIPC.DiscoveryEntry) -> (() -> Void)? {
+        guard entry.state == "failed", entry.version == session.talk.last?.version, let text = entry.inputText,
+              canSendCommands, session.canSendText else { return nil }
+        return { Task { _ = await session.sendText(text) } }
+    }
+
     private static let end = "conversation-end"
 
     private func cardID(_ snapshot: CoreIPC.DiscoverySnapshot) -> String { "handover-\(snapshot.thread)" }
@@ -337,10 +352,29 @@ struct DiscoveryEntryRow: View {
     var designOnCard: String?
     /// The team and workers of a finished hand-over.
     var handedTo: String?
+    var session: DiscoverySession?
+    var resend: (() -> Void)?
+    var checkCLI: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
             step
+            // Rows with their own buttons stay outside the combined text too.
+            // The composer bar owns "Hủy lượt": it stays on screen while this row can scroll away.
+            if entry.isPending, let session {
+                LiveReplyView(session: session, leadName: leadName)
+            } else if entry.state == "failed" {
+                FailedTurnView(entry: entry, leadName: leadName, resend: resend, checkCLI: checkCLI)
+            } else if entry.state == "done", let reply = entry.reply {
+                Text(leadName)
+                    .font(.callout)
+                    .foregroundStyle(Palette.secondaryText)
+                if let thought = session?.thoughts[entry.version] { FinishedThoughtRow(thought: thought) }
+                Text(reply).textSelection(.enabled)
+                if let asked = entry.questions, !asked.isEmpty, !isLatestActiveQuestions {
+                    ForEach(asked) { QuestionSummary(question: $0) }
+                }
+            }
             // Outside the combined text, so its button still answers on its own.
             ProjectReadsRow(reads: entry.projectReads, isPending: entry.isPending)
         }
@@ -366,25 +400,7 @@ struct DiscoveryEntryRow: View {
                     .foregroundStyle(Tone.evidence.text)
             }
 
-            // The composer bar owns "Hủy lượt": it stays on screen while this row can scroll away.
-            if entry.isPending {
-                HStack(spacing: Metrics.md) {
-                    ProgressView().controlSize(.small)
-                    Text("\(leadName) đang trả lời…")
-                        .font(.callout)
-                        .foregroundStyle(Palette.secondaryText)
-                }
-            } else if entry.state == "done", let reply = entry.reply {
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Text(leadName)
-                        .font(.callout)
-                        .foregroundStyle(Palette.secondaryText)
-                    Text(reply).textSelection(.enabled)
-                    if let asked = entry.questions, !asked.isEmpty, !isLatestActiveQuestions {
-                        ForEach(asked) { QuestionSummary(question: $0) }
-                    }
-                }
-            } else if entry.state == "done", let design = entry.designOutput {
+            if entry.state == "done", let design = entry.designOutput {
                 if design.digest == designOnCard {
                     Text("Bản hiện tại nằm ở thẻ bên dưới.")
                         .font(.callout)
@@ -398,11 +414,7 @@ struct DiscoveryEntryRow: View {
             } else if entry.state == "done", entry.selectedWorkers == nil, let assembly = entry.assemblyOutput {
                 // Workers the person picked need no reason.
                 Text(assembly.reason).font(.callout).textSelection(.enabled)
-            } else if entry.state == "failed" {
-                Label(DiscoveryText.failure(entry.failureReason), systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(Tone.error.text)
-                } else if entry.state == "interrupted" {
+            } else if entry.state == "interrupted" {
                 Text("Lượt này bị ngắt khi Core dừng và không tự chạy lại. Bạn có thể gửi lại một lượt mới khi sẵn sàng.")
                     .font(.callout)
                     .foregroundStyle(Tone.attention.text)

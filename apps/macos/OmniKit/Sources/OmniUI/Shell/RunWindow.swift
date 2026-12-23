@@ -16,6 +16,7 @@ public struct RunWindow: View {
     @State private var showsInspector = true
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var isCompact = false
+    @State private var chatColumn = Metrics.contentMaxWidth
     @State private var hostWindow: NSWindow?
     @State private var searchText = ""
     @State private var selectedTaskID: String?
@@ -101,8 +102,12 @@ public struct RunWindow: View {
             SidebarView(model: model, projectName: workspace?.projectName ?? projectName, workspace: workspace, selection: $selection,
                         openSettings: { openSettings($0) })
                 .navigationSplitViewColumnWidth(min: 200, ideal: Metrics.sidebarWidth, max: 300)
+                // macOS clips its own button while the sidebar slides in, and shows the overflow arrow at the
+                // far right for a moment, which pushes the buttons there aside. `sidebarButton` stands in for it.
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             detail
+                .toolbar { ToolbarItem(placement: .navigation) { sidebarButton } }
                 .inspector(isPresented: $showsInspector) {
                     inspector
                         .inspectorColumnWidth(min: 300, ideal: showsDiff ? Metrics.diffInspectorWidth : Metrics.inspectorWidth, max: 440)
@@ -147,7 +152,10 @@ public struct RunWindow: View {
         } message: {
             Text("Core dừng các lượt đang chạy. Kết quả dở dang không được giữ làm ứng viên. Bạn có thể chạy lại run sau.")
         }
-        .frame(minWidth: 1024, minHeight: 720)
+        // Without a maximum, every frame of the sidebar animation measures the whole window again.
+        .frame(minWidth: 1024, maxWidth: .infinity, minHeight: 720, maxHeight: .infinity)
+        .environment(\.chatColumnWidth, chatColumn)
+        .onGeometryChange(for: CGFloat.self, of: { Metrics.chatColumn(window: $0.size.width) }) { chatColumn = $0 }
         .background(WindowBridge { window in
             hostWindow = window
             SidebarCollapseFix.apply(to: window)
@@ -206,7 +214,7 @@ public struct RunWindow: View {
     private var title: String {
         switch selection {
         case .newChat: "Cuộc trò chuyện mới"
-        case .thread: workspace?.discovery?.snapshot?.title.map { RunTitle.short($0, limit: 48) } ?? "Trò chuyện"
+        case .thread: workspace?.discovery?.snapshot?.title.map { RunTitle.cut($0, limit: 48) } ?? "Trò chuyện"
         case .team: "Đội & preset"
         case .extensions: "Skills, MCP & plugin"
         case .providers: "Nhà cung cấp"
@@ -302,6 +310,14 @@ public struct RunWindow: View {
             showsInspector.toggle()
         })
         return items
+    }
+
+    private var sidebarButton: some View {
+        let isHidden = columns == .detailOnly
+        return Button(isHidden ? "Hiện thanh bên" : "Ẩn thanh bên", systemImage: "sidebar.leading") {
+            withAnimation { columns = isHidden ? .all : .detailOnly }
+        }
+        .help(isHidden ? "Hiện thanh bên" : "Ẩn thanh bên")
     }
 
     /// The run shown inside the open conversation.

@@ -129,6 +129,10 @@ extension CoreIPC {
         /// Safe failure reason code (`quota`, `auth_required`, `invalid_proposal`, etc.).
         public var failureReason: String? { output?["reason"]?.string }
 
+        /// K3a: the numeric API status the CLI reported, and how its process ended. Never provider text.
+        public var failureStatus: Int? { output?["exit"]?["api_status"]?.int }
+        public var failureExitCode: Int? { output?["exit"]?["code"]?.int }
+
         private static func decode<T: Decodable>(_ value: JSONValue?) -> T? {
             guard let value, value != .null,
                   let data = try? JSONEncoder().encode(value) else { return nil }
@@ -412,6 +416,9 @@ public enum DiscoveryText {
         case "model_unavailable": "Model đã chọn không khả dụng với CLI này."
         case "incomplete": "Phản hồi từ CLI bị dở dang."
         case "refused": "CLI từ chối xử lý yêu cầu này."
+        case "access_denied": "Nhà cung cấp từ chối quyền truy cập."
+        case "overloaded": "Nhà cung cấp đang quá tải hoặc gặp sự cố."
+        case "request_rejected": "Nhà cung cấp không nhận yêu cầu này."
         case "provider_error": "CLI gặp lỗi khi xử lý lượt này."
         case let other?: "Lượt Lead thất bại (\(other))."
         case nil: "Lượt Lead thất bại."

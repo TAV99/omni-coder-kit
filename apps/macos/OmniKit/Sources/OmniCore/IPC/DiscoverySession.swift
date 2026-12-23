@@ -121,6 +121,10 @@ public final class DiscoverySession {
     public private(set) var isLoadingTimeline = false
     /// K1: whether the Lead may read this project. Nil until Core answers, or when it cannot.
     public private(set) var projectRead: CoreIPC.ProjectReadSetting?
+    /// K3a: what the pending turn has written so far. Nil without one, or when Core cannot tell.
+    public private(set) var live: LiveTurn?
+    /// Reasoning of finished turns of the open conversation, by version. Gone when it closes.
+    public private(set) var thoughts: [Int64: LiveTurn.Thought] = [:]
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -128,6 +132,9 @@ public final class DiscoverySession {
     @ObservationIgnored private var savedDrafts: [Int64?: SavedDraft] = [:]
     @ObservationIgnored private var activeQuestionsSignature: [CoreIPC.Question]?
     @ObservationIgnored private let pollInterval: Duration
+    @ObservationIgnored private let previewInterval: Duration = .milliseconds(100)
+    /// The saved turn is still read this often while its preview is followed, for the files Core read.
+    @ObservationIgnored private let savedReadInterval: Duration = .seconds(1)
 
     public init(client: RustCoreClient, project: String, pollInterval: Duration = .milliseconds(200)) {
         self.client = client
@@ -247,6 +254,8 @@ public final class DiscoverySession {
         timeline = nil
         isLoadingTimeline = false
         projectRead = nil
+        live = nil
+        thoughts = [:]
         isOpening = false
         isSending = false
         isCancelling = false
@@ -457,6 +466,8 @@ public final class DiscoverySession {
         entries = []
         nextBefore = nil
         lastReadVersion = 0
+        live = nil
+        thoughts = [:]
         let restoredDraft = savedDrafts[id] ?? SavedDraft()
         draft = restoredDraft.text
         questionDraft = restoredDraft.questionDraft
@@ -1013,6 +1024,7 @@ public final class DiscoverySession {
         let started = generation
         let expectedProject = project
         isCancelling = true
+        live = nil
         defer { if started == generation { isCancelling = false } }
         do {
             _ = try await client.discoveryCancel(thread: id, version: snapshot.version)
@@ -1042,17 +1054,32 @@ public final class DiscoverySession {
         let started = generation
         let expectedProject = project
         let expectedThread = threadID
-        let interval = pollInterval
+        let interval = client.supportsDiscoveryPreview ? previewInterval : pollInterval
         pollTask = Task { [weak self] in
+            var lastSaved = ContinuousClock.now
             while !Task.isCancelled {
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
-                guard self.generation == started, self.project == expectedProject,
-                      self.threadID == expectedThread else { return }
+                let isCurrent = { self.generation == started && self.project == expectedProject && self.threadID == expectedThread }
+                guard isCurrent() else { return }
+                if await self.followLive(while: isCurrent), ContinuousClock.now - lastSaved < self.savedReadInterval { continue }
+                guard !Task.isCancelled, isCurrent() else { return }
+                lastSaved = ContinuousClock.now
                 let latest = await self.refresh()
                 if latest?.pending == false { return }
             }
         }
+    }
+
+    /// Reads the pending turn's preview. False when there is nothing to follow, so the saved turn is read instead.
+    private func followLive(while isCurrent: () -> Bool) async -> Bool {
+        guard client.supportsDiscoveryPreview, !isCancelling, let snapshot, snapshot.pending else { return false }
+        guard let read = try? await client.discoveryPreview(thread: snapshot.thread, version: snapshot.version),
+              isCurrent(), !isCancelling, self.snapshot?.pending == true, self.snapshot?.version == snapshot.version else { return false }
+        var turn = live.flatMap { $0.version == snapshot.version ? $0 : nil } ?? LiveTurn(thread: snapshot.thread, version: snapshot.version)
+        // Unchanged reads redraw nothing.
+        if turn.apply(read) { live = turn }
+        return true
     }
 
     public func stopPolling() {
@@ -1252,6 +1279,11 @@ public final class DiscoverySession {
             startPolling()
         } else {
             stopPolling()
+            // Only a saved reply keeps its reasoning. A failed or cancelled turn leaves nothing partial behind.
+            if let live, let thought = live.thought, entries.contains(where: { $0.version == live.version && $0.state == "done" }) {
+                thoughts[live.version] = thought
+            }
+            live = nil
             if wasPending {
                 focusRecoveryToken += 1
             }

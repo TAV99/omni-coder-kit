@@ -53,6 +53,7 @@ struct DiscoveryComposer<Setup: View>: View {
     var isRunOver = false
     /// What the next conversation will use, shown in the box until one is open.
     @ViewBuilder var setup: Setup
+    @Environment(\.chatColumnWidth) private var column
     @FocusState private var isFocused: Bool
     @State private var selection: TextSelection?
     /// The tester reopened the box while the thread has no use for it.
@@ -94,7 +95,7 @@ struct DiscoveryComposer<Setup: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: Metrics.contentMaxWidth)
+        .frame(maxWidth: column)
         .padding(.horizontal, Metrics.contentPadding)
         .padding(.top, Metrics.sm)
         .padding(.bottom, Metrics.lg)
