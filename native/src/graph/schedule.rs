@@ -34,6 +34,30 @@ pub(crate) struct Policy {
         deserialize_with = "crate::run_budget::Limits::present"
     )]
     pub(crate) run_budget: Option<crate::run_budget::Limits>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "Autonomy::present"
+    )]
+    pub(crate) autonomy: Option<Autonomy>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Autonomy {
+    Strict,
+    Balanced,
+    TrustedLocal,
+}
+impl Autonomy {
+    fn present<'de, D: serde::Deserializer<'de>>(
+        d: D,
+    ) -> std::result::Result<Option<Self>, D::Error> {
+        Self::deserialize(d).map(Some)
+    }
+    pub(crate) fn corrects(self) -> bool {
+        self != Self::Strict
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -82,6 +106,7 @@ impl Policy {
         policy.worker_artifacts = true;
         policy.worker_tools = Some(pins.bind(team, policy.worker_tools)?);
         policy.validate()?;
+        policy.validate_result()?;
         Ok(policy)
     }
 
@@ -130,6 +155,27 @@ impl Policy {
 
     pub(super) fn isolated(&self) -> bool {
         self.workspace == Workspace::Isolated
+    }
+
+    pub(crate) fn validate_request(&self, fresh: bool) -> Result<()> {
+        if fresh && self.autonomy.is_some() {
+            let mut expanded = self.clone();
+            expanded.workspace = Workspace::Isolated;
+            expanded.worker_context = WorkerContext::Task;
+            // fresh supplies the pinned tool policy before enabling artifacts.
+            expanded.worker_artifacts = false;
+            expanded.validate()
+        } else {
+            self.validate()
+        }
+    }
+
+    pub(crate) fn validate_result(&self) -> Result<()> {
+        ensure!(
+            self.autonomy != Some(Autonomy::TrustedLocal) || self.isolated(),
+            "trusted_local requires isolated workspaces"
+        );
+        Ok(())
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -202,6 +248,7 @@ impl Graph {
     pub(crate) fn bind_policy(&mut self, team: &[Agent], policy: Option<&Policy>) -> Result<()> {
         self.schedule = if let Some(p) = policy {
             p.validate()?;
+            p.validate_result()?;
             Some(Schedule {
                 policy: p.clone(),
                 providers: team
@@ -286,5 +333,84 @@ impl Graph {
         selected.sort_by_key(|t| &t.id);
         *ready = selected;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod autonomy_tests {
+    use super::*;
+
+    #[test]
+    fn autonomy_01_legacy_policy_bytes_are_unchanged() {
+        let policy: Policy = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            serde_json::to_string(&policy).unwrap(),
+            r#"{"max_parallel":4,"provider_limits":{},"order":"critical_path","worker_context":"full"}"#
+        );
+    }
+
+    fn accepts(profile: &str) {
+        let value = json!({"autonomy":profile,"workspace":"isolated","worker_context":"task"});
+        let policy: Policy = serde_json::from_value(value).expect("known autonomy profile");
+        policy.validate().unwrap();
+        assert_eq!(serde_json::to_value(policy).unwrap()["autonomy"], profile);
+    }
+    #[test]
+    fn autonomy_01_accepts_strict() {
+        accepts("strict");
+    }
+    #[test]
+    fn autonomy_01_accepts_balanced() {
+        accepts("balanced");
+    }
+    #[test]
+    fn autonomy_01_accepts_trusted_local() {
+        accepts("trusted_local");
+    }
+    #[test]
+    fn autonomy_01_rejects_malformed_values() {
+        for value in [
+            Value::Null,
+            json!("unknown"),
+            json!(true),
+            json!({}),
+            json!([]),
+            json!(2),
+        ] {
+            assert!(serde_json::from_value::<Policy>(json!({"autonomy":value})).is_err());
+        }
+    }
+
+    #[test]
+    fn autonomy_02_request_validation_defers_fields_that_fresh_expands() {
+        let policy: Policy =
+            serde_json::from_value(json!({"autonomy":"trusted_local","workspace":"isolated"}))
+                .unwrap();
+        policy.validate_request(true).unwrap();
+        assert!(policy.validate_request(false).is_err());
+        let policy: Policy = serde_json::from_value(json!({"autonomy":"trusted_local"})).unwrap();
+        policy.validate_request(true).unwrap();
+        assert!(
+            policy
+                .validate_result()
+                .unwrap_err()
+                .to_string()
+                .contains("trusted_local requires isolated workspaces")
+        );
+    }
+    #[test]
+    fn autonomy_02_trusted_requires_resulting_isolated_policy() {
+        for workspace in ["snapshot", "git_worktree"] {
+            let policy: Policy =
+                serde_json::from_value(json!({"autonomy":"trusted_local","workspace":workspace}))
+                    .expect("profile must deserialize before semantic validation");
+            assert!(
+                policy
+                    .validate_result()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("trusted_local requires isolated workspaces")
+            );
+        }
     }
 }

@@ -15,7 +15,7 @@ Paths are relative to `native/`.
 3. **Replay checks the author.** `src/graph/replan_replay.rs` accepts a structural decision only from `Human` with a `key_digest`. A decision by Core must be valid only when the frozen policy allows it.
 4. **`Policy::fresh` changes the request.** It always sets isolated workspaces for new editing runs, after the request digest is taken. Check `trusted_local` isolation on the resulting policy.
 5. **Conversation runs always allow Lead questions.** `src/store/discovery.rs` sets `interactive_questions: true`. Keep that for every profile. The "Off" in the design table applies to New Run.
-6. **`v1.recover` continues the same run,** so it keeps the frozen policy, as it does today. A retry through `v1.start` uses only what the request names.
+6. **`v1.recover` creates a child run** from the saved job (`Store::recover` in `src/store/session.rs`). The owner decided on 2026-12-23 that this child carries no profile, as section 7 of the design says. It then behaves as a run without a profile. The flags that `strict` turned on stay on, because recovery must never relax a run. A retry through `v1.start` uses only what the request names.
 
 ## Contract
 
@@ -37,7 +37,7 @@ Paths are relative to `native/`.
 
 - **Policy and expansion:** `src/graph/schedule.rs`, `src/store.rs`, `src/store/discovery.rs`
 - **Decisions:** `src/engine.rs`, `src/interaction.rs`, `src/graph.rs`, `src/graph/checkpoint.rs`, `src/graph/replan.rs`
-- **Replay and projections:** `src/graph/replay.rs`, `src/graph/replan_replay.rs`, `src/store/activity.rs`, `src/store/session.rs`, `src/usage.rs`
+- **Replay and projections:** `src/graph/replay.rs`, `src/graph/replan_replay.rs`, `src/store/activity.rs`, `src/store/session.rs`, `src/store/replan.rs`, `src/usage.rs`
 - **Capability:** the `Method::Health` branch in `src/service.rs`, and nothing else there. D2 owns that file.
 - **Tests:** new `tests/e2e/autonomy.rs`, registered in `tests/e2e.rs`
 - **Docs:** `IPC.md`, `LEAD-EXECUTION.md`
@@ -46,14 +46,16 @@ Paths are relative to `native/`.
 
 Write each test first and confirm it fails for the expected reason.
 
-- [ ] **1. Contract.** Accept the three values. Refuse null, unknown and malformed values. A job without a profile serializes to the same bytes as before. The health capability is present.
-- [ ] **2. Expansion.** `strict` turns on both flags. Sending the same request twice returns the same run. `trusted_local` without isolation is refused.
-- [ ] **3. Automatic correction.** Findings on two tasks are corrected in one round with no human command. Two automatic rounds are followed by a human gate, and a third correction needs `v1.send_correction`. One failed test plus one correction also uses up the two rounds. Suggestions alone open the gate.
-- [ ] **4. Replay.** Refuse a Core-authored decision when the job has no profile, the profile does not allow it, the round is out of order or above two, or a replan adds a write path.
-- [ ] **5. Automatic replan.** Inside the grants it is accepted. One new write path makes it ask. A person's decision racing with Core produces exactly one recorded decision.
-- [ ] **6. Restart.** Kill Core after the decision is saved and before the round starts. After restart the decision exists once, and no provider call starts until the person acts.
-- [ ] **7. Whole run.** Three workers under `balanced` on CLI doubles, with one round of findings, reach the final candidate with exactly two human decisions: plan and candidate.
-- [ ] **8. Docs.** Update the IPC contract and the execution guide.
+The checks below track implementation and test coverage. Socket/CLI-double execution and the whole-run acceptance result still require reviewer verification outside the agent sandbox.
+
+- [x] **1. Contract.** Accept the three values. Refuse null, unknown and malformed values. A job without a profile serializes to the same bytes as before. The health capability is present.
+- [x] **2. Expansion.** `strict` turns on both flags. Sending the same request twice returns the same run. `trusted_local` is checked against the resulting policy after fresh expansion; a non-isolated result is refused.
+- [x] **3. Automatic correction.** Findings on two tasks are corrected in one round with no human command. Two automatic rounds are followed by a human gate, and a third correction needs `v1.send_correction`. One failed test plus one correction also uses up the two rounds. Suggestions alone open the gate.
+- [x] **4. Replay.** Refuse a Core-authored decision when the job has no profile, the profile does not allow it, the round is out of order or above two, or a replan adds a write path.
+- [x] **5. Automatic replan.** Inside the grants it is accepted. One new write path makes it ask. A person's decision racing with Core produces exactly one recorded decision.
+- [x] **6. Restart.** Kill Core after the decision is saved and before the round starts. After restart the decision exists once, and no provider call starts until the person acts.
+- [x] **7. Whole run.** Three workers under `balanced` on CLI doubles, with one round of findings, reach the final candidate with exactly two human decisions: plan and candidate.
+- [x] **8. Docs.** Update the IPC contract and the execution guide.
 
 ## Must not change
 

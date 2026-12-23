@@ -898,3 +898,70 @@ Negotiate both `v1.mcp_inventory` and `v1.mcp_configure` before showing MCP sett
 Enabling anything, refresh, secret, authorize and limit require the Core-owned macOS confirmation. Secret, authorize and remove first disable the server and clear its grants. Every change rotates the pin, so a request with an old id or pin fails with "MCP configuration changed. Refresh Tools".
 
 During a run, a model asks for a call by returning only `{"mcp_request":{"server":"id","operation":"name","arguments":{}}}`. Core answers in the next prompt with `{"state":"ok","untrusted":"...","truncated":false}`, `{"state":"declined"}` or `{"state":"failed"}`. Requests over the limit, for another role or for an unknown tool end the turn with an error.
+
+## Autonomy profiles (B1a)
+
+Negotiate `v1.health.autonomy_capabilities` before sending a profile:
+
+```json
+{"version":1,"profiles":["strict","balanced","trusted_local"],"auto_correction_rounds":2,"assign_findings":true}
+```
+
+`execution_policy.autonomy` optionally names one of these three strings. Explicit
+null, unknown names and other JSON types are rejected. Omission retains existing
+behavior and serialization. The frozen value is included in the reviewed team
+assembly and digest, plan gate, stored Job and `v1.execution_report.execution_policy`.
+Chat, project files, worker output, steering and replan cannot change it.
+
+- `strict` raises `manual_recovery` and `interactive_questions` to true, including
+  explicit false values. Expansion follows the original request digest, preserving
+  request-key replay. Explicit true flags remain true with every profile.
+- `balanced` and `trusted_local` may correct all routable `must_fix` findings from
+  a NEEDS_FIX review without a human correction command.
+- `trusted_local` additionally permits an in-scope structural replan. Its resulting
+  policy must use isolated workspaces. New editing requests are checked after
+  `Policy::fresh` expands them; a request need not name isolation itself. Paths
+  that preserve the policy must already satisfy isolation. Profiles require live
+  interactive coordination after expansion; incompatible jobs are refused.
+
+Automatic review corrections and failed-test retries share two rounds. Suggestions
+alone, an unroutable mandatory finding, an exhausted retry allowance, or the next
+NEEDS_FIX after those rounds opens the human correction gate. One human correction
+is then allowed; a further failed test or NEEDS_FIX terminates the run. Strict and
+unprofiled jobs retain their existing limits. Profiles add no default run budget
+or quota wait limit. Each automatic review correction debits one `max_auto_retries`
+when a run budget is present; a human correction does not.
+
+At a human correction gate in a profiled run, the person may assign a finding
+whose `task_id` names no task in the current graph to any one existing task via
+`v1.send_correction`. Findings naming an existing task must still target that task.
+Core never chooses a target for an unassigned finding. The chosen task retains its
+frozen worker, files and grants; correction limits, budget and downstream
+invalidation are unchanged. `correction_requested.task_id` is the person's choice,
+and the existing human payload shape is preserved on replay. Runs without a
+profile retain their behavior and stored bytes.
+
+An automatic correction persists `correction_requested` with journal author `Core`
+and JSON fields `decided_by:"profile"`, `profile`, `round`, `version`, `task_ids` and
+`finding_ids` before dispatch. It creates no human correction gate. Profiled runs
+may record an internal `correction_proposed` event before arbitration; declined
+automation records the existing `awaiting_input` gate. Human correction payloads
+and unprofiled events retain their existing shape.
+
+An automatic `replan_applied` is authored by `Core`, carries `decided_by` and
+`profile`, and has no human `key_digest`. Workers, reviewer, frozen grants and
+per-path ownership stay unchanged; the graph write union can only shrink. A
+proposal requiring a new run or wider rights asks the person. Decision and new
+task declarations commit together. Core and human arbitration share service and
+Interaction locks; only one decision consumes a proposal. A human key never
+replays a Core decision. Paused/cancelling runs and earlier undelivered human
+commands block automation.
+
+Restart does not resume provider work automatically or repeat a saved decision.
+`v1.recover` creates a child without autonomy while retaining all other policy
+fields and explicit flags, including the flags raised by strict. A `v1.start`
+retry uses only the profile explicitly named in that new request.
+
+Every profile retains human design/team and plan approval, final candidate
+acceptance, each tool invocation, delivery/Git actions, paid API consent and
+credential/sign-in decisions. B1a provides no standing tool grants.

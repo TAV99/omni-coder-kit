@@ -14,6 +14,8 @@ use std::{
 #[derive(Default)]
 pub struct Interaction {
     pub run_id: i64,
+    #[cfg(test)]
+    after_profile_save: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub checkpoint_home: Option<std::path::PathBuf>,
     pub routes: crate::routes::Routes,
     state: Mutex<State>,
@@ -33,6 +35,7 @@ pub struct Interaction {
 #[derive(Default)]
 struct State {
     gate: Value,
+    correction_tasks: HashSet<String>,
     decision: Option<Value>,
     messages: VecDeque<Value>,
     memory: crate::conversation::Memory,
@@ -65,6 +68,18 @@ fn note(value: &Value, optional: bool) -> Result<()> {
         "Invalid text"
     );
     crate::context::check_text(text)
+}
+
+pub(crate) fn replan_choice(gate: &Value, decision: &str) -> Value {
+    let accept = decision == "accept";
+    let mut choice = json!({"request_id":gate["request_id"],"version":gate["version"],"decision":decision,
+        "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
+        "graph_version":if accept{&gate["proposed_graph_version"]}else{&gate["base_graph_version"]}});
+    if accept {
+        choice["replaced"] = gate["replaced"].clone();
+        choice["added"] = gate["added"].clone();
+    }
+    choice
 }
 
 impl Interaction {
@@ -117,9 +132,69 @@ impl Interaction {
         }
         snapshot["turns"]=json!(state.turns.iter().map(|(id,t)|json!({"task_id":id,"turn_id":t.id,"paused":t.paused,"stopping":t.stop.load(Ordering::SeqCst)})).collect::<Vec<_>>());
     }
+    pub(crate) fn correction_tasks(&self, tasks: &[crate::graph::Task]) {
+        if self
+            .execution_policy
+            .as_ref()
+            .is_some_and(|p| p.autonomy.is_some())
+        {
+            self.state.lock().unwrap().correction_tasks =
+                tasks.iter().map(|t| t.id.clone()).collect();
+        }
+    }
+
     pub fn publish(&self, message: &str) {
         let mut state = self.state.lock().unwrap();
-        let gate = serde_json::from_str(message).expect("Core gate");
+        let gate: Value = serde_json::from_str(message).expect("Core gate");
+        if self
+            .execution_policy
+            .as_ref()
+            .is_some_and(|p| p.autonomy.is_some())
+            && state.decision.is_some()
+        {
+            return;
+        }
+        if self
+            .execution_policy
+            .as_ref()
+            .and_then(|p| p.autonomy)
+            .is_some_and(crate::graph::Autonomy::corrects)
+            && matches!(gate["kind"].as_str(), Some("correction" | "replan"))
+            && let Some(home) = &self.checkpoint_home
+        {
+            // Called with the service writer lock held. Same order as command:
+            // service -> Interaction -> SQLite; never re-enter the engine emitter.
+            let ready = state.decision.is_none()
+                && state.messages.is_empty()
+                && !state.closed
+                && self.steering.lock().unwrap().pending.is_none()
+                && !self.routes.quota.waiting();
+            match crate::store::Store::publish_profile(
+                home,
+                self.run_id,
+                &gate,
+                &self.routes.budget,
+                ready,
+            ) {
+                Ok(Some(choice)) => {
+                    #[cfg(test)]
+                    if let Some(hook) = self.after_profile_save.lock().unwrap().take() {
+                        hook();
+                    }
+                    state.gate = Value::Null;
+                    state.decision = Some(choice);
+                    self.wake.notify_all();
+                    return;
+                }
+                Err(error) => {
+                    state.gate = Value::Null;
+                    state.decision = Some(json!({"autonomy_error":error.to_string()}));
+                    self.wake.notify_all();
+                    return;
+                }
+                Ok(None) => {}
+            }
+        }
         state.memory.observe(&gate);
         state.gate = gate;
     }
@@ -323,14 +398,10 @@ impl Interaction {
                 !accept || gate["requires_new_run"] == false,
                 "New job required"
             );
-            let mut choice = json!({"request_id":p["request_id"],"version":p["version"],"decision":p["decision"],
-                "key_digest":crate::workspace::hash(p["key"].as_str().context("Missing key")?),
-                "proposal_digest":gate["proposal_digest"],"base_digest":gate["base_digest"],
-                "graph_version":if accept{&gate["proposed_graph_version"]}else{&gate["base_graph_version"]}});
-            if accept {
-                choice["replaced"] = gate["replaced"].clone();
-                choice["added"] = gate["added"].clone();
-            }
+            let mut choice = replan_choice(gate, p["decision"].as_str().unwrap());
+            choice["key_digest"] = json!(crate::workspace::hash(
+                p["key"].as_str().context("Missing key")?
+            ));
             save(
                 if accept {
                     "replan_applied"
@@ -387,6 +458,14 @@ impl Interaction {
                 ensure!(gate["kind"] == "correction", "No correction pending");
                 note(&p["note"], true)?;
                 let task = task()?;
+                let profiled = self
+                    .execution_policy
+                    .as_ref()
+                    .is_some_and(|p| p.autonomy.is_some());
+                ensure!(
+                    !profiled || state.correction_tasks.contains(task),
+                    "Unknown correction task"
+                );
                 let ids = p["finding_ids"]
                     .as_array()
                     .context("Expected finding IDs")?;
@@ -395,9 +474,12 @@ impl Interaction {
                 ensure!(
                     !ids.is_empty()
                         && ids.iter().all(|id| seen.insert(id)
-                            && findings
-                                .iter()
-                                .any(|f| f["id"] == *id && f["task_id"] == task)),
+                            && findings.iter().any(|f| f["id"] == *id
+                                && (f["task_id"] == task
+                                    || profiled
+                                        && !f["task_id"].as_str().is_some_and(|id| state
+                                            .correction_tasks
+                                            .contains(id))))),
                     "Invalid findings"
                 );
                 "correction_requested"
@@ -434,6 +516,11 @@ impl Interaction {
         loop {
             crate::engine::active(cancel)?;
             if let Some(decision) = state.decision.take() {
+                ensure!(
+                    decision.get("autonomy_error").is_none(),
+                    "Autonomy persistence failed: {}",
+                    decision["autonomy_error"]
+                );
                 return Ok(decision);
             }
             state = self.wake.wait(state).unwrap();
@@ -449,6 +536,11 @@ impl Interaction {
                 answer(msg);
                 state = self.state.lock().unwrap();
             } else if let Some(decision) = state.decision.take() {
+                ensure!(
+                    decision.get("autonomy_error").is_none(),
+                    "Autonomy persistence failed: {}",
+                    decision["autonomy_error"]
+                );
                 return Ok(decision);
             } else {
                 state = self.wake.wait(state).unwrap();
@@ -667,4 +759,218 @@ fn p12_tool_failed_decision_write_keeps_private_gate() {
     ui.command("v1.decide_tool", &p, |_, _| Ok(())).unwrap();
     assert!(!ui.gate_open());
     assert!(ui.command("v1.decide_tool", &p, |_, _| Ok(())).is_err());
+}
+
+#[cfg(test)]
+mod autonomy_tests {
+    use super::*;
+    use crate::store::Store;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn ui(home: &std::path::Path, db: &Store, id: i64) -> Interaction {
+        Interaction {
+            run_id: id,
+            checkpoint_home: Some(home.into()),
+            structural_replans: true,
+            execution_policy: Some(
+                serde_json::from_value(db.run(id).unwrap()["execution_policy"].clone()).unwrap(),
+            ),
+            ..Default::default()
+        }
+    }
+    fn count(home: &std::path::Path, id: i64, kind: &str) -> i64 {
+        rusqlite::Connection::open(home.join("core.sqlite3"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE run_id=?1 AND kind=?2",
+                (id, kind),
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+    #[test]
+    fn assign_findings_live_gate_preserves_target_rules() {
+        for profile in ["strict", "balanced", "trusted_local"] {
+            for target in ["a", "b"] {
+                let ui = Interaction {
+                    execution_policy: Some(
+                        serde_json::from_value(json!({"autonomy":profile})).unwrap(),
+                    ),
+                    ..Default::default()
+                };
+                let gate = json!({"kind":"correction","version":1,"findings":[
+                    {"id":"F1","task_id":"missing"},{"id":"F2","task_id":"b"}]});
+                {
+                    let mut state = ui.state.lock().unwrap();
+                    state.gate = gate.clone();
+                }
+                let tasks = serde_json::from_value::<Vec<crate::graph::Task>>(json!([
+                    {"id":"a","worker":"Backend","task":"first","writes":["a.js"],"depends_on":[]},
+                    {"id":"b","worker":"Frontend","task":"second","writes":["b.js"],"depends_on":[]}
+                ]))
+                .unwrap();
+                ui.correction_tasks(&tasks);
+                let valid = json!({"id":1,"version":1,"task_id":target,"finding_ids":["F1"],"note":"Route explicitly"});
+                for (field, value) in [
+                    ("task_id", json!("unknown")),
+                    ("finding_ids", json!(["unknown"])),
+                    ("finding_ids", json!(["F1", "F1"])),
+                    ("version", json!(0)),
+                ] {
+                    let mut bad = valid.clone();
+                    bad[field] = value;
+                    assert!(
+                        ui.command("v1.send_correction", &bad, |_, _| panic!(
+                            "invalid decision saved"
+                        ))
+                        .is_err()
+                    );
+                }
+                let mut wrong = valid.clone();
+                wrong["task_id"] = json!("a");
+                wrong["finding_ids"] = json!(["F2"]);
+                assert!(
+                    ui.command("v1.send_correction", &wrong, |_, _| panic!(
+                        "wrong target saved"
+                    ))
+                    .is_err()
+                );
+                ui.command("v1.send_correction", &valid, |kind, saved| {
+                    assert_eq!(kind, "correction_requested");
+                    assert_eq!(saved, &valid);
+                    Ok(())
+                })
+                .expect("human may assign an orphan finding");
+                assert_eq!(ui.wait(&AtomicBool::new(false), &|_| {}).unwrap(), valid);
+            }
+        }
+        let ui = Interaction::default();
+        ui.state.lock().unwrap().gate = json!({"kind":"correction","version":1,"findings":[
+            {"id":"F1","task_id":"missing"},{"id":"F2","task_id":"b"}]});
+        let mut choice =
+            json!({"id":1,"version":1,"task_id":"a","finding_ids":["F1"],"note":"Legacy"});
+        assert!(
+            ui.command("v1.send_correction", &choice, |_, _| panic!(
+                "legacy orphan accepted"
+            ))
+            .is_err()
+        );
+        choice["task_id"] = json!("b");
+        choice["finding_ids"] = json!(["F2"]);
+        let bytes = choice.to_string();
+        ui.command("v1.send_correction", &choice, |kind, saved| {
+            assert_eq!(kind, "correction_requested");
+            assert_eq!(saved.to_string(), bytes);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn autonomy_05_both_race_winners_obey_service_interaction_store_lock_order() {
+        for human_first in [false, true] {
+            let (dir, db, id, gate) = crate::store::autonomy_replan_fixture();
+            let ui = Arc::new(ui(dir.path(), &db, id));
+            ui.state.lock().unwrap().gate = gate.clone();
+            let writer = Arc::new(Mutex::new(db));
+            let (go_first, first) = mpsc::channel();
+            let (go_second, second) = mpsc::channel();
+            let (results, received) = mpsc::channel();
+            let mut threads = Vec::new();
+            for (human, go) in [(human_first, first), (!human_first, second)] {
+                let writer = writer.clone();
+                let ui = ui.clone();
+                let gate = gate.clone();
+                let results = results.clone();
+                threads.push(std::thread::spawn(move|| {
+                    go.recv_timeout(Duration::from_secs(3)).unwrap();
+                    let db=writer.lock().unwrap(); // Same outer writer as dispatch/emit.
+                    let accepted=if human {
+                        ui.command("v1.decide_replan",&json!({"id":id,"request_id":"r1","version":1,"decision":"accept","key":"human"}),|k,v|db.commit_replan(id,"cook",k,v)).is_ok()
+                    } else {ui.publish(&gate.to_string()); ui.state.lock().unwrap().decision.as_ref().is_some_and(|d|d["decided_by"]=="profile")};
+                    results.send((human,accepted)).unwrap();
+                }));
+            }
+            go_first.send(()).unwrap();
+            let a = received.recv_timeout(Duration::from_secs(3)).unwrap();
+            go_second.send(()).unwrap();
+            let b = received.recv_timeout(Duration::from_secs(3)).unwrap();
+            for t in threads {
+                t.join().unwrap();
+            }
+            assert!(a.1);
+            assert!(!b.1);
+            let db = writer.lock().unwrap();
+            assert_eq!(db.graph(id).unwrap()["graph_version"], 2);
+            assert_eq!(count(dir.path(), id, "replan_applied"), 1);
+            assert_eq!(count(dir.path(), id, "task_declared"), 1);
+            if !human_first {
+                assert!(db.replan_replay(id,&json!({"id":id,"request_id":"r1","version":1,"decision":"accept","key":"human"}),false).unwrap().is_none());
+            }
+        }
+    }
+    #[test]
+    fn autonomy_03_pending_steering_blocks_automatic_decision() {
+        let (dir, db, id, gate) = crate::store::autonomy_tests::correction_fixture();
+        let ui = ui(dir.path(), &db, id);
+        ui.steering.lock().unwrap().pending = Some(json!({"request_id":"human-pending"}));
+        ui.publish(&gate.to_string());
+        assert_eq!(count(dir.path(), id, "correction_requested"), 0);
+    }
+    #[test]
+    fn autonomy_03_earlier_human_decision_is_not_overwritten() {
+        let (dir, db, id, gate) = crate::store::autonomy_tests::correction_fixture();
+        let ui = ui(dir.path(), &db, id);
+        let earlier = json!({"version":1,"human":"pending"});
+        ui.state.lock().unwrap().decision = Some(earlier.clone());
+        ui.publish(&gate.to_string());
+        assert_eq!(count(dir.path(), id, "correction_requested"), 0);
+        assert_eq!(ui.state.lock().unwrap().decision, Some(earlier));
+        assert!(ui.state.lock().unwrap().gate.is_null());
+    }
+    #[test]
+    fn autonomy_03_commit_failure_publishes_no_usable_decision() {
+        let (dir, db, id, gate) = crate::store::autonomy_tests::correction_fixture();
+        let connection = rusqlite::Connection::open(dir.path().join("core.sqlite3")).unwrap();
+        connection.execute_batch("CREATE TRIGGER deny_auto BEFORE INSERT ON events WHEN NEW.kind='correction_requested' BEGIN SELECT RAISE(ABORT,'injected'); END;").unwrap();
+        let ui = ui(dir.path(), &db, id);
+        ui.publish(&gate.to_string());
+        assert!(
+            ui.wait(&AtomicBool::new(false), &|_| panic!(
+                "unexpected provider work"
+            ))
+            .is_err()
+        );
+        assert_eq!(count(dir.path(), id, "correction_requested"), 0);
+    }
+    #[test]
+    fn autonomy_06_crash_after_saved_decision_requires_explicit_person_action() {
+        let (dir, db, id, gate) = crate::store::autonomy_tests::correction_fixture();
+        let ui = ui(dir.path(), &db, id);
+        *ui.after_profile_save.lock().unwrap() = Some(Box::new(|| {
+            panic!("crash after durable decision before dispatch")
+        }));
+        let before = count(dir.path(), id, "task_started");
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+                || ui.publish(&gate.to_string())
+            ))
+            .is_err()
+        );
+        assert_eq!(count(dir.path(), id, "correction_requested"), 1);
+        drop(ui);
+        drop(db);
+        let restarted = Store::open(dir.path()).unwrap();
+        assert_eq!(restarted.run(id).unwrap()["status"], "interrupted");
+        assert_eq!(count(dir.path(), id, "correction_requested"), 1);
+        assert_eq!(count(dir.path(), id, "task_started"), before);
+        assert!(
+            Store::publish_profile(dir.path(), id, &gate, &Default::default(), true)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(count(dir.path(), id, "task_started"), before);
+        assert_eq!(count(dir.path(), id, "correction_requested"), 1);
+    }
 }

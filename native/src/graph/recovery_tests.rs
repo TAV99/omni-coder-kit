@@ -28,7 +28,7 @@ fn exercise(team: &[Agent], cancel: &AtomicBool, invoke: &Invoke<'_>) -> (Result
         .collect();
     let result = graph.execute(&Round {
         routes: &Default::default(),
-        correction_target: None,
+        correction_target: vec![],
         answer: &|_| {},
         interactive: None,
         team,
@@ -258,7 +258,7 @@ fn a_restart_preserves_the_validated_executor_of_a_completed_fallback() {
     graph
         .execute(&Round {
             routes: &Default::default(),
-            correction_target: None,
+            correction_target: vec![],
             answer: &|_| {},
             interactive: None,
             team: &team,
@@ -674,7 +674,7 @@ fn worktree_failure_keeps_read_only_sibling_and_stops_reassignment() -> Result<(
     let inputs = HashMap::from([("Backend", "{}".into()), ("Frontend", "{}".into())]);
     let result = graph.execute(&Round {
         routes: &Default::default(),
-        correction_target: None,
+        correction_target: vec![],
         answer: &|_| {},
         interactive: None,
         team: &team,

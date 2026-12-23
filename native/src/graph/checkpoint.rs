@@ -105,10 +105,10 @@ Return only JSON {{"redo":["task ID"]}}. Include all tasks needing changes. Core
         )?;
         let mut decision: Correction =
             serde_json::from_str(&raw).context("Invalid correction plan")?;
-        if let Some(id) = &r.correction_target
-            && !decision.redo.contains(id)
-        {
-            decision.redo.push(id.clone());
+        for id in &r.correction_target {
+            if !decision.redo.contains(id) {
+                decision.redo.push(id.clone());
+            }
         }
         let invalid = self.invalidated(&decision.redo)?;
         self.checkpoints.retain(|id, _| !invalid.contains(id));

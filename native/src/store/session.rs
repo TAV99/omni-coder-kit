@@ -362,6 +362,9 @@ impl Store {
             json!(recovery.status.state)
         );
         let mut job = recovery.job;
+        if let Some(policy) = &mut job.execution_policy {
+            policy.autonomy = None;
+        }
         job.parent = Some(id);
         job.key = key;
         self.start_with_session(
