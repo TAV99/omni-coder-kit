@@ -114,6 +114,7 @@ public struct RunWindow: View {
         .onChange(of: selection) { old, newSelection in
             // Clicking empty space in the list deselects its row; the window keeps showing something.
             guard newSelection != nil || workspace == nil else { selection = old; return }
+            selectedAgent = nil
             let shows = Self.showsInspector(for: newSelection)
             if shows != Self.showsInspector(for: old) { showsInspector = shows }
             switch newSelection {
@@ -175,14 +176,7 @@ public struct RunWindow: View {
         .environment(\.frozenAt, model.store.frozenAt)
         .environment(\.coreAcceptsCommands, model.canSendCommands)
         .onAppear { model.startListening() }
-        .onChange(of: model.run?.id, initial: true) { _, runID in
-            selectedAgent = nil
-            if let runID, selection == nil || model.store.desktop != nil {
-                selection = .run(runID)
-                selectedTaskID = model.needsYou.first?.id
-                selectedLogID = nil
-            }
-        }
+        .onChange(of: model.run?.id, initial: true) { _, runID in runChanged(to: runID) }
         // P7: an interactive run opens on its Lead conversation; Tasks stays one click away.
         .onChange(of: model.conversation?.runID) { old, new in
             if let new, new != old { tab = .lead }
@@ -235,16 +229,30 @@ public struct RunWindow: View {
                 .labelsHidden()
             }
         }
-        if isRunSelected, let desktop = model.desktop {
+        if isRunSelected, let thread = model.run.flatMap({ Int64($0.id) }).flatMap({ workspace?.thread(of: $0) }) {
+            ToolbarItem(placement: .navigation) {
+                Button("Về cuộc trò chuyện", systemImage: "bubble.left.and.bubble.right") { selection = .thread(thread) }
+                    .help("Về cuộc trò chuyện đã giao việc này")
+            }
+        }
+        if isRunSelected || (threadRun != nil && model.desktop?.facts.isActive == true), let desktop = model.desktop {
             ToolbarItemGroup(placement: .primaryAction) {
                 RunControls(model: model, facts: desktop.facts, confirmCancel: { confirmsCancel = true })
+            }
+        }
+        if let threadRun {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Chi tiết run", systemImage: "list.bullet.rectangle") { showRunPage(.tasks) }
+                    .help("Mở trang run #\(threadRun) với tác vụ và nhật ký")
             }
         }
         if selection != .providers {
             ToolbarItem(placement: .primaryAction) {
                 Button("Bảng chi tiết", systemImage: "sidebar.trailing") {
-                showsInspector.toggle()
-            }
+                    showsInspector.toggle()
+                    // Closing the pane in a conversation puts away the agent it showed.
+                    if !showsInspector, isChatting { selectedAgent = nil }
+                }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .help("Hiện hoặc ẩn bảng chi tiết (⌥⌘I)")
             }
@@ -291,6 +299,38 @@ public struct RunWindow: View {
         return items
     }
 
+    /// The run shown inside the open conversation.
+    private var threadRun: Int64? {
+        guard case .thread = selection, let snapshot = workspace?.discovery?.snapshot, let id = model.run.flatMap({ Int64($0.id) }),
+              RunPlace.shows(run: id, parent: model.desktop?.facts.parent, in: snapshot) else { return nil }
+        return id
+    }
+
+    /// A run handed over from a conversation shows there, and the project reopens there.
+    private func runChanged(to runID: String?) {
+        selectedAgent = nil
+        guard let runID, selection == nil || model.store.desktop != nil else { return }
+        if let id = Int64(runID), let workspace {
+            selection = RunPlace.selection(run: id, parent: model.desktop?.facts.parent, from: selection,
+                                           open: workspace.discovery?.snapshot, thread: workspace.thread(of: id))
+        } else {
+            selection = .run(runID)
+        }
+        selectedTaskID = model.needsYou.first?.id
+        selectedLogID = nil
+    }
+
+    private func showRunPage(_ page: RunTab) {
+        selection = model.run.map { .run($0.id) }
+        tab = page
+    }
+
+    private func openAgent(_ id: String) {
+        selectedAgent = id
+        leadPane = .subagents
+        showsInspector = true
+    }
+
     private var isRunSelected: Bool {
         if case .run = selection { true } else { false }
     }
@@ -303,7 +343,7 @@ public struct RunWindow: View {
                 DiscoveryView(workspace: workspace, session: discovery, canSendCommands: model.canSendCommands && !workspace.coreIsDown,
                               openRun: { id in selection = .run(String(id)); tab = .tasks },
                               openTeam: { lead, preset in openSettings(.team, team: preset, lead: lead) },
-                              openSettings: { openSettings($0) })
+                              openSettings: { openSettings($0) }, links: cardLinks, openAgent: openAgent)
             }
         case .run:
             Group {
@@ -311,13 +351,9 @@ public struct RunWindow: View {
                 case .tasks: runContent
                 case .activity: ActivityView(model: model, search: searchText, selection: $selectedLogID)
                 case .lead:
-                    LeadView(model: model, openRun: { id in
+                    LeadView(model: model, workspace: workspace, openRun: { id in
                         Task { await workspace?.open(run: id) }
-                    }, showTasks: { tab = .tasks }, links: cardLinks, openAgent: { id in
-                        selectedAgent = id
-                        leadPane = .subagents
-                        showsInspector = true
-                    })
+                    }, showTasks: { tab = .tasks }, links: cardLinks, openAgent: openAgent)
                 }
             }
             // Search belongs to a run; settings pages have nothing to search.
@@ -367,7 +403,9 @@ public struct RunWindow: View {
     private var inspector: some View {
         switch (selection, tab) {
         case (.newChat, _), (.thread, _):
-            if let workspace, let discovery = workspace.discovery {
+            if threadRun != nil, selectedAgent != nil {
+                SubagentsPane(model: model, mode: $leadPane, selection: $selectedAgent, links: cardLinks)
+            } else if let workspace, let discovery = workspace.discovery {
                 DiscoveryInspector(workspace: workspace, session: discovery,
                                    openRun: { id in selection = .run(String(id)); tab = .tasks })
             }
@@ -384,9 +422,9 @@ public struct RunWindow: View {
     /// Where a subagent card leads, from the thread or the Subagents pane.
     private var cardLinks: CardLinks {
         CardLinks(
-            openTask: { id in selectedTaskID = id; taskLayout = .list; tab = .tasks },
-            openGraph: { id in selectedTaskID = id; taskLayout = .graph; tab = .tasks },
-            openActivity: { tab = .activity },
+            openTask: { id in selectedTaskID = id; taskLayout = .list; showRunPage(.tasks) },
+            openGraph: { id in selectedTaskID = id; taskLayout = .graph; showRunPage(.tasks) },
+            openActivity: { showRunPage(.activity) },
             newRun: { showsNewRun = true },
             saveNote: workspace?.memory == nil ? nil : { text in
                 noteDraft = NoteEditing(note: nil, body: text, origin: model.run.flatMap { Int64($0.id) })

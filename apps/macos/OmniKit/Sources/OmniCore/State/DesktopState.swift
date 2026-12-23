@@ -18,6 +18,8 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public let facts: RunFacts
     /// The plan on the latest plan gate, with its changes since the previous version.
     public let plan: PlanProposal?
+    /// The plan version the person approved, from Core's own record. Reading or cancelling a plan is not approval.
+    public var approvedPlan: Int?
     public let graph: GraphSummary?
     public let recovery: [RecoveryStep]
     public let lead: [LeadExchange]
@@ -167,6 +169,7 @@ struct Projection: Sendable {
     var receipts: [ArtifactReceiptRow] = []
     var startedWaves: [String: Int] = [:]
     var completionWaves: [Int64: Int] = [:]
+    var approvedPlan: Int?
     var plans: [Int: [CoreIPC.Assignment]] = [:]
     var assessment: CoreIPC.Assessment?
     var assessments: [ReviewNotes] = []
@@ -320,7 +323,10 @@ struct Projection: Sendable {
             case "candidate_rejected":
                 rejected = true
                 entry.kind = .approval
-            case "plan_approved", "plan_change_requested":
+            case "plan_approved":
+                approvedPlan = plan?.version
+                entry.kind = .approval
+            case "plan_change_requested":
                 entry.kind = .approval
             case "build_passed":
                 validation.build = .passed
@@ -523,7 +529,7 @@ struct Projection: Sendable {
         let run = Run(id: String(job.id), projectID: job.project, goal: job.goal,
                       mode: job.rehearsal ? .rehearsal : .real, stage: stage, planVersion: plan?.version ?? 1,
                       startedAt: job.started, taskIDs: tasks.map(\.id))
-        return DesktopState(run: run, tasks: tasks, reviews: reviews, status: job.status, reviewer: job.reviewer?.name,
+        var state = DesktopState(run: run, tasks: tasks, reviews: reviews, status: job.status, reviewer: job.reviewer?.name,
                             gate: gate, turns: snapshot.turns ?? [],
                             testReport: evidence?.report ?? (job.status == "integrated" ? passedReport : nil),
                             textResult: job.test == nil ? job.output : nil, candidateDigest: manifest?.digest,
@@ -531,5 +537,7 @@ struct Projection: Sendable {
                             facts: facts, plan: plan.map(proposal), graph: graph, recovery: recovery, lead: lead,
                             assessments: assessments, validation: validation, telemetry: turns, candidate: candidate,
                             candidateRejected: rejected || job.status == "rejected", completionWaves: completionWaves)
+        state.approvedPlan = approvedPlan
+        return state
     }
 }

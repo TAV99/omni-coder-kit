@@ -5,14 +5,16 @@ import SwiftUI
 struct ConversationView: View {
     let model: AppModel
     let thread: ChatThread
+    var workspace: WorkspaceModel?
     /// Opens another run of this service, such as the parent of a recovered child.
     var openRun: (Int64) -> Void = { _ in }
-    /// Shows the Tasks tab, where gate decisions live.
+    /// Shows the Tasks tab, with every task and form.
     var showTasks: () -> Void = {}
     var links = CardLinks()
     /// B2: opens an agent in the Subagents pane. Nil keeps the full cards in the thread.
     var openAgent: ((String) -> Void)? = nil
     @State private var loadingOlder = false
+    @State private var showsMoment = true
     /// Visible height of the thread, so a short thread can sit on the composer by its own layout.
     @State private var visibleHeight: CGFloat = 0
 
@@ -34,59 +36,14 @@ struct ConversationView: View {
                     } else {
                         GoalBubble(goal: thread.goal).id("goal")
                     }
-                    ForEach(ThreadEntry.merge(thread, questions: model.desktop?.questions, agents: model.desktop?.agents,
-                                              tools: model.desktop?.tools, toolSeqs: model.desktop?.toolSeqs ?? [:],
-                                              replans: model.desktop?.replans ?? [],
-                                              replanSeqs: model.desktop?.replanSeqs ?? [:])) { entry in
-                        switch entry {
-                        case .chat(let item):
-                            VStack(alignment: .leading, spacing: Metrics.sm) {
-                                ChatItemRow(item: item, lead: thread.lead,
-                                            preview: model.desktop?.previews?.text(for: item.messageId))
-                                if item.question == MemoryText.draftRequest, let answer = item.answer, let save = links.saveNote {
-                                    Button("Sửa và lưu thành ghi chú…", systemImage: "square.and.pencil") { save(answer) }
-                                        .help("Mở bản nháp để sửa. Chỉ khi bạn bấm Lưu thì Core mới ghi ghi chú.")
-                                }
-                            }
-                            .id(item.messageId)
-                        case .asked(let group):
-                            QuestionGroupView(model: model, runID: thread.runID, group: group, lead: thread.lead)
-                                .id(group.questionId)
-                        case .answered(let group): AnswerRow(group: group)
-                        case .agents(let deck):
-                            if let openAgent {
-                                DelegationCluster(model: model, deck: deck, open: openAgent)
-                            } else {
-                                AgentCardsGroup(model: model, deck: deck, links: links, reveal: { id in
-                                    withAnimation { proxy.scrollTo(id, anchor: .center) }
-                                })
-                            }
-                        case .replan(let view, _):
-                            ReplanRequestView(model: model, view: view, lead: thread.lead, newRun: links.newRun)
-                                .id("replan-\(view.requestId)")
-                        case .tool(let request, _):
-                            ToolRequestView(model: model, summary: request, lead: thread.lead)
-                                .id("tool-\(request.requestId)")
-                        }
-                    }
-                    if let workerQuestions = model.desktop?.workerQuestions, !workerQuestions.isEmpty {
-                        ForEach(workerQuestions) { group in
-                            WorkerQuestionGroupView(
-                                model: model,
-                                runID: thread.runID,
-                                group: group,
-                                openTask: links.openTask
-                            )
-                            .id("worker-q-\(group.id)")
-                        }
-                    }
-                    if let unsent = thread.unsent {
-                        UnsentRow(unsent: unsent)
-                    }
+                    RunRows(model: model, workspace: workspace, thread: thread, links: links, openAgent: openAgent,
+                            openDetails: showTasks, reveal: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } },
+                            showsMoment: $showsMoment)
                 }
+                .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, Metrics.contentPadding)
                 .padding(.vertical, Metrics.xl)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .frame(minHeight: visibleHeight, alignment: .bottom)
             }
             // The scroll view already sits inside the banners and the composer.
@@ -100,55 +57,13 @@ struct ConversationView: View {
                 if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if model.desktop?.gate == nil, let status = model.desktop?.sessionRecovery,
-                   ["available", "recovered"].contains(status.state) {
-                    RecoveryBanner(status: status, open: showTasks)
-                }
-                if let gate = model.desktop?.gate {
-                    GateBanner(gate: gate, taskIDs: Set(model.tasks.map(\.id)), canAssign: model.desktop?.canAssignFindings == true, open: {
-                        if gate.isClarification, let id = gate.questionId {
-                            withAnimation { proxy.scrollTo(id, anchor: .top) }
-                        } else if gate.isReplan, let id = gate.requestId {
-                            withAnimation { proxy.scrollTo("replan-\(id)", anchor: .top) }
-                        } else if gate.isTool, let id = gate.requestId {
-                            withAnimation { proxy.scrollTo("tool-\(id)", anchor: .top) }
-                        } else {
-                            showTasks()
-                        }
-                    })
+                RunGateBanner(model: model, showsMoment: showsMoment) { id, anchor in
+                    withAnimation { proxy.scrollTo(id, anchor: anchor) }
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.desktop?.gate?.isClarification == true
-                     ? "Trả lời câu hỏi bằng biểu mẫu phía trên. Tin nhắn thường không thay cho câu trả lời."
-                     : model.desktop?.gate?.isTool == true
-                     ? "Cho phép hoặc từ chối tra cứu bằng nút phía trên. Tin nhắn không cấp quyền chạy công cụ."
-                     : model.desktop?.gate?.isReplan == true
-                     ? "Xem và quyết định đề xuất đổi cấu trúc ở thẻ phía trên. Tin nhắn không đổi đồ thị."
-                     : "Lead chỉ tư vấn. Duyệt, sửa kế hoạch hay giao lại việc vẫn làm bằng các nút ở Tác vụ.")
-                    .font(.callout)
-                    .foregroundStyle(Palette.secondaryText)
-                    .padding(.horizontal, Metrics.contentPadding)
-                    .padding(.top, Metrics.sm)
-                if model.desktop?.canUseStructuralReplans == true, model.desktop?.structuralReplans == true {
-                    ReplanAction(model: model)
-                        .padding(.horizontal, Metrics.contentPadding)
-                        .padding(.top, Metrics.sm)
-                }
-                if model.desktop?.canUseMemory == true, links.saveNote != nil {
-                    HStack {
-                        Spacer()
-                        DraftNoteAction(model: model, thread: thread)
-                    }
-                    .font(.callout)
-                    .padding(.horizontal, Metrics.contentPadding)
-                    .padding(.top, Metrics.sm)
-                }
-                ChatComposer(model: model, thread: thread)
-            }
-            .background(.bar)
+            RunComposer(model: model, thread: thread, canSaveNotes: links.saveNote != nil)
         }
     }
 
@@ -297,7 +212,7 @@ struct GateBanner: View {
         HStack(spacing: Metrics.md) {
             Label(title, systemImage: "person.fill.questionmark").foregroundStyle(Tone.attention.text)
             Spacer()
-            if !isStuck { Button(gate.isClarification ? "Tới câu hỏi" : gate.isTool || gate.isReplan ? "Tới yêu cầu" : "Mở để quyết định", action: open) }
+            if !isStuck { Button(gate.isClarification ? "Tới câu hỏi" : gate.isTool || gate.isReplan ? "Tới yêu cầu" : "Tới thẻ", action: open) }
         }
         .padding(.horizontal, Metrics.contentPadding)
         .padding(.vertical, Metrics.sm)
@@ -333,7 +248,6 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            Divider()
             if let unsent = thread.unsent, let problem = unsent.problem {
                 HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
                     Label(problem, systemImage: "questionmark.circle").foregroundStyle(Tone.attention.text)
@@ -343,40 +257,45 @@ struct ChatComposer: View {
                         .disabled(!model.canSendCommands || sending)
                 }
                 .font(.callout)
-                .padding(.horizontal, Metrics.contentPadding)
             }
-            HStack(alignment: .bottom, spacing: Metrics.md) {
-                TextField("Hỏi AI Lead (⌘L) · ↩ gửi, ⌥↩ xuống dòng", text: $text, axis: .vertical)
-                    .lineLimit(1...8)
-                    .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: Metrics.sm) {
+                TextField("Tin nhắn cho Lead", text: $text, prompt: Text("Nhắn tiếp cho Lead"), axis: .vertical)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .lineLimit(2...8)
                     .focused($isFocused)
                     .onSubmit(send)
                     .disabled(!enabled || thread.unsent != nil)
-                    .accessibilityLabel("Câu hỏi cho AI Lead")
-                Button("Gửi", action: send)
-                    .disabled(!enabled || thread.unsent != nil || !thread.fits(text))
+                HStack(spacing: Metrics.sm) {
+                    if let autonomy = model.desktop?.executionPolicy?.autonomy {
+                        Label("\(AutonomyText.title): \(AutonomyText.name(autonomy))", systemImage: "shield")
+                            .help("Đã chốt khi tạo run. \(AutonomyText.always)")
+                    }
+                    Spacer()
+                    if bytes > thread.maxTextBytes * 3 / 4 {
+                        Text("\(bytes)/\(thread.maxTextBytes) byte")
+                            .monospacedDigit()
+                            .foregroundStyle(bytes > thread.maxTextBytes ? Tone.error.text : Palette.secondaryText)
+                    }
+                    SendButton(isEnabled: enabled && thread.unsent == nil && thread.fits(text), action: send)
+                        .help("Gửi (↩). Xuống dòng: ⌥↩.")
+                        .accessibilityLabel(sending ? "Đang gửi" : "Gửi")
+                }
+                .font(.caption)
+                .foregroundStyle(Palette.secondaryText)
             }
-            .padding(.horizontal, Metrics.contentPadding)
-            HStack {
-                if let autonomy = model.desktop?.executionPolicy?.autonomy {
-                    Label("\(AutonomyText.title): \(AutonomyText.name(autonomy))", systemImage: "shield")
-                        .help("Đã chốt khi tạo run. \(AutonomyText.always)")
-                }
-                if !thread.canSend {
-                    Text(Self.closed(thread.status))
-                }
-                Spacer()
-                if bytes > thread.maxTextBytes * 3 / 4 {
-                    Text("\(bytes)/\(thread.maxTextBytes) byte")
-                        .monospacedDigit()
-                        .foregroundStyle(bytes > thread.maxTextBytes ? Tone.error.text : Palette.secondaryText)
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(Palette.secondaryText)
-            .padding(.horizontal, Metrics.contentPadding)
-            .padding(.bottom, Metrics.md)
+            .composerBox(isFocused: isFocused)
+            .onTapGesture { if enabled { isFocused = true } }
+            .opacity(enabled ? 1 : 0.7)
+            Text(thread.canSend ? "Lead chỉ tư vấn. Tin nhắn không thay cho việc bấm duyệt." : Self.closed(thread.status))
+                .font(.caption)
+                .foregroundStyle(Palette.secondaryText)
         }
+        .frame(maxWidth: Metrics.contentMaxWidth)
+        .padding(.horizontal, Metrics.contentPadding)
+        .padding(.top, Metrics.sm)
+        .padding(.bottom, Metrics.lg)
+        .frame(maxWidth: .infinity)
         .background(.bar)
         .focusedSceneValue(\.focusLead, FocusLeadAction { isFocused = true })
     }

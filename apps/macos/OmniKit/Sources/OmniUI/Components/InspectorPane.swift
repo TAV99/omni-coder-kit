@@ -8,15 +8,42 @@ struct InspectorPane<Content: View, Actions: View>: View {
     @ViewBuilder let actions: Actions
     @Environment(\.coreAcceptsCommands) private var coreAcceptsCommands
 
+    @Environment(\.isChatCard) private var isChatCard
+
     var body: some View {
+        if isChatCard { card } else { pane }
+    }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            Text(title).font(isChatCard ? .headline : .title3).bold()
+            if let subtitle {
+                Text(subtitle).font(.callout).foregroundStyle(Palette.secondaryText)
+            }
+        }
+    }
+
+    /// The same form inside the conversation, which already scrolls.
+    private var card: some View {
+        VStack(alignment: .leading, spacing: Metrics.lg) {
+            heading
+            content
+            if Actions.self != EmptyView.self {
+                Divider()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Metrics.md) { actions }
+                    VStack(alignment: .leading, spacing: Metrics.sm) { actions }
+                }
+                .controlSize(.large)
+            }
+        }
+        .chatCard(title)
+    }
+
+    private var pane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.inspectorBlock) {
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Text(title).font(.title3).bold()
-                    if let subtitle {
-                        Text(subtitle).font(.callout).foregroundStyle(Palette.secondaryText)
-                    }
-                }
+                heading
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)

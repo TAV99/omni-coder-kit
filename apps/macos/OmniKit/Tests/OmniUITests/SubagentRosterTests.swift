@@ -88,5 +88,9 @@ struct SubagentRosterTests {
         let two = try self.deck([card("a", executor: "Worker", status: "running"),
                                  card("r", role: "reviewer", task: nil, executor: "Reviewer", status: "queued", first: 2)])
         #expect(SubagentRoster.clusterTitle(two) == "Worker và Reviewer đã cập nhật")
+        // One agent that took over a second task is still one agent.
+        let same = try self.deck([card("a", task: "T1", executor: "Backend", status: "running"),
+                                  card("b", task: "T2", executor: "Backend", status: "running", first: 2)])
+        #expect(SubagentRoster.clusterTitle(same) == "Backend đã cập nhật")
     }
 }

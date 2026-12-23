@@ -128,7 +128,7 @@ struct RunRetryInspector: View {
             if limitHit {
                 Button(newLimitsHit ? "Run mới với giới hạn khác…" : "Run mới với lịch khác…") { model.requestRepeatedRun() }
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .decisionShortcut()
                     .disabled(model.desktop == nil)
             }
             Button(limitHit ? (newLimitsHit ? "Chạy lại với giới hạn cũ" : "Chạy lại với lịch cũ") : "Chạy lại run") {
@@ -159,7 +159,7 @@ private struct RetryButtonStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         if primary {
-            content.buttonStyle(.borderedProminent).keyboardShortcut(.return, modifiers: .command)
+            content.buttonStyle(.borderedProminent).decisionShortcut()
         } else {
             content.buttonStyle(.bordered)
         }
@@ -218,7 +218,7 @@ struct CoreRecoveryInspector: View {
                 Task { await model.recover(version: gate.version, taskID: taskID, worker: worker) }
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.return, modifiers: .command)
+            .decisionShortcut()
             .disabled(worker == nil || !model.canSendCommands)
         }
         .onChange(of: gate, initial: true) { worker = gate.options?.first }

@@ -49,6 +49,8 @@ struct LeadComposer: View {
 struct DiscoveryComposer<Setup: View>: View {
     @Bindable var session: DiscoverySession
     let canSendCommands: Bool
+    /// The run handed over from here has ended, so the next message starts the next piece of work.
+    var isRunOver = false
     /// What the next conversation will use, shown in the box until one is open.
     @ViewBuilder var setup: Setup
     @FocusState private var isFocused: Bool
@@ -74,7 +76,7 @@ struct DiscoveryComposer<Setup: View>: View {
             if let resting {
                 restingRow(resting)
             } else {
-                if session.snapshot?.approved == true {
+                if session.snapshot?.approved == true, session.snapshot?.runId == nil {
                     Label("Tin mới sẽ bỏ thiết kế đã duyệt và đội đã xem trước; Lead soạn lại thiết kế từ đầu.",
                           systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -114,7 +116,7 @@ struct DiscoveryComposer<Setup: View>: View {
               session.draft.isEmpty else { return nil }
         if session.isReadOnly { return .readOnly }
         if session.activeQuestions != nil { return .questions }
-        if snapshot.approved && !reopened { return snapshot.runId == nil ? .approved : .handedOver }
+        if snapshot.approved && !reopened && !(isRunOver && snapshot.runId != nil) { return snapshot.runId == nil ? .approved : .handedOver }
         return nil
     }
 
@@ -199,30 +201,13 @@ struct DiscoveryComposer<Setup: View>: View {
                     .help(session.isCancelling ? "Đang hủy…" : "Hủy lượt Lead đang chạy")
                     .accessibilityLabel("Hủy lượt")
                 } else {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(canSend ? Color.accentColor : Palette.secondaryText.opacity(0.35), in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canSend)
-                    .help("Gửi (↩). Xuống dòng: ⇧↩. Tối đa 8.192 byte UTF-8.")
-                    .accessibilityLabel(session.isSending ? "Đang gửi" : "Gửi")
+                    SendButton(isEnabled: canSend, action: send)
+                        .help("Gửi (↩). Xuống dòng: ⇧↩. Tối đa 8.192 byte UTF-8.")
+                        .accessibilityLabel(session.isSending ? "Đang gửi" : "Gửi")
                 }
             }
         }
-        .padding(.horizontal, Metrics.lg)
-        .padding(.top, Metrics.lg)
-        .padding(.bottom, Metrics.sm)
-        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: Metrics.groupRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: Metrics.groupRadius)
-                .strokeBorder(isFocused ? Color.accentColor.opacity(0.5) : Palette.secondaryText.opacity(0.25))
-        }
-        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
-        .contentShape(.rect)
+        .composerBox(isFocused: isFocused)
         .onTapGesture { if textEnabled { isFocused = true } }
         .opacity(textEnabled || session.isPending ? 1 : 0.7)
     }
@@ -277,8 +262,8 @@ struct DiscoveryComposer<Setup: View>: View {
 }
 
 extension DiscoveryComposer where Setup == EmptyView {
-    init(session: DiscoverySession, canSendCommands: Bool) {
-        self.init(session: session, canSendCommands: canSendCommands) { EmptyView() }
+    init(session: DiscoverySession, canSendCommands: Bool, isRunOver: Bool = false) {
+        self.init(session: session, canSendCommands: canSendCommands, isRunOver: isRunOver) { EmptyView() }
     }
 }
 

@@ -96,7 +96,7 @@ struct CoreCorrectionInspector: View {
                 Task { await model.correct(version: version, taskID: task.id, findingIDs: ids, note: text) }
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.return, modifiers: .command)
+            .decisionShortcut()
             .disabled(selected.isEmpty || (payload?.utf8.count ?? Int.max) > 2048 || !model.canSendCommands)
         }
         // A new gate or another task starts a fresh selection limited to this task's findings.

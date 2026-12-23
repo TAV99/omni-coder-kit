@@ -1,5 +1,39 @@
 # OmniKit desktop handoff · 2026-12-23
 
+## Chat first, S4 · 2026-12-23
+
+Step S4 of [Chat first](../../native/plans/CHAT-FIRST.md): the run continues in its conversation. SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.
+
+**What changed**
+- **"Giao cho đội" stays in the conversation.** The run appears under the hand-over step that started it. Opening a conversation reads its newest run, and a retry stays there too (`RunPlace` in `Lead/RunMoment.swift`).
+- **One card at the end of the run** (`RunMoment`, `Lead/RunCards.swift`): the plan, the reviewer's findings, a recovery or steering choice, the result, or why it stopped. While nobody has to decide, it is one line that says who is working.
+- **Plan card:** tasks in order, who does each, the files it writes, changes since the last version, reviewer, test and autonomy level. Schedule, quota and tools are folded.
+- **Result card:** files with their changes, the review, the test, "Chấp nhận" and "Từ chối…". After accepting, "Đưa vào dự án…" opens the run page, where export and apply still live.
+- **Same requests as before.** Approval is bound to the plan version on screen and acceptance to the reviewed digest. Chat text approves nothing. ⌘↩ decides only in the inspector, never on a card.
+- **One message box.** It goes to the run's Lead while the run takes messages, then back to the conversation.
+- **A bar at the top** points to the decision when its card is scrolled away.
+- **The run page is the detail view.** "Chi tiết run" in the toolbar opens it, and "Về cuộc trò chuyện" returns. Pause and cancel are in the toolbar of both. Earlier runs of a conversation keep a link to their page.
+- **At launch** an unfinished run opens in its conversation. Reading an old run no longer replaces it as the project's last run.
+- The run page's Lead tab shows the same rows and cards (`Lead/RunRows.swift`). Correction, recovery and steering reuse the inspector forms through `InspectorPane`.
+
+**Fixed on the way**
+- A conversation is centred over its message box in a wide window.
+- An agent that takes over a second task is named once.
+- "Đã duyệt" comes from Core's approval event, not from the plan being readable (`DesktopState.approvedPlan`).
+
+**Verification**
+- `swift test`: 277 + 26 + 187 tests pass, no warnings.
+- The Swift–Rust contract (`--require-i4b`): matches 10/10 scenarios across 107 tests.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- New live cases with CLI doubles: hand over, plan, approve, result and accept in one conversation, and a retry that stays there. Width tests cover every decision card in the narrowest column.
+- **Pictures, not a screen check.** The Mac was locked, so the real run window was drawn off screen at 1024 × 740 and 1300 × 800 with CLI doubles: hand-over card, plan, working, result, accepted and stopped, in light or dark mode. The temporary test that drew them is removed.
+
+**Not covered**
+- On screen: clicking the cards, the sidebar, the toolbar buttons, scrolling and the bar at the top. The plan calls for a screen check at 1024 pt in light and dark mode, and it is still open.
+- Real CLIs.
+
+**Next:** U2. Before a push to `main`: rotate the P16 pins once for this Core, and finish the security review of Phases A and C, D2, B1a and K1.
+
 ## Lead reads the project (K1) and autonomy (B1a) · 2026-12-23
 
 The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [B1a](../../native/plans/core/B1A-autonomy.md). Both Core halves are merged into `claude/phase-c-mcp-gateway`, together with [D2](../../native/plans/core/D2-control-lanes.md). Nothing is pushed. Each part shows only when the connected Core offers it, so this build still works with today's Core.
@@ -28,8 +62,6 @@ The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [
 **Not covered**
 - On screen: the picker in New Run, an automatic correction in the journal, choosing a task for a finding, and light mode. Tests cover the labels and the rules.
 - Real CLIs.
-
-**Next:** S4. Before a push to `main`: rotate the P16 pins once for this Core, and finish the security review of Phases A and C, D2, B1a and K1.
 
 
 ## Chat first, S3 · 2026-12-22

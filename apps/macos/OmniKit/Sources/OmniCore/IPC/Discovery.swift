@@ -159,6 +159,9 @@ extension CoreIPC {
         public let origin: JSONValue?
         public let runs: [DiscoveryLinkedRun]?
 
+        /// The run this conversation is on: the newest linked one, retries included.
+        public var currentRun: Int64? { (runs ?? []).map(\.id).max() ?? runId }
+
         public var hasUnknownState: Bool { entries.contains(where: \.isUnknownState) }
         public var leadRequirement: CoreIPC.LeadRequirement { .init(provider: provider, model: model, effort: effort ?? "") }
         public var hasPendingQuestions: Bool { !(questions ?? []).isEmpty }

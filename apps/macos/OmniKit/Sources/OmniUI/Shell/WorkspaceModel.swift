@@ -35,6 +35,8 @@ public final class WorkspaceModel {
     public private(set) var readError: String?
     /// The last periodic read found no Core. A conversation has no run whose connection could say so.
     public private(set) var coreIsDown = false
+    /// The run being attached, so a conversation does not ask for it twice.
+    @ObservationIgnored private var opening: Int64?
     @ObservationIgnored private var historyLoading = false
     @ObservationIgnored private var memoryCache: ProjectMemory?
     @ObservationIgnored private var discoveryCache: DiscoverySession?
@@ -351,11 +353,14 @@ public final class WorkspaceModel {
     }
 
     /// Switch to a run from history. Core restores its gate; nothing is dispatched.
-    public func open(run id: Int64) async {
+    /// - Parameter remembers: whether the project opens on this run next time.
+    public func open(run id: Int64, remembers: Bool = true) async {
+        opening = id
+        defer { if opening == id { opening = nil } }
         guard await model.perform({ _ in try await self.session.attach(runID: id) }) else { return }
         let before = canonicalProject
         project = await session.projectURL
-        Self.remember(id, project: canonicalProject)
+        if remembers { Self.remember(id, project: canonicalProject) }
         // History is filtered by project, so another project's run brings its own list.
         if canonicalProject != before {
             discoveryCache?.setProject(canonicalProject)
@@ -400,6 +405,33 @@ public final class WorkspaceModel {
         if let id = await session.displayedRunID { Self.remember(id, project: canonicalProject) }
         await loadHistory(reset: true)
         await loadProjects(reset: true)
+    }
+
+    /// Reads the run a conversation is on, so its cards can show. Reading an old one must not replace
+    /// the unfinished run the project reopens on.
+    func showRun(of snapshot: CoreIPC.DiscoverySnapshot) async {
+        guard let run = snapshot.currentRun else { return }
+        let shown = model.run.flatMap { Int64($0.id) }
+        if let shown, RunPlace.shows(run: shown, parent: model.desktop?.facts.parent, in: snapshot) {
+            Self.remember(thread: snapshot.thread, of: shown, project: canonicalProject)
+            return
+        }
+        guard opening != run, discovery?.isHandingOver != true else { return }
+        let status = snapshot.runs?.first { $0.id == run }?.status
+        await open(run: run, remembers: status.map(RustWindow.reopens) ?? true)
+    }
+
+    /// The conversation of the run on display: the open one, or the one it was last shown in.
+    func thread(of run: Int64) -> Int64? {
+        if let snapshot = discoveryCache?.snapshot, RunPlace.owns(run: run, parent: nil, in: snapshot) { return snapshot.thread }
+        let saved = UserDefaults.standard.dictionary(forKey: Self.threadKey(canonicalProject)) as? [String: Int64]
+        return saved?["run"] == run ? saved?["thread"] : nil
+    }
+
+    nonisolated static func threadKey(_ project: String) -> String { "omni.native.lastThread." + project }
+
+    static func remember(thread: Int64, of run: Int64, project: String) {
+        UserDefaults.standard.set(["run": run, "thread": thread], forKey: threadKey(project))
     }
 
     nonisolated static func key(_ project: String) -> String { "omni.native.lastRun." + project }

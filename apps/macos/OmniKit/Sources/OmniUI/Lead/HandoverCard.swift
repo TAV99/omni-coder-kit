@@ -10,7 +10,11 @@ struct HandoverCard: View {
     @Bindable var session: DiscoverySession
     let snapshot: CoreIPC.DiscoverySnapshot
     let canSendCommands: Bool
-    var onRunStarted: (Int64) -> Void = { _ in }
+    var openRun: (Int64) -> Void = { _ in }
+    /// The run is on screen above and still works or waits for a decision, so there is nothing to hand over.
+    var isRunActive = false
+    /// The run is on screen above, so the card needs no way to it.
+    var showsRun = false
     /// Opens the team settings: with a name that team, without one a new team with this conversation's Lead.
     var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
 
@@ -53,7 +57,7 @@ struct HandoverCard: View {
             switch Stage(hasDesign: snapshot.design != nil, editing: form.isEditing, run: snapshot.runId) {
             case .invitation: invitation
             case .card: card
-            case .handedOver(let run): handedOver(run)
+            case .handedOver(let run): if !isRunActive { handedOver(run) }
             }
         }
         .onAppear { if !form.isEditing { form.showDesign(snapshot.design) } }
@@ -82,7 +86,7 @@ struct HandoverCard: View {
 
     private func handedOver(_ run: Int64) -> some View {
         HStack(spacing: Metrics.md) {
-            openButton(run)
+            if !showsRun { openButton(run) }
             Button("Sửa và giao lại…") { form.isEditing = true }
                 .buttonStyle(.link)
                 .disabled(!isIdle)
@@ -94,7 +98,7 @@ struct HandoverCard: View {
         Button("Mở run #\(run)") {
             Task {
                 await workspace.open(run: run)
-                onRunStarted(run)
+                openRun(run)
             }
         }
     }
@@ -137,11 +141,7 @@ struct HandoverCard: View {
             footer
         }
         .disabled(session.isHandingOver)
-        .padding(Metrics.contentPadding / 2)
-        .background(Palette.secondaryText.opacity(0.06), in: .rect(cornerRadius: Metrics.groupRadius))
-        .overlay { RoundedRectangle(cornerRadius: Metrics.groupRadius).strokeBorder(.quaternary) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bản giao việc")
+        .chatCard("Bản giao việc")
     }
 
     private var text: some View {
@@ -293,9 +293,8 @@ struct HandoverCard: View {
         // The card only shows for work with a run after "Sửa và giao lại".
         let again = snapshot.runId != nil
         Task {
-            if let run = await workspace.handOver(order, again: again) {
+            if await workspace.handOver(order, again: again) != nil {
                 form.isEditing = false
-                onRunStarted(run)
             } else {
                 // The refusal may be about a team saved elsewhere: show the current one.
                 await form.load(workspace, snapshot: session.snapshot ?? snapshot)
@@ -305,7 +304,7 @@ struct HandoverCard: View {
 
     private func retry(_ payload: DiscoveryOutstanding.Payload) async {
         guard case .designStartPlan = payload else { _ = await session.retryOutstanding(); return }
-        if let run = await workspace.retryDiscoveryStartPlan() { onRunStarted(run) }
+        _ = await workspace.retryDiscoveryStartPlan()
     }
 
     private func belongsHere(_ payload: DiscoveryOutstanding.Payload) -> Bool {

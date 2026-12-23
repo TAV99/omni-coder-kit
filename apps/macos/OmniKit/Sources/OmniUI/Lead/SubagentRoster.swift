@@ -108,7 +108,8 @@ enum SubagentRoster {
 
     /// The collapsed delegation line in the Lead thread.
     static func clusterTitle(_ deck: AgentDeck) -> String {
-        let names = deck.cards.map { $0.isReviewer ? "Reviewer" : $0.executor }
+        var names: [String] = []
+        for name in deck.cards.map({ $0.isReviewer ? "Reviewer" : $0.executor }) where !names.contains(name) { names.append(name) }
         let shown = Array(names.prefix(3))
         let rest = names.count - shown.count
         let list = rest > 0 ? shown.joined(separator: ", ") + " và \(rest) agent khác"

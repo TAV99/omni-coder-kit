@@ -1,25 +1,50 @@
 import OmniCore
 import SwiftUI
 
-/// The conversation with one CLI Lead: a new one, or the open thread with its hand-over card.
+/// The conversation with one CLI Lead: a new one, or the open thread with its hand-over card and the run it started.
 /// Opening, listing and reading spend zero CLI calls; sending text or answers runs one CLI Lead turn.
 struct DiscoveryView: View {
     let workspace: WorkspaceModel
     @Bindable var session: DiscoverySession
     let canSendCommands: Bool
+    /// Opens the run page, with every task, log and form.
     var openRun: (Int64) -> Void = { _ in }
     var openTeam: (CoreIPC.LeadRequirement, String?) -> Void = { _, _ in }
     var openSettings: (SettingsPage) -> Void = { _ in }
+    var links = CardLinks()
+    var openAgent: ((String) -> Void)?
+    @State private var showsMoment = true
+    @State private var isOpeningRun = false
     @State private var visibleHeight: CGFloat = 0
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
+
+    private var model: AppModel { workspace.model }
+
+    /// The run on display, when it is the one this conversation is on.
+    private var run: (id: Int64, moment: RunMoment)? {
+        guard let snapshot = session.snapshot, let id = model.run.flatMap({ Int64($0.id) }),
+              RunPlace.shows(run: id, parent: model.desktop?.facts.parent, in: snapshot),
+              let moment = RunMoment(model) else { return nil }
+        return (id, moment)
+    }
+
+    /// What makes the conversation read its run: another thread, or a run handed over from this one.
+    private struct RunKey: Equatable {
+        var thread: Int64?
+        var run: Int64?
+        var isHandingOver: Bool
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if let snapshot = session.snapshot {
                 // Where this work sits in Think → Plan → Cook → Check → Review → Ship, once there is work.
-                if snapshot.design != nil || snapshot.runId != nil {
-                    StageLine(office: OfficeStage.discovery(snapshot))
+                if run != nil || snapshot.design != nil || snapshot.runId != nil {
+                    Group {
+                        if run != nil, let stage = model.run?.stage { StageLine(current: stage) }
+                        else { StageLine(office: OfficeStage.discovery(snapshot)) }
+                    }
                         .padding(.horizontal, Metrics.lg)
                         .padding(.vertical, Metrics.sm)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -40,8 +65,24 @@ struct DiscoveryView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if session.snapshot != nil {
-                DiscoveryComposer(session: session, canSendCommands: canSendCommands)
+                // One box: it goes to the run's Lead while the run takes messages, then to this conversation again.
+                if let run, let chat = model.conversation, chat.runID == run.id, chat.canSend || chat.unsent != nil {
+                    RunComposer(model: model, thread: chat)
+                } else {
+                    DiscoveryComposer(session: session, canSendCommands: canSendCommands,
+                                      isRunOver: run != nil && model.desktop?.facts.isActive == false)
+                }
             }
+        }
+        .task(id: RunKey(thread: session.snapshot?.thread, run: session.snapshot?.currentRun, isHandingOver: session.isHandingOver)) {
+            guard let snapshot = session.snapshot, snapshot.currentRun != nil else { return }
+            isOpeningRun = true
+            await workspace.showRun(of: snapshot)
+            isOpeningRun = false
+        }
+        // The list of linked runs and what may be archived follow the run.
+        .onChange(of: RunStep(id: model.run?.id, status: model.desktop?.status)) { _, _ in
+            if run != nil, !session.isPending, !session.isSending { Task { _ = await session.refresh() } }
         }
         // The window's title already names the conversation.
         .toolbar {
@@ -49,6 +90,11 @@ struct DiscoveryView: View {
                 ToolbarItem(placement: .primaryAction) { threadMenu }
             }
         }
+    }
+
+    private struct RunStep: Equatable {
+        var id: String?
+        var status: String?
     }
 
     private var threadMenu: some View {
@@ -151,18 +197,23 @@ struct DiscoveryView: View {
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                     }
 
-                    ForEach(HandoverTalk.rows(session.talk)) { row in
-                        let entry = row.entry
-                        let previousQuestions = questionsBefore(entry.version)
-                        DiscoveryEntryRow(
-                            entry: entry,
-                            leadName: leadName,
-                            previousQuestions: previousQuestions,
-                            isLatestActiveQuestions: entry.version == snapshot.version && session.activeQuestions != nil,
-                            designOnCard: snapshot.runId == nil ? snapshot.design?.digest : nil,
-                            handedTo: row.team
-                        )
-                        .id(entry.version)
+                    let rows = HandoverTalk.rows(session.talk)
+                    let current = run?.id ?? snapshot.currentRun
+                    let anchor = current.flatMap { RunPlace.anchor(of: $0, in: session.talk, runs: snapshot.runs) }
+                    ForEach(RunPlace.rows(rows, run: current, anchor: anchor)) { row in
+                        switch row {
+                        case .step(let step):
+                            talkRow(step, snapshot: snapshot, leadName: leadName, isEarlierRun: step.entry.version != anchor)
+                                .id(step.id)
+                        case .run(let id):
+                            if run != nil {
+                                runRows(id, proxy: proxy)
+                            } else if isOpeningRun {
+                                ProgressView("Đang đọc run #\(id)…").controlSize(.small)
+                            } else {
+                                Button("Mở run #\(id)") { Task { await workspace.showRun(of: snapshot) } }
+                            }
+                        }
                     }
 
                     if let questions = session.activeQuestions {
@@ -181,16 +232,20 @@ struct DiscoveryView: View {
                             session: session,
                             snapshot: snapshot,
                             canSendCommands: canSendCommands,
-                            onRunStarted: openRun,
+                            openRun: openRun,
+                            isRunActive: run.map { ![.accepted, .rejected, .stopped].contains($0.moment) } ?? false,
+                            showsRun: run != nil,
                             openTeam: openTeam
                         )
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                         .id(cardID(snapshot))
                     }
+                    Color.clear.frame(height: 0).id(Self.end)
                 }
+                .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                 .padding(.horizontal, Metrics.contentPadding)
                 .padding(.vertical, Metrics.xl)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
                 .frame(minHeight: visibleHeight, alignment: .bottom)
             }
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
@@ -207,8 +262,63 @@ struct DiscoveryView: View {
             .onChange(of: session.isHandingOver) { _, isRunning in
                 if !isRunning, snapshot.runId == nil { proxy.scrollTo(cardID(snapshot), anchor: .bottom) }
             }
+            .onChange(of: model.conversation?.items.last?.messageId) { old, last in
+                if old != nil, run != nil, let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+            }
+            // A decision is read from its first line. Anything else follows the end of the conversation.
+            .onChange(of: run?.moment) { _, moment in
+                guard let moment else { return }
+                withAnimation {
+                    if moment.needsPerson { proxy.scrollTo(RunMomentView.id, anchor: .top) }
+                    else { proxy.scrollTo(Self.end, anchor: .bottom) }
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if run != nil {
+                    RunGateBanner(model: model, showsMoment: showsMoment) { id, anchor in
+                        withAnimation { proxy.scrollTo(id, anchor: anchor) }
+                    }
+                }
+            }
         }
     }
+
+    private func talkRow(_ row: HandoverTalk.Row, snapshot: CoreIPC.DiscoverySnapshot, leadName: String, isEarlierRun: Bool) -> some View {
+        let entry = row.entry
+        return VStack(alignment: .leading, spacing: Metrics.xs) {
+            DiscoveryEntryRow(
+                entry: entry,
+                leadName: leadName,
+                previousQuestions: questionsBefore(entry.version),
+                isLatestActiveQuestions: entry.version == snapshot.version && session.activeQuestions != nil,
+                designOnCard: snapshot.runId == nil ? snapshot.design?.digest : nil,
+                handedTo: row.team
+            )
+            // Only the newest run continues here. An earlier one keeps its page.
+            if isEarlierRun, entry.op == "design_start_plan", let earlier = entry.runId {
+                Button("Xem run #\(earlier)") { openRun(earlier) }.buttonStyle(.link).font(.callout)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func runRows(_ id: Int64, proxy: ScrollViewProxy) -> some View {
+        if let chat = model.conversation, chat.runID == id {
+            if chat.hasOlder {
+                Button("Tải tin cũ hơn của run này") { Task { await model.loadOlderChat() } }
+            }
+            RunRows(model: model, workspace: workspace, thread: chat, links: links, openAgent: openAgent,
+                    openDetails: { openRun(id) }, reveal: { row in withAnimation { proxy.scrollTo(row, anchor: .center) } },
+                    showsMoment: $showsMoment)
+        } else if let moment = RunMoment(model) {
+            // A run without a Lead conversation still has its decisions.
+            RunMomentView(model: model, workspace: workspace, moment: moment, openDetails: { openRun(id) })
+                .id(RunMomentView.id)
+                .onScrollVisibilityChange(threshold: 0.3) { showsMoment = $0 }
+        }
+    }
+
+    private static let end = "conversation-end"
 
     private func cardID(_ snapshot: CoreIPC.DiscoverySnapshot) -> String { "handover-\(snapshot.thread)" }
 

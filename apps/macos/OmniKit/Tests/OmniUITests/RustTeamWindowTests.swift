@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import OmniCore
+import SwiftUI
 import Testing
 @testable import OmniUI
 
@@ -249,6 +250,126 @@ struct RustTeamWindowTests {
         #expect(window.workspace.startingAutonomy == .balanced)
         await window.model.controlRun(.cancel)
         await f.stop()
+    }
+
+    /// S4: from the hand-over to the accepted result without leaving the conversation.
+    @Test func aRunIsPlannedDecidedAndAcceptedInItsConversation() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let workspace = window.workspace, model = window.model
+        let discovery = try #require(workspace.discovery)
+        let thread = try #require(await discovery.openThread(provider: .codex)).thread
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+        let design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        let team = try #require(await workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: team, workers: ["Backend", "Frontend"], test: "test.js")
+        let run = try #require(await workspace.handOver(order))
+
+        // The conversation stays where it is and holds the run, under the step that started it.
+        #expect(place(window, from: .thread(thread)) == .thread(thread))
+        await workspace.showRun(of: try #require(discovery.snapshot))
+        #expect(workspace.thread(of: run) == thread)
+        #expect(discovery.talk.first { $0.version == RunPlace.anchor(of: run, in: discovery.talk, runs: discovery.snapshot?.runs) }?.op == "design_start_plan")
+
+        _ = try await f.waitGate(direct, runID: run, kind: "plan")
+        try await window.core.refresh()
+        #expect(await shows(.plan, in: model) && model.canApprovePlan)
+        #expect(cardWidth(window) <= DiscoveryLayoutTests.narrowCard)
+        #expect(f.launches(".claude") + f.launches(".gemini") == 0)
+
+        // The next launch opens the unfinished run in this conversation.
+        let again = try await RustWindow.open(f.project, home: f.state)
+        #expect(await shows(.plan, in: again.model))
+        #expect(place(again, from: .newChat) == .thread(thread))
+
+        await model.approvePlan(version: try #require(model.desktop?.plan?.version))
+        _ = try await f.waitStatus(direct, runID: run, status: "awaiting_human")
+        try await window.core.refresh()
+        for _ in 0..<100 where model.desktop?.candidate == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(RunMoment(model) == .result)
+        let candidate = try #require(model.desktop?.candidate)
+        #expect(Set(candidate.files.map(\.path)) == ["a.js", "b.js"])
+        #expect(cardWidth(window) <= DiscoveryLayoutTests.narrowCard)
+
+        await model.decideCandidate(digest: candidate.reviewedDigest, accept: true)
+        try await window.core.refresh()
+        #expect(await shows(.accepted, in: model))
+        #expect(model.desktop?.approvedPlan == model.desktop?.plan?.version)
+        // Accepting picks the result. It writes nothing in the project.
+        #expect(try String(contentsOf: f.project.appendingPathComponent("a.js"), encoding: .utf8) == "// BASE_A")
+        await f.stop()
+    }
+
+    /// S4: a retry stays in the conversation, and reading an old run leaves the unfinished one as the project's.
+    @Test func aRetryStaysInTheConversation() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let workspace = window.workspace
+        let discovery = try #require(workspace.discovery)
+        let thread = try #require(await discovery.openThread(provider: .codex)).thread
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+        let design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        let team = try #require(await workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: team, workers: ["Backend", "Frontend"], test: "test.js")
+        let first = try #require(await workspace.handOver(order))
+        _ = try await f.waitGate(direct, runID: first, kind: "plan")
+        await window.model.controlRun(.cancel)
+        _ = try await f.waitStatus(direct, runID: first, status: "cancelled")
+        try await window.core.refresh()
+        #expect(await shows(.stopped, in: window.model))
+        // Cancelled at the gate: the plan was read, never approved.
+        #expect(window.model.desktop?.plan != nil && window.model.desktop?.approvedPlan == nil)
+        #expect(cardWidth(window) <= DiscoveryLayoutTests.narrowCard)
+
+        await workspace.retryRun(shareHandoff: false)
+        let child = try #require(window.model.run.flatMap { Int64($0.id) })
+        #expect(child != first)
+        // Before and after the conversation is read again.
+        #expect(place(window, from: .thread(thread)) == .thread(thread))
+        let fresh = try #require(await discovery.refresh())
+        #expect(fresh.currentRun == child)
+        #expect(RunPlace.anchor(of: child, in: discovery.talk, runs: fresh.runs) == RunPlace.anchor(of: first, in: discovery.talk, runs: fresh.runs))
+        #expect(WorkspaceModel.lastRun(project: workspace.canonicalProject) == child)
+
+        await workspace.open(run: first, remembers: false)
+        #expect(!RunPlace.shows(run: first, parent: nil, in: fresh))
+        #expect(WorkspaceModel.lastRun(project: workspace.canonicalProject) == child)
+        // Coming back to the conversation reads its newest run.
+        await workspace.showRun(of: fresh)
+        #expect(window.model.run?.id == String(child))
+        _ = try await f.waitGate(direct, runID: child, kind: "plan")
+        await window.model.controlRun(.cancel)
+        await f.stop()
+    }
+
+    /// The model applies what it read a moment after the read returns.
+    private func shows(_ moment: RunMoment, in model: AppModel) async -> Bool {
+        for _ in 0..<60 where RunMoment(model) != moment { try? await Task.sleep(for: .milliseconds(50)) }
+        return RunMoment(model) == moment
+    }
+
+    private func place(_ window: RustWindow.WindowSession, from current: SidebarItem) -> SidebarItem? {
+        window.model.run.flatMap { Int64($0.id) }.map {
+            RunPlace.selection(run: $0, parent: window.model.desktop?.facts.parent, from: current,
+                               open: window.workspace.discovery?.snapshot, thread: window.workspace.thread(of: $0))
+        }
+    }
+
+    /// The narrowest width the card at the end of the run can take.
+    private func cardWidth(_ window: RustWindow.WindowSession) -> CGFloat {
+        guard let moment = RunMoment(window.model) else { return .infinity }
+        let card = RunMomentView(model: window.model, workspace: window.workspace, moment: moment, openDetails: {})
+        return NSHostingController(rootView: card).sizeThatFits(in: CGSize(width: 1, height: 900)).width
     }
 
     @Test func ordinaryNewRunRemainsUsableAlongsideP3Discovery() async throws {

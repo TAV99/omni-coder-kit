@@ -13,6 +13,9 @@ public struct EvidenceChain: Equatable, Sendable {
 
     public var items: [Item]
 
+    /// What was checked before the person decides: the review, then the tests.
+    public var checks: [Item] { [items[1], items[3]] }
+
     public init(_ store: RunStore) {
         let drafts = store.tasks.values.sorted { $0.id < $1.id }.compactMap { task in
             task.draft.map { (task.id, $0) }

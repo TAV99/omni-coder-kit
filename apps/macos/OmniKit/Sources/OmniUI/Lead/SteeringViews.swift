@@ -22,7 +22,7 @@ struct SteeringInspector: View {
                 .disabled(!model.canSendCommands)
             Button("Chấp nhận") { decide(true) }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
+                .decisionShortcut()
                 .disabled(!model.canSendCommands)
         }
     }

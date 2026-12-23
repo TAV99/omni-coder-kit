@@ -11,6 +11,8 @@ import Testing
 @MainActor
 @Suite struct DiscoveryLayoutTests {
     static let narrowDetail: CGFloat = 440
+    /// What a card gets there, inside the page margins.
+    static let narrowCard = narrowDetail - 2 * Metrics.contentPadding
 
     private func discoveryView(project: String, catalog: Bool = false) throws -> DiscoveryView {
         let catalogMethods = catalog ? #","v1.models","v1.cli_status""# : ""

@@ -1,7 +1,7 @@
 # Chat first · 2026-12-22
 
-- **Status:** approved by the owner on 2026-12-22. S1, S2 and S3 are built. S4 is next. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
-- **Details of S1 to S3:** see the [desktop handoff](../../apps/macos/HANDOFF.md).
+- **Status:** approved by the owner on 2026-12-22. S1 to S4 are built. U2 is next. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
+- **Details of S1 to S4:** see the [desktop handoff](../../apps/macos/HANDOFF.md).
 - **Request:** the owner finds connecting Core, creating a run and running it too complicated. Omni should open ready to use and feel like chatting in Claude Desktop.
 
 ## What a person goes through today

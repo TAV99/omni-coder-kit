@@ -4,8 +4,6 @@ import SwiftUI
 /// "Trước khi giao việc": what approving will spend and who will check the work.
 struct PlanInspector: View {
     let model: AppModel
-    @State private var isAskingForChange = false
-    @State private var note = ""
 
     private var hasReviewer: Bool { model.store.desktop?.reviewer != nil || model.tasks.contains { $0.role == "Reviewer" } }
 
@@ -26,7 +24,7 @@ struct PlanInspector: View {
             fact("Lệnh gọi có thể tính phí", model.store.desktop != nil ? "Chỉ dùng CLI. Core có thể chuyển tác vụ sang worker được phép." : "Không có. API trả phí đang tắt. Nếu một model không khả dụng, run dừng việc đó và hỏi bạn.")
             fact("Hạn mức còn lại", "Không rõ. Các CLI không báo hạn mức cho Omni.")
             QuotaSection(model: model)
-            if let policy = model.desktop?.plan?.executionPolicy ?? model.desktop?.executionPolicy {
+            if let policy = model.planPolicy {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Lịch thực thi").bold()
                     ExecutionPolicySummary(policy: policy)
@@ -58,8 +56,7 @@ struct PlanInspector: View {
                     .foregroundStyle(Tone.error.text)
             }
         } actions: {
-            Button("Yêu cầu Lead sửa kế hoạch") { isAskingForChange = true }
-                .popover(isPresented: $isAskingForChange, arrowEdge: .top) { changeRequest }
+            PlanChangeButton(model: model, version: version, title: "Yêu cầu Lead sửa kế hoạch")
             if version != nil {
                 Text("Yêu cầu sửa giữ nguyên quyền đã cấp; các worker vẫn chờ đến khi bạn duyệt bản mới. Tin nhắn cho Lead không thay cho duyệt.")
                     .font(.callout)
@@ -72,13 +69,8 @@ struct PlanInspector: View {
             }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(hasReviewer == false || model.canSendCommands == false || !policyReviewable)
+                .disabled(!model.canApprovePlan)
         }
-    }
-
-    /// A gate policy with settings this build cannot show must not be approved from here.
-    private var policyReviewable: Bool {
-        (model.desktop?.plan?.executionPolicy ?? model.desktop?.executionPolicy)?.isRepresentable ?? true
     }
 
     private var accounts: String {
@@ -92,30 +84,5 @@ struct PlanInspector: View {
             Text(title).bold()
             Text(value).fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    private var changeRequest: some View {
-        VStack(alignment: .leading, spacing: Metrics.md) {
-            Text("Lead sẽ sửa gì?").bold()
-            TextField("Ví dụ: tách phần UI thành hai việc", text: $note, axis: .vertical)
-                .lineLimit(3...6)
-                .frame(width: 280)
-            HStack {
-                Spacer()
-                Button("Hủy", role: .cancel) { isAskingForChange = false }
-                Button("Gửi cho Lead") {
-                    let text = note
-                    note = ""
-                    isAskingForChange = false
-                    let shown = version
-                    Task {
-                        if let shown { await model.requestPlanChange(version: shown, note: text) }
-                        else { await model.requestPlanChange(note: text) }
-                    }
-                }
-                .disabled(note.trimmingCharacters(in: .whitespaces).isEmpty || note.utf8.count > 2048)
-            }
-        }
-        .padding()
     }
 }
