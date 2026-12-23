@@ -475,6 +475,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
             "worker_capabilities":crate::graph::Policy::worker_capabilities(),
             "run_budget_capabilities":crate::run_budget::Limits::capabilities(),
+            "autonomy_capabilities":{"version":1,"profiles":["strict","balanced","trusted_local"],"auto_correction_rounds":2,"assign_findings":true},
             "pid":std::process::id(), "running":shared.running.load(Ordering::Acquire),
             "version":env!("CARGO_PKG_VERSION")});
         if shared.restart_required.load(Ordering::Acquire) {
@@ -1663,6 +1664,9 @@ mod control_lane_tests {
             running: AtomicUsize::new(1),
             restart_required: AtomicBool::new(false),
         });
+        let health = dispatch(&shared, "v1.health", json!({})).unwrap();
+        assert_eq!(health["autonomy_capabilities"]["version"], 1);
+        assert_eq!(health["autonomy_capabilities"]["assign_findings"], true);
         let lanes = Lanes::new();
         let (started, ready) = mpsc::channel();
         // Scope always releases the waiters before Lanes joins, including on a

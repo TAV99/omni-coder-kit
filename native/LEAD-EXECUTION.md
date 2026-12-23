@@ -138,3 +138,39 @@ The split fixture uses three tasks and an extra 4 KiB of source text in one modu
 Formatting and Clippy with warnings denied passed. The offline release suite passed 231 tests including 45 E2E cases. Four opt-in checks were skipped (installed CLI versions and three P16 artifact or restore checks).
 
 The first P15B run overlapped the Rust suite. Its four-second quota fixture reached candidate review with no recorded wait and the Swift wait assertion timed out. Both isolated reruns on the same Core binary matched 10/10 scenarios across 40 passing tests each, including the quota test. No timeout or fixture adjustment was made to obtain those results. This timing sensitivity remains relevant when running the suites concurrently. The contract covers existing client compatibility. The new controls still require desktop implementation and verification.
+
+## Autonomy profiles
+
+The person can choose `strict`, `balanced` or `trusted_local` in the frozen
+execution policy. The assembly and plan show the choice. No choice preserves the
+existing workflow; a Lead response, worker output or chat message cannot choose
+or change it. Clients must negotiate `health.autonomy_capabilities.version == 1`.
+
+Strict enables manual worker recovery and Lead questions. Balanced automatically
+selects every routable mandatory review finding, including findings on different
+tasks. Suggestions alone and mandatory findings with no valid task are shown to
+the person. Core forces the selected targets into correction even if the Lead's
+`redo` list omits one; normal dependency invalidation still applies.
+
+Two rounds cover automatic review corrections and failed-test retries together.
+After the automatic allowance is used, NEEDS_FIX asks for one final human
+correction. An earlier fallback to human correction also consumes that final
+human round. No more rounds follow it. Strict and runs without a profile keep
+existing correction limits. A configured run budget further bounds automation;
+every automatic review correction spends one retry, and an exhausted retry
+allowance opens the human gate. No profile creates a budget or a quota wait bound.
+
+Trusted Local requires isolation in the resulting policy. New editing runs get
+isolation through normal request expansion. It may accept a structural replan
+only when it preserves workers, reviewer, file ownership and approved grants,
+does not enlarge the graph's write union, and requires no new run. Other proposals
+wait for the person. Core persists its own author and profile before dispatch,
+atomically with new task declarations for replans. Human and Core decisions
+cannot both consume the same proposal. Automation waits behind pause and never
+runs after cancellation or ahead of an undelivered human command.
+
+Design/team, plan, candidate, tools, delivery and paid access still require a
+person in every profile. Existing tool permissions remain per invocation.
+Following interruption, recovery is explicit and creates a child without a
+profile. Strict's raised flags and every other policy restriction stay in that
+child. A retry through Start receives only the profile named by the new request.

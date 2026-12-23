@@ -288,7 +288,17 @@ impl Timeline {
             | "stop_turn"
             | "cancel_task" => fields(
                 &parse()?,
-                &["version", "task_id", "worker", "turn_id", "finding_ids"],
+                &[
+                    "version",
+                    "task_id",
+                    "worker",
+                    "turn_id",
+                    "finding_ids",
+                    "task_ids",
+                    "decided_by",
+                    "profile",
+                    "round",
+                ],
             ),
             "worker_question"
             | "worker_lead_answer"
@@ -408,6 +418,8 @@ impl Timeline {
                         "graph_version",
                         "replaced",
                         "added",
+                        "decided_by",
+                        "profile",
                     ],
                 )
             }

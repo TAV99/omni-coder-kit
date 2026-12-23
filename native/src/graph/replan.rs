@@ -239,7 +239,35 @@ impl Graph {
 }
 
 impl Graph {
-    pub(super) fn proposal(
+    pub(crate) fn profile_replan_allowed(
+        &self,
+        next: &Self,
+        before: &[Agent],
+        after: &[Agent],
+    ) -> bool {
+        if self.schedule.as_ref().and_then(|s| s.policy.autonomy) != Some(Autonomy::TrustedLocal) {
+            return false;
+        }
+        let roles = |team: &[Agent]| {
+            team.iter()
+                .filter(|a| a.role == "worker" || a.role == "reviewer")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if roles(before) != roles(after) {
+            return false;
+        }
+        // Preserve ownership as well as the union, including shared-file owners.
+        next.tasks.iter().all(|t| {
+            t.writes.iter().all(|path| {
+                self.tasks
+                    .iter()
+                    .any(|old| old.worker == t.worker && old.writes.contains(path))
+            })
+        })
+    }
+
+    pub(crate) fn proposal(
         &self,
         team: &[Agent],
         completed: &Files,

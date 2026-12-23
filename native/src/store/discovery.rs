@@ -403,7 +403,7 @@ impl Pool {
         execution_policy: Option<crate::graph::Policy>,
     ) -> Result<Self> {
         if let Some(policy) = &execution_policy {
-            policy.validate()?;
+            policy.validate_request(!crate::worker::providers::legacy())?;
         }
         ensure!(t.snapshot.approved, "Review the design first");
         let team = db.team(&preset)?;
@@ -443,6 +443,9 @@ impl Pool {
         pins: Option<&crate::worker::providers::Pins>,
     ) -> Result<Option<ResultStep>> {
         if crate::worker::providers::legacy() {
+            if let Some(policy) = &self.execution_policy {
+                policy.validate_result()?;
+            }
             return Ok(None);
         }
         let members = self

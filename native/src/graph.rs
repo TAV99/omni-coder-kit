@@ -18,7 +18,7 @@ pub(crate) use wave::Wave;
 mod worktree;
 pub(crate) use worktree::FAILURE as WORKSPACE_FAILURE;
 mod schedule;
-pub(crate) use schedule::Policy;
+pub(crate) use schedule::{Autonomy, Policy};
 mod steering;
 use checkpoint::{Checkpoint, Submission};
 mod manager;
@@ -233,9 +233,53 @@ impl TaskOutput {
     }
 }
 
+/// All mandatory findings must be routable before Core can take a correction.
+/// Human gates keep the original findings, including an unroutable finding.
+pub(crate) fn correction_choice(
+    profile: Autonomy,
+    review: &Value,
+    tasks: &[Task],
+    round: u64,
+) -> Option<Value> {
+    if !profile.corrects() || !(1..=2).contains(&round) || review["verdict"] != "NEEDS_FIX" {
+        return None;
+    }
+    let mandatory = review["findings"]
+        .as_array()?
+        .iter()
+        .filter(|f| f["severity"] == "must_fix")
+        .collect::<Vec<_>>();
+    if mandatory.is_empty()
+        || mandatory.iter().any(|f| {
+            !f["id"].as_str().is_some_and(crate::label)
+                || !tasks.iter().any(|t| {
+                    f["task_id"] == t.id
+                        && f.get("path")
+                            .is_none_or(|p| p.is_null() || t.writes.iter().any(|w| p == w))
+                })
+        })
+    {
+        return None;
+    }
+    let ids = mandatory
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    if ids.len() != mandatory.len() {
+        return None;
+    }
+    let targets = mandatory
+        .iter()
+        .map(|f| f["task_id"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    Some(
+        json!({"decided_by":"profile","profile":profile,"round":round,"version":round,"task_ids":targets,"finding_ids":ids}),
+    )
+}
+
 pub struct Round<'a> {
     pub routes: &'a crate::routes::Routes,
-    pub correction_target: Option<String>,
+    pub correction_target: Vec<String>,
     pub answer: &'a (dyn Fn(Value) + Sync),
     pub interactive: Option<&'a crate::interaction::Interaction>,
     pub team: &'a [Agent],
@@ -651,7 +695,7 @@ mod tests {
         let result = graph
             .execute(&Round {
                 routes: &Default::default(),
-                correction_target: None,
+                correction_target: vec![],
                 answer: &|_| {},
                 interactive: None,
                 team: &team,
@@ -760,7 +804,7 @@ mod tests {
             let base = json!({"source":{"shared.py":"original"}}).to_string();
             let result = graph.execute(&Round {
                 routes: &Default::default(),
-                correction_target: None,
+                correction_target: vec![],
                 answer: &|_| {},
                 interactive: None,
                 team: &team,

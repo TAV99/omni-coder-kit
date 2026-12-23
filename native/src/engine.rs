@@ -44,6 +44,7 @@ enum Verdict {
 #[serde(deny_unknown_fields)]
 struct Finding {
     id: String,
+    #[serde(default)]
     task_id: String,
     severity: String,
     title: String,
@@ -913,8 +914,19 @@ fn execute(
     let mut proposals: Vec<String> = Vec::new();
     let mut prior_tasks = HashMap::new();
     let mut feedback = String::new();
-    let mut correction_target = None;
-    let limit = if workspace.is_some() { 2 } else { 1 };
+    let mut correction_target = Vec::new();
+    let profiled = interactive
+        .and_then(|u| u.execution_policy.as_ref())
+        .and_then(|p| p.autonomy)
+        .is_some_and(crate::graph::Autonomy::corrects);
+    let mut human_last = false;
+    let limit = if profiled {
+        3
+    } else if workspace.is_some() {
+        2
+    } else {
+        1
+    };
     for attempt in 0..=limit {
         active(cancelled)?;
         let stage = if attempt == 0 { "cook" } else { "fix" };
@@ -923,7 +935,7 @@ fn execute(
         proposals = if let Some(graph) = &mut dag {
             let merged = graph.execute(&graph::Round {
                 routes,
-                correction_target: correction_target.take(),
+                correction_target: std::mem::take(&mut correction_target),
                 answer: &|m| answer(stage, m),
                 interactive,
                 team,
@@ -1056,7 +1068,7 @@ fn execute(
                     emit("test", "Core", "tests_failed", &proof.report);
                 }
                 ensure!(
-                    attempt < limit,
+                    attempt < if profiled { 2 } else { limit } && !human_last,
                     "Build or tests did not pass within the correction limit"
                 );
                 routes.budget.retry(1, "test_correction", stage, emit)?;
@@ -1134,7 +1146,7 @@ fn execute(
             "Invalid reviewer notes"
         );
         context::check_text(&review.notes)?;
-        if review.findings.is_empty() && matches!(review.verdict, Verdict::NeedsFix) {
+        if !profiled && review.findings.is_empty() && matches!(review.verdict, Verdict::NeedsFix) {
             review.findings.push(Finding {
                 id: format!("review-{}", attempt + 1),
                 task_id: tasks[0].id.clone(),
@@ -1155,8 +1167,9 @@ fn execute(
                     && matches!(f.severity.as_str(), "must_fix" | "suggestion")
                     && !(f.severity == "must_fix" && matches!(review.verdict, Verdict::Approve))
                     && f.line.is_none_or(|n| n > 0 && f.path.is_some())
-                    && tasks.iter().any(|t| t.id == f.task_id
-                        && f.path.as_ref().is_none_or(|p| t.writes.contains(p))),
+                    && (tasks.iter().any(|t| t.id == f.task_id
+                        && f.path.as_ref().is_none_or(|p| t.writes.contains(p)))
+                        || profiled && f.severity == "must_fix"),
                 "Invalid reviewer finding"
             );
             context::check_text(&f.title)?;
@@ -1202,14 +1215,28 @@ fn execute(
                 ));
             }
             Verdict::Reject => bail!("Reviewer rejected the proposal: {}", review.notes),
-            Verdict::NeedsFix if attempt < limit => {
+            Verdict::NeedsFix if attempt < limit && !human_last => {
                 feedback = review.notes;
                 if let Some(ui) = interactive {
+                    ui.correction_tasks(&tasks);
                     let gate =
                         json!({"kind":"correction","version":attempt+1,"findings":review.findings});
                     emit("check", "Core", "awaiting_input", &gate.to_string());
                     let choice = ui.wait(cancelled, &|m| answer("check", m))?;
-                    correction_target = choice["task_id"].as_str().map(str::to_owned);
+                    ensure!(
+                        choice["version"] == attempt + 1,
+                        "Stale correction decision"
+                    );
+                    if choice["decided_by"] == "profile" {
+                        correction_target = serde_json::from_value(choice["task_ids"].clone())?;
+                    } else {
+                        correction_target = choice["task_id"]
+                            .as_str()
+                            .map(str::to_owned)
+                            .into_iter()
+                            .collect();
+                        human_last = profiled;
+                    }
                     review.findings.retain(|f| {
                         choice["finding_ids"]
                             .as_array()
@@ -1970,3 +1997,16 @@ mod tests {
 #[cfg(all(test, target_os = "macos"))]
 #[path = "engine_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+mod autonomy_tests {
+    use super::*;
+    #[test]
+    fn autonomy_03_unroutable_must_fix_survives_decoding_for_human_gate() {
+        let raw = r#"{"verdict":"NEEDS_FIX","notes":"Needs owner routing","findings":[{"id":"F1","severity":"must_fix","title":"Missing target","suggestion":"Ask"}]}"#;
+        let review: Review =
+            serde_json::from_str(raw).expect("preserve the finding for the human gate");
+        assert_eq!(review.findings.len(), 1);
+        assert!(review.findings[0].task_id.is_empty());
+    }
+}

@@ -9,6 +9,8 @@ pub(crate) mod memory;
 mod questions;
 pub(crate) mod quota;
 mod replan;
+#[cfg(test)]
+pub(crate) use replan::autonomy_tests::replan as autonomy_replan_fixture;
 mod session;
 pub(crate) mod steering;
 pub(crate) mod tools;
@@ -346,7 +348,20 @@ pub(crate) fn reviewed_output(
                 if kind != "tests_passed" {
                     build_digest = None;
                     corrections += 1;
-                    ensure!(corrections <= 2, "Test correction limit");
+                    ensure!(
+                        corrections
+                            <= if job
+                                .execution_policy
+                                .as_ref()
+                                .and_then(|p| p.autonomy)
+                                .is_some_and(crate::graph::Autonomy::corrects)
+                            {
+                                3
+                            } else {
+                                2
+                            },
+                        "Test correction limit"
+                    );
                     proposals.clear();
                     expected_phase = "fix";
                 } else {
@@ -387,7 +402,19 @@ pub(crate) fn reviewed_output(
                 if kind == "needs_fix" {
                     corrections += 1;
                     ensure!(
-                        corrections <= if job.test.is_some() { 2 } else { 1 },
+                        corrections
+                            <= if job
+                                .execution_policy
+                                .as_ref()
+                                .and_then(|p| p.autonomy)
+                                .is_some_and(crate::graph::Autonomy::corrects)
+                            {
+                                3
+                            } else if job.test.is_some() {
+                                2
+                            } else {
+                                1
+                            },
                         "Review correction limit"
                     );
                     proof = None;
@@ -530,6 +557,17 @@ impl Store {
         link: Option<discovery::Step>,
         editing: Editing<'_>,
     ) -> Result<Started> {
+        let profiled = job
+            .execution_policy
+            .as_ref()
+            .is_some_and(|p| p.autonomy.is_some());
+        let expands = profiled && matches!(&editing, Editing::Fresh(_));
+        if profiled {
+            ensure!(
+                !job.rehearsal && (expands || job.interactive && job.coordinated),
+                "Autonomy requires live interactive coordination after expansion"
+            );
+        }
         ensure!(
             !job.allow_paid || job.team.iter().all(|a| a.fallback_clis.is_empty()),
             "Role recovery requires CLI-only execution"
@@ -540,21 +578,21 @@ impl Store {
         );
         if let Some(policy) = &job.execution_policy {
             ensure!(
-                job.interactive && job.coordinated && !job.rehearsal,
+                policy.autonomy.is_some() || (job.interactive && job.coordinated && !job.rehearsal),
                 "Execution policy requires live interactive coordination"
             );
-            policy.validate()?;
+            policy.validate_request(expands)?;
         }
         ensure!(
             !job.worker_questions || (job.interactive && job.coordinated && !job.rehearsal),
             "Worker questions require live interactive coordination"
         );
         ensure!(
-            !job.manual_recovery || job.interactive && job.coordinated,
+            !job.manual_recovery || expands || job.interactive && job.coordinated,
             "Manual recovery requires interactive coordination"
         );
         ensure!(
-            !job.interactive_questions || job.interactive,
+            !job.interactive_questions || expands || job.interactive,
             "Questions require interactive CLI mode"
         );
         ensure!(
@@ -618,7 +656,7 @@ impl Store {
             "Use a canonical absolute project directory"
         );
         validate_team(&job.team)?;
-        crate::graph::validate_mode(&job.team, job.coordinated, job.test.as_deref())?;
+        crate::graph::validate_mode(&job.team, job.coordinated || expands, job.test.as_deref())?;
         workspace::validate_mode(
             &job.team,
             job.test.as_deref(),
@@ -629,7 +667,8 @@ impl Store {
             job.rehearsal || job.allow_paid || !job.team.iter().any(|a| a.connection == "api"),
             "Paid API use requires explicit consent on each run"
         );
-        let mut request_digest = None;
+        let profile = job.execution_policy.as_ref().and_then(|p| p.autonomy);
+        let mut request_digest = profile.map(|_| workspace::hash(&raw));
         if let Editing::Fresh(check) = editing {
             let Some(pins) = check else {
                 return Ok(Started::Probe(job.team));
@@ -642,6 +681,18 @@ impl Store {
             )?);
             job.interactive = true;
             job.coordinated = true;
+            raw = serde_json::to_string(&job)?;
+        }
+        if let Some(profile) = profile {
+            ensure!(
+                job.interactive && job.coordinated && !job.rehearsal,
+                "Autonomy requires live interactive coordination after expansion"
+            );
+            job.execution_policy.as_ref().unwrap().validate_result()?;
+            if profile == crate::graph::Autonomy::Strict {
+                job.manual_recovery = true;
+                job.interactive_questions = true;
+            }
             raw = serde_json::to_string(&job)?;
         }
         let mut handoff = String::new();
@@ -772,7 +823,29 @@ impl Store {
             )? == 1,
             "Run no longer active"
         );
-        artifacts::publish(&tx, id, phase, agent, kind, message)?;
+        let profiled_gate = kind == "awaiting_input"
+            && serde_json::from_str::<Value>(message).is_ok_and(|v| v["kind"] == "correction")
+            && tx
+                .query_row("SELECT job FROM runs WHERE id=?1", [id], |r| {
+                    r.get::<_, String>(0)
+                })
+                .ok()
+                .and_then(|s| serde_json::from_str::<Job>(&s).ok())
+                .and_then(|j| j.execution_policy)
+                .and_then(|p| p.autonomy)
+                .is_some_and(crate::graph::Autonomy::corrects);
+        artifacts::publish(
+            &tx,
+            id,
+            phase,
+            agent,
+            if profiled_gate {
+                "correction_proposed"
+            } else {
+                kind
+            },
+            message,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -1218,5 +1291,256 @@ mod tests {
             assert_eq!(run["status"], "failed", "{key}");
             assert_eq!(run["output"], Value::Null);
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod autonomy_tests {
+    use super::*;
+
+    pub(crate) fn fixture(profile: &str) -> (tempfile::TempDir, Store, i64) {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        for name in ["a.js", "b.js", "test.js"] {
+            std::fs::write(project.join(name), "// base").unwrap();
+        }
+        let mut team = crate::default_team();
+        for (i, path) in [(1, "a.js"), (2, "b.js")] {
+            team[i].permission = "edit".into();
+            team[i].scope = path.into();
+        }
+        let mut db = Store::open(dir.path()).unwrap();
+        let job: Job = serde_json::from_value(json!({"key":"test","project":project.canonicalize().unwrap(),"goal":"Sum",
+            "team":team,"test":"test.js","interactive":true,"coordinated":true,"rehearsal":false,
+            "execution_policy":{"autonomy":profile,"workspace":"isolated","worker_context":"task"}})).unwrap();
+        let Started::New(launch) = db.start(job, true).unwrap() else {
+            panic!("new run expected")
+        };
+        (dir, db, launch.id)
+    }
+
+    pub(crate) fn correction_fixture() -> (tempfile::TempDir, Store, i64, Value) {
+        let (dir, mut db, id) = fixture("balanced");
+        db.0.execute("UPDATE runs SET job=json_set(job,'$.execution_policy.workspace','snapshot') WHERE id=?1",[id]).unwrap();
+        let run = db.run(id).unwrap();
+        let team: Vec<Agent> = serde_json::from_value(run["team"].clone()).unwrap();
+        let tasks = json!({"tasks":[{"id":"a","task":"a","worker":"Backend","writes":["a.js"],"depends_on":[]},
+            {"id":"b","task":"b","worker":"Frontend","writes":["b.js"],"depends_on":[]}]});
+        let mut graph = crate::graph::Graph::parse(&tasks.to_string(), &team).unwrap();
+        db.update(id, "plan", "Lead", "task_graph", &tasks.to_string())
+            .unwrap();
+        let inputs = std::collections::HashMap::from([
+            ("Backend", json!({"source":{"a.js":"// base"}}).to_string()),
+            ("Frontend", json!({"source":{"b.js":"// base"}}).to_string()),
+        ]);
+        let events = std::sync::Mutex::new(Vec::new());
+        graph.execute(&crate::graph::Round {routes:&Default::default(),correction_target:vec![],answer:&|_|{},interactive:None,
+            team:&team,inputs:&inputs,goal:"test",stage:"cook",guidance:"",attempt:1,feedback:"",prior:&Default::default(),cancel:&std::sync::atomic::AtomicBool::new(false),
+            emit:&|p,a,k,m|events.lock().unwrap().push((p.to_owned(),a.to_owned(),k.to_owned(),m.to_owned())),
+            invoke:&|a,_|Ok(json!({"summary":"done","files":[{"path":a.scope,"content":"module.exports=1;"}]}).to_string())}).unwrap();
+        for (p, a, k, m) in events.into_inner().unwrap() {
+            db.update(id, &p, &a, &k, &m).unwrap();
+        }
+        let review = json!({"verdict":"NEEDS_FIX","notes":"both","findings":[{"id":"F1","task_id":"a","severity":"must_fix","title":"a","suggestion":"fix"},{"id":"F2","task_id":"b","severity":"must_fix","title":"b","suggestion":"fix"}]});
+        db.update(
+            id,
+            "check",
+            "Review",
+            "structured_review",
+            &review.to_string(),
+        )
+        .unwrap();
+        db.update(id, "check", "Review", "needs_fix", "both")
+            .unwrap();
+        let gate = json!({"kind":"correction","version":1,"findings":review["findings"]});
+        db.update(id, "check", "Core", "awaiting_input", &gate.to_string())
+            .unwrap();
+        (dir, db, id, gate)
+    }
+    pub(crate) fn event_count(db: &Store, id: i64, kind: &str) -> i64 {
+        db.0.query_row(
+            "SELECT count(*) FROM events WHERE run_id=?1 AND kind=?2",
+            (id, kind),
+            |r| r.get(0),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn autonomy_03_pause_cancel_and_undelivered_message_block_correction() {
+        for status in ["paused", "cancelling", "message"] {
+            let (dir, mut db, id, gate) = correction_fixture();
+            if status == "message" {
+                db.update(
+                    id,
+                    "check",
+                    "Human",
+                    "lead_message",
+                    r#"{"message_id":1,"text":"wait"}"#,
+                )
+                .unwrap();
+            } else if status == "paused" {
+                db.pause(id, true).unwrap();
+            } else {
+                db.cancel(id).unwrap();
+            }
+            assert!(
+                Store::publish_profile(dir.path(), id, &gate, &Default::default(), true)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(event_count(&db, id, "correction_requested"), 0);
+        }
+    }
+    #[test]
+    fn assign_findings_restart_replays_human_decision_once() {
+        let (dir, mut db, id, mut gate) = correction_fixture();
+        gate["findings"][0]["task_id"] = json!("missing");
+        db.0.execute(
+            "UPDATE events SET message=?1 WHERE run_id=?2 AND kind='awaiting_input'",
+            (gate.to_string(), id),
+        )
+        .unwrap();
+        let review = json!({"verdict":"NEEDS_FIX","findings":gate["findings"]});
+        db.0.execute(
+            "UPDATE events SET message=?1 WHERE run_id=?2 AND kind='structured_review'",
+            (review.to_string(), id),
+        )
+        .unwrap();
+        assert!(
+            Store::publish_profile(dir.path(), id, &gate, &Default::default(), true)
+                .unwrap()
+                .is_none(),
+            "Core must not assign the finding"
+        );
+        let choice = json!({"id":id,"version":1,"task_id":"a","finding_ids":["F1"],"note":"Person chooses a"});
+        db.update(
+            id,
+            "check",
+            "Human",
+            "correction_requested",
+            &choice.to_string(),
+        )
+        .unwrap();
+        let before = db
+            .graph(id)
+            .expect("valid human assignment replays before restart");
+        drop(db);
+        let db = Store::open(dir.path()).unwrap();
+        let after = db
+            .graph(id)
+            .expect("valid human assignment replays after restart");
+        assert_eq!(before["tasks"], after["tasks"]);
+        assert_eq!(event_count(&db, id, "correction_requested"), 1);
+        for (field, value) in [
+            ("finding_ids", json!(["F2"])),
+            ("finding_ids", json!(["F1", "F1"])),
+            ("finding_ids", json!(["unknown"])),
+            ("task_id", json!("unknown")),
+            ("version", json!(0)),
+        ] {
+            let mut forged = choice.clone();
+            forged[field] = value;
+            db.0.execute(
+                "UPDATE events SET message=?1 WHERE run_id=?2 AND kind='correction_requested'",
+                (forged.to_string(), id),
+            )
+            .unwrap();
+            assert!(db.graph(id).is_err(), "forged {field} accepted");
+        }
+        db.0.execute(
+            "UPDATE events SET message=?1 WHERE run_id=?2 AND kind='correction_requested'",
+            (choice.to_string(), id),
+        )
+        .unwrap();
+        assert!(db.graph(id).is_ok());
+        assert_eq!(event_count(&db, id, "correction_requested"), 1);
+    }
+
+    #[test]
+    fn autonomy_03_auto_correction_is_durable_once_and_strict_never_decides() {
+        let (dir, db, id, gate) = correction_fixture();
+        let decision = Store::publish_profile(dir.path(), id, &gate, &Default::default(), true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision["task_ids"], json!(["a", "b"]));
+        assert_eq!(event_count(&db, id, "correction_requested"), 1);
+        assert_eq!(event_count(&db, id, "awaiting_input"), 0);
+        assert!(Store::publish_profile(dir.path(), id, &gate, &Default::default(), true).is_err());
+        assert_eq!(event_count(&db, id, "correction_requested"), 1);
+        assert_eq!(
+            event_count(&db, id, "awaiting_input"),
+            0,
+            "duplicate proposal reopened a human gate"
+        );
+        db.0.execute(
+            "UPDATE runs SET job=json_set(job,'$.execution_policy.autonomy','strict') WHERE id=?1",
+            [id],
+        )
+        .unwrap();
+        assert!(
+            db.graph(id).is_err(),
+            "Core correction in an otherwise valid strict journal"
+        );
+    }
+    #[test]
+    fn autonomy_02_strict_expands_false_flags_and_replays_original() {
+        let (dir, mut db, id) = fixture("strict");
+        let raw: String =
+            db.0.query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))
+                .unwrap();
+        let mut job: Job = serde_json::from_str(&raw).unwrap();
+        assert!(job.manual_recovery && job.interactive_questions);
+        job.manual_recovery = false;
+        job.interactive_questions = false;
+        assert!(matches!(db.start(job,true).unwrap(),Started::Existing(n) if n==id));
+        drop(dir);
+    }
+    #[test]
+    fn autonomy_02_true_flags_are_never_relaxed() {
+        for profile in ["balanced", "trusted_local"] {
+            let (_dir, mut db, id) = fixture(profile);
+            let raw: String =
+                db.0.query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))
+                    .unwrap();
+            let mut job: Job = serde_json::from_str(&raw).unwrap();
+            db.cancel(id).unwrap();
+            db.finish(id, Err(anyhow::anyhow!("Cancelled"))).unwrap();
+            job.key = "explicit".into();
+            job.manual_recovery = true;
+            job.interactive_questions = true;
+            let Started::New(launch) = db.start(job, true).unwrap() else {
+                panic!("new run")
+            };
+            assert!(launch.job.manual_recovery && launch.job.interactive_questions);
+        }
+    }
+    #[test]
+    fn autonomy_02_incompatible_modes_have_clear_reason() {
+        let (_dir, mut db, id) = fixture("balanced");
+        let raw: String =
+            db.0.query_row("SELECT job FROM runs WHERE id=?1", [id], |r| r.get(0))
+                .unwrap();
+        for field in ["interactive", "coordinated"] {
+            let mut v: Value = serde_json::from_str(&raw).unwrap();
+            v[field] = json!(false);
+            v["key"] = json!(field);
+            let error = db
+                .start(serde_json::from_value(v).unwrap(), true)
+                .err()
+                .unwrap()
+                .to_string();
+            assert!(
+                error.contains("Autonomy requires live interactive coordination"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn autonomy_01_legacy_job_bytes_are_unchanged() {
+        let raw = r#"{"key":"legacy","project":"/tmp/autonomy-legacy","goal":"Sum","team":[],"rehearsal":true,"allow_paid":false,"parent":null,"share_handoff":false}"#;
+        let job: Job = serde_json::from_str(raw).unwrap();
+        assert_eq!(serde_json::to_string(&job).unwrap(), raw);
     }
 }

@@ -11,6 +11,17 @@ impl Replay {
         }
     }
 
+    pub(crate) fn profile_replan_choice(&self, team: &[Agent], gate: &Value) -> Option<Value> {
+        let (expected, next) = self.preview.as_ref()?;
+        let current = self.plan.as_ref()?;
+        if expected != gate || !current.profile_replan_allowed(next.as_ref()?, team, team) {
+            return None;
+        }
+        let mut choice = crate::interaction::replan_choice(gate, "accept");
+        choice["decided_by"] = json!("profile");
+        choice["profile"] = json!(Autonomy::TrustedLocal);
+        Some(choice)
+    }
     pub(crate) fn replacement_graph(&self) -> Option<&Graph> {
         self.plan.as_ref().filter(|g| g.graph_version() > 1)
     }
@@ -112,9 +123,27 @@ impl Replay {
             .preview
             .as_ref()
             .context("Missing structural preview")?;
+        if actor == "Core" {
+            let mut expected = crate::interaction::replan_choice(gate, "accept");
+            expected["decided_by"] = json!("profile");
+            expected["profile"] = json!(Autonomy::TrustedLocal);
+            ensure!(
+                value == expected,
+                "Unexpected Core replan fields or privileges"
+            );
+        }
         ensure!(
-            actor == "Human"
+            ((actor == "Human"
                 && value["key_digest"].is_string()
+                && value.get("decided_by").is_none())
+                || (actor == "Core"
+                    && kind == "replan_applied"
+                    && value.get("key_digest").is_none()
+                    && value["decided_by"] == "profile"
+                    && value["profile"] == "trusted_local"
+                    && next
+                        .as_ref()
+                        .is_some_and(|next| g.profile_replan_allowed(next, team, team))))
                 && value["proposal_digest"] == gate["proposal_digest"]
                 && value["base_digest"] == gate["base_digest"]
                 && gate["base_digest"] == g.structural_base(&completed),

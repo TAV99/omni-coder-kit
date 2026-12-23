@@ -5,6 +5,16 @@ mod structural;
 
 #[derive(Default)]
 pub(crate) struct Replay {
+    profile_review: Option<Value>,
+    profile_gate: Option<Value>,
+    profile_decisions: HashSet<u64>,
+    profile_targets: Vec<String>,
+    profile_human_last: bool,
+    profile_human_round: Option<u64>,
+    profile_failure: Option<&'static str>,
+    profile_budget: crate::run_budget::Usage,
+    profile_retry: bool,
+    profile_test_retry: bool,
     run_id: i64,
     structural: bool,
     policy: Option<Policy>,
@@ -37,6 +47,195 @@ pub(crate) struct Replay {
     quota: std::collections::BTreeSet<String>,
 }
 impl Replay {
+    pub(crate) fn profile_correction_choice(&self) -> Option<Value> {
+        let profile = self.policy.as_ref()?.autonomy?;
+        if self.profile_human_last || self.profile_decisions.contains(&self.attempt) || !self.retry
+        {
+            return None;
+        }
+        correction_choice(
+            profile,
+            self.profile_review.as_ref()?,
+            &self.plan.as_ref()?.tasks,
+            self.attempt,
+        )
+    }
+    fn profile_record(
+        &mut self,
+        team: &[Agent],
+        phase: &str,
+        actor: &str,
+        kind: &str,
+        text: &str,
+    ) -> Result<()> {
+        let profile = self.policy.as_ref().and_then(|p| p.autonomy);
+        if kind == "correction_requested" && actor == "Core" {
+            ensure!(
+                profile.is_some(),
+                "Core correction requires frozen autonomy"
+            );
+        }
+        let Some(profile) = profile else {
+            return Ok(());
+        };
+        match kind {
+            "workspace_opened" => {
+                if self.attempt > 0 && profile.corrects() {
+                    ensure!(
+                        !self
+                            .profile_human_round
+                            .is_some_and(|round| self.attempt > round),
+                        "Human last round already used"
+                    );
+                    if self.profile_failure == Some("needs_fix") {
+                        ensure!(
+                            self.profile_decisions.contains(&self.attempt),
+                            "Review correction requires a decision"
+                        );
+                    } else {
+                        ensure!(
+                            self.attempt <= 2 && !self.profile_human_last,
+                            "Automatic correction limit"
+                        );
+                    }
+                }
+                if self.attempt > 0
+                    && self.profile_failure == Some("test")
+                    && self.policy.as_ref().and_then(|p| p.run_budget).is_some()
+                {
+                    ensure!(
+                        self.profile_test_retry,
+                        "Missing test retry budget reservation"
+                    );
+                }
+                self.profile_test_retry = false;
+                self.profile_review = None;
+                self.profile_gate = None;
+                self.profile_retry = false;
+            }
+            "needs_fix" => {
+                ensure!(
+                    phase == "check"
+                        && team.iter().any(|a| a.role == "reviewer" && a.name == actor),
+                    "Invalid NEEDS_FIX author"
+                );
+                self.profile_failure = Some("needs_fix");
+            }
+            "tests_failed" | "build_failed" => {
+                ensure!(actor == "Core", "Invalid test retry author");
+                self.profile_failure = Some("test");
+            }
+            "run_budget_reserved" => {
+                ensure!(actor == "Core", "Invalid budget author");
+                let value: Value = serde_json::from_str(text)?;
+                if value["reason"] == "profile_correction" || value["reason"] == "test_correction" {
+                    let limits = self
+                        .policy
+                        .as_ref()
+                        .and_then(|p| p.run_budget)
+                        .context("Unbudgeted reservation")?;
+                    let before = self.profile_budget.report(limits)?;
+                    ensure!(
+                        !(self.profile_retry || self.profile_test_retry)
+                            && value["calls_reserved"] == before["calls_reserved"]
+                            && value["auto_retries_reserved"].as_u64()
+                                == before["auto_retries_reserved"].as_u64().map(|n| n + 1),
+                        "Invalid correction budget debit"
+                    );
+                }
+                self.profile_budget
+                    .observe(serde_json::from_value(value.clone())?);
+                if let Some(limits) = self.policy.as_ref().and_then(|p| p.run_budget) {
+                    self.profile_budget.report(limits)?;
+                }
+                if value["reason"] == "profile_correction" {
+                    self.profile_retry = true;
+                }
+                if value["reason"] == "test_correction" {
+                    self.profile_test_retry = true;
+                }
+            }
+            "structured_review" => {
+                ensure!(
+                    phase == "check"
+                        && team.iter().any(|a| a.role == "reviewer" && a.name == actor),
+                    "Invalid review author"
+                );
+                self.profile_review = Some(serde_json::from_str(text)?);
+            }
+            "awaiting_input" | "correction_proposed" => {
+                let gate: Value = serde_json::from_str(text)?;
+                if gate["kind"] == "correction" {
+                    ensure!(
+                        actor == "Core" && gate["version"] == self.attempt,
+                        "Invalid correction gate"
+                    );
+                    self.profile_gate = Some(gate);
+                }
+            }
+            "correction_requested" => {
+                let value: Value = serde_json::from_str(text)?;
+                ensure!(
+                    phase == "check"
+                        && self.retry
+                        && !self.profile_human_last
+                        && !self.profile_decisions.contains(&self.attempt),
+                    "Duplicate or out of order correction"
+                );
+                if actor == "Core" {
+                    let expected = self
+                        .profile_correction_choice()
+                        .context("Unauthorized Core correction")?;
+                    ensure!(
+                        value == expected,
+                        "Invalid profile correction targets or order"
+                    );
+                    ensure!(
+                        self.policy.as_ref().and_then(|p| p.run_budget).is_none()
+                            || self.profile_retry,
+                        "Missing correction budget reservation"
+                    );
+                    self.profile_targets = serde_json::from_value(value["task_ids"].clone())?;
+                    self.profile_retry = false;
+                } else {
+                    ensure!(
+                        actor == "Human" && value.get("decided_by").is_none(),
+                        "Invalid correction author"
+                    );
+                    let gate = self
+                        .profile_gate
+                        .as_ref()
+                        .context("No human correction gate")?;
+                    let findings = gate["findings"].as_array().context("Missing findings")?;
+                    let selected = value["finding_ids"]
+                        .as_array()
+                        .context("Missing finding IDs")?;
+                    let tasks = &self.plan.as_ref().context("Missing task graph")?.tasks;
+                    let has_task = |id: &Value| tasks.iter().any(|t| *id == t.id);
+                    let mut seen = HashSet::new();
+                    ensure!(
+                        has_task(&value["task_id"])
+                            && value["version"] == self.attempt
+                            && !selected.is_empty()
+                            && selected.iter().all(|id| seen.insert(id)
+                                && findings.iter().any(|f| f["id"] == *id
+                                    && (f["task_id"] == value["task_id"]
+                                        || !has_task(&f["task_id"])))),
+                        "Invalid human correction"
+                    );
+                    self.profile_targets =
+                        vec![value["task_id"].as_str().context("Missing task")?.into()];
+                    self.profile_human_last = profile.corrects();
+                    if profile.corrects() {
+                        self.profile_human_round = Some(self.attempt);
+                    }
+                }
+                self.profile_decisions.insert(self.attempt);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     pub fn record(
         &mut self,
         team: &[Agent],
@@ -45,6 +244,7 @@ impl Replay {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        self.profile_record(team, phase, worker, kind, text)?;
         if kind.starts_with("replan_") {
             return self.structural_event(team, phase, worker, kind, serde_json::from_str(text)?);
         }
@@ -297,7 +497,10 @@ impl Replay {
                 worker == "Core"
                     && (self.attempt == 0 || self.retry)
                     && value["attempt"] == self.attempt + 1
-                    && self.attempt < 3,
+                    && (self.attempt < 3
+                        || self.attempt == 3
+                            && self.profile_human_last
+                            && self.profile_decisions.contains(&self.attempt)),
                 "Invalid workspace attempt"
             );
             self.recovery_enabled = value.get("base").is_some();
@@ -368,6 +571,11 @@ impl Replay {
                 "Invalid correction plan"
             );
             let roots: Vec<String> = serde_json::from_value(value["redo"].clone())?;
+            ensure!(
+                self.profile_targets.iter().all(|id| roots.contains(id)),
+                "Correction omitted a selected target"
+            );
+            self.profile_targets.clear();
             let invalid = graph.invalidated(&roots)?;
             self.previous.retain(|id, _| !invalid.contains(id));
             self.correction = true;
@@ -856,5 +1064,320 @@ impl Replay {
             );
         }
         view
+    }
+}
+
+#[cfg(test)]
+mod autonomy_tests {
+    use super::*;
+
+    fn boundary(profile: &str) -> (Vec<Agent>, Replay, Value) {
+        let mut team = crate::default_team();
+        for (i, path) in [(1, "a.js"), (2, "b.js")] {
+            team[i].permission = "edit".into();
+            team[i].scope = path.into();
+        }
+        let policy: Policy = serde_json::from_value(
+            json!({"autonomy":profile,"workspace":"isolated","worker_context":"task"}),
+        )
+        .unwrap();
+        let mut replay = Replay::for_job(1, true, Some(policy));
+        let tasks = json!({"tasks":[{"id":"a","task":"a","worker":"Backend","writes":["a.js"],"depends_on":[]},{"id":"b","task":"b","worker":"Frontend","writes":["b.js"],"depends_on":[]}]});
+        replay
+            .record(&team, "plan", "Lead", "task_graph", &tasks.to_string())
+            .unwrap();
+        replay.attempt = 1;
+        replay.merged = Some("merged".into());
+        let review = json!({"verdict":"NEEDS_FIX","findings":[{"id":"F1","task_id":"a","severity":"must_fix"},{"id":"F2","task_id":"b","severity":"must_fix"}]});
+        replay
+            .record(
+                &team,
+                "check",
+                "Review",
+                "structured_review",
+                &review.to_string(),
+            )
+            .unwrap();
+        replay
+            .record(&team, "check", "Review", "needs_fix", "both")
+            .unwrap();
+        let decision = json!({"decided_by":"profile","profile":profile,"round":1,"version":1,"task_ids":["a","b"],"finding_ids":["F1","F2"]});
+        (team, replay, decision)
+    }
+    #[test]
+    fn assign_findings_replay_preserves_target_rules() {
+        for profile in ["strict", "balanced", "trusted_local"] {
+            for target in ["a", "b"] {
+                let (team, mut replay, _) = boundary(profile);
+                let gate = json!({"kind":"correction","version":1,"findings":[
+                    {"id":"F1","task_id":""},{"id":"F2","task_id":"b"}]});
+                replay
+                    .record(&team, "check", "Core", "awaiting_input", &gate.to_string())
+                    .unwrap();
+                let valid = json!({"version":1,"task_id":target,"finding_ids":["F1"],"note":"Explicit target"});
+                // Invalid rows must not consume the open decision.
+                for (field, value) in [
+                    ("task_id", json!("unknown")),
+                    ("finding_ids", json!(["unknown"])),
+                    ("finding_ids", json!(["F1", "F1"])),
+                    ("version", json!(0)),
+                ] {
+                    let mut bad = valid.clone();
+                    bad[field] = value;
+                    assert!(
+                        replay
+                            .record(
+                                &team,
+                                "check",
+                                "Human",
+                                "correction_requested",
+                                &bad.to_string()
+                            )
+                            .is_err()
+                    );
+                }
+                let mut forged = valid.clone();
+                forged["task_id"] = json!("a");
+                forged["finding_ids"] = json!(["F2"]);
+                assert!(
+                    replay
+                        .record(
+                            &team,
+                            "check",
+                            "Human",
+                            "correction_requested",
+                            &forged.to_string()
+                        )
+                        .is_err()
+                );
+                replay
+                    .record(
+                        &team,
+                        "check",
+                        "Human",
+                        "correction_requested",
+                        &valid.to_string(),
+                    )
+                    .expect("replay accepts explicit orphan assignment");
+                assert_eq!(replay.profile_targets, vec![target]);
+                assert!(
+                    replay
+                        .record(
+                            &team,
+                            "check",
+                            "Human",
+                            "correction_requested",
+                            &valid.to_string()
+                        )
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn autonomy_04_correction_author_profile_order_targets_and_cap() {
+        for (field, bad) in [
+            ("round", json!(0)),
+            ("round", json!(2)),
+            ("round", json!(3)),
+            ("profile", json!("trusted_local")),
+            ("task_ids", json!(["a"])),
+            ("finding_ids", json!(["F1"])),
+        ] {
+            let (team, mut replay, mut decision) = boundary("balanced");
+            decision[field] = bad;
+            assert!(
+                replay
+                    .record(
+                        &team,
+                        "check",
+                        "Core",
+                        "correction_requested",
+                        &decision.to_string()
+                    )
+                    .is_err(),
+                "{field}"
+            );
+        }
+        let (team, mut replay, decision) = boundary("balanced");
+        replay
+            .record(
+                &team,
+                "check",
+                "Core",
+                "correction_requested",
+                &decision.to_string(),
+            )
+            .unwrap();
+        assert!(
+            replay
+                .record(
+                    &team,
+                    "check",
+                    "Core",
+                    "correction_requested",
+                    &decision.to_string()
+                )
+                .is_err()
+        );
+        let (team, mut replay, decision) = boundary("strict");
+        assert!(
+            replay
+                .record(
+                    &team,
+                    "check",
+                    "Core",
+                    "correction_requested",
+                    &decision.to_string()
+                )
+                .is_err()
+        );
+    }
+    #[test]
+    fn autonomy_04_core_replan_cannot_widen_or_change_workers_or_reviewer() {
+        let (team, replay, _) = boundary("trusted_local");
+        let old = replay.plan.unwrap();
+        assert!(old.profile_replan_allowed(&old, &team, &team));
+        let mut wider = old.clone();
+        wider.tasks[0].writes.push("extra.js".into());
+        assert!(!old.profile_replan_allowed(&wider, &team, &team));
+        let mut changed = old.clone();
+        changed.tasks[0].worker = "Frontend".into();
+        assert!(!old.profile_replan_allowed(&changed, &team, &team));
+        let mut reviewer = team.clone();
+        reviewer[3].provider = "claude".into();
+        assert!(!old.profile_replan_allowed(&old, &team, &reviewer));
+        for profile in ["strict", "balanced"] {
+            let (team, replay, _) = boundary(profile);
+            let g = replay.plan.unwrap();
+            assert!(!g.profile_replan_allowed(&g, &team, &team));
+        }
+    }
+
+    #[test]
+    fn autonomy_04_round_cannot_start_without_decision_or_after_human_last() {
+        let (team, mut replay, _) = boundary("balanced");
+        assert!(
+            replay
+                .record(&team, "fix", "Core", "workspace_opened", r#"{"attempt":2}"#)
+                .is_err(),
+            "review correction without a decision"
+        );
+        let (team, mut replay, _) = boundary("balanced");
+        let gate = json!({"kind":"correction","version":1,"findings":replay.profile_review.as_ref().unwrap()["findings"]});
+        replay
+            .record(&team, "check", "Core", "awaiting_input", &gate.to_string())
+            .unwrap();
+        replay
+            .record(
+                &team,
+                "check",
+                "Human",
+                "correction_requested",
+                r#"{"version":1,"task_id":"a","finding_ids":["F1"],"note":"last"}"#,
+            )
+            .unwrap();
+        replay
+            .record(&team, "fix", "Core", "workspace_opened", r#"{"attempt":2}"#)
+            .unwrap();
+        replay.merged = Some("merged".into());
+        replay
+            .record(&team, "test", "Core", "tests_failed", "failed")
+            .unwrap();
+        assert!(
+            replay
+                .record(&team, "fix", "Core", "workspace_opened", r#"{"attempt":3}"#)
+                .is_err(),
+            "second retry after the human last round"
+        );
+    }
+    #[test]
+    fn autonomy_04_test_retry_requires_its_budget_debit() {
+        let (team, mut replay, _) = boundary("balanced");
+        replay.policy.as_mut().unwrap().run_budget =
+            Some(serde_json::from_value(json!({"max_calls":20,"max_auto_retries":0})).unwrap());
+        replay.retry = false;
+        replay
+            .record(&team, "test", "Core", "tests_failed", "bad test")
+            .unwrap();
+        assert!(
+            replay
+                .record(&team, "fix", "Core", "workspace_opened", r#"{"attempt":2}"#)
+                .is_err()
+        );
+        let (team, mut replay, _) = boundary("balanced");
+        assert!(
+            replay
+                .record(&team, "check", "Human", "needs_fix", "forged review")
+                .is_err()
+        );
+    }
+    #[test]
+    fn autonomy_04_budget_requires_exactly_one_new_debit() {
+        let (team, mut replay, decision) = boundary("balanced");
+        replay.policy.as_mut().unwrap().run_budget =
+            Some(serde_json::from_value(json!({"max_calls":20,"max_auto_retries":2})).unwrap());
+        let bad =
+            json!({"reason":"profile_correction","calls_reserved":0,"auto_retries_reserved":0});
+        let result = replay.record(
+            &team,
+            "check",
+            "Core",
+            "run_budget_reserved",
+            &bad.to_string(),
+        );
+        assert!(
+            result.is_err()
+                || replay
+                    .record(
+                        &team,
+                        "check",
+                        "Core",
+                        "correction_requested",
+                        &decision.to_string()
+                    )
+                    .is_err(),
+            "zero debit authorized correction"
+        );
+    }
+    #[test]
+    fn autonomy_04_selected_roots_cannot_be_omitted_by_lead() {
+        let (team, mut replay, decision) = boundary("balanced");
+        replay
+            .record(
+                &team,
+                "check",
+                "Core",
+                "correction_requested",
+                &decision.to_string(),
+            )
+            .unwrap();
+        replay
+            .record(&team, "fix", "Core", "workspace_opened", r#"{"attempt":2}"#)
+            .unwrap();
+        assert!(
+            replay
+                .record(&team, "fix", "Lead", "correction_plan", r#"{"redo":["a"]}"#)
+                .is_err()
+        );
+    }
+    #[test]
+    fn autonomy_04_rejects_core_correction_without_frozen_profile() {
+        let mut replay = Replay::for_job(1, false, None);
+        assert!(
+            replay
+                .record(
+                    &crate::default_team(),
+                    "check",
+                    "Core",
+                    "correction_requested",
+                    &json!({"decided_by":"profile","profile":"balanced","round":1,"version":1,
+                "task_ids":["a"],"finding_ids":["F1"]})
+                    .to_string()
+                )
+                .is_err(),
+            "Core cannot authorize its own correction without a frozen profile"
+        );
     }
 }
