@@ -269,13 +269,6 @@ extension RustCoreClient {
 
 /// Vietnamese wording for design review, team assembly and fallback coverage changes.
 public enum DesignReviewText {
-    public static func decision(_ decision: CoreIPC.DesignDecision) -> String {
-        switch decision {
-        case .approve: "Đã duyệt thiết kế"
-        case .reject: "Đã từ chối thiết kế"
-        }
-    }
-
     public static func fallbackSummary(for worker: CoreIPC.Agent, in preset: [CoreIPC.Agent]?) -> (retained: [String], removed: [String]) {
         let retained = worker.fallbackWorkers ?? []
         let original = preset?.first(where: { $0.name == worker.name })?.fallbackWorkers ?? retained

@@ -236,7 +236,8 @@ struct ExecutionPolicySummary: View {
 
     static func rows(_ policy: CoreIPC.ExecutionPolicy) -> [(String, String)] {
         let limits = Runtime.allCases.compactMap { p in policy.limit(for: p).map { "\(p.displayName) \($0)" } }
-        var rows = [
+        var rows = policy.autonomy.map { [(AutonomyText.title, AutonomyText.name($0))] } ?? []
+        rows += [
             ("Thứ tự", ExecutionText.order(policy.effectiveOrder)),
             ("Song song tối đa", "\(policy.effectiveParallel) tác vụ"),
             ("Theo CLI", limits.isEmpty ? "theo mức chung" : limits.joined(separator: ", ")),
@@ -266,6 +267,9 @@ struct ExecutionPolicySummary: View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
             ForEach(Self.rows(policy), id: \.0) { row in
                 LabeledContent(row.0, value: row.1)
+            }
+            if let autonomy = policy.autonomy {
+                Text("\(AutonomyText.detail(autonomy, replans: true)) \(AutonomyText.always)").foregroundStyle(Palette.secondaryText)
             }
             if policy.runBudget != nil {
                 Text(RunBudgetText.planNote).foregroundStyle(Palette.secondaryText)

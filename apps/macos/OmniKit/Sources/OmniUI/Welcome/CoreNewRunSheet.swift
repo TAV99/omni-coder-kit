@@ -143,6 +143,9 @@ struct CoreNewRunSheet: View {
             next.test = draft.test
             next.leadNotes = draft.leadNotes
             next.executionPolicy = draft.executionPolicy
+            next.autonomy = draft.autonomy
+        } else if seed?.repeatsRun == nil {
+            next.autonomy = workspace.startingAutonomy
         }
         // The first look opens whatever still needs the person.
         if draft == nil {
@@ -158,7 +161,7 @@ struct CoreNewRunSheet: View {
     private var policyAccepted: Bool {
         guard let draft, draft.mode.needsTest else { return true }
         guard workspace.session.workerSupport.isolatedDefault else { return false }
-        guard draft.mode == .coordinate, let policy = draft.executionPolicy else { return true }
+        guard let policy = draft.submittedPolicy else { return true }
         return workspace.session.workerSupport.issues(policy, team: draft.team).isEmpty
     }
 
@@ -207,6 +210,10 @@ struct CoreNewRunSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if draft?.mode == .coordinate, AutonomyPicker.isShown(draft?.autonomy, support: workspace.session.workerSupport) {
+                AutonomyPicker(autonomy: binding(shown, \.autonomy), support: workspace.session.workerSupport,
+                               replans: draft?.structuralReplans == true, project: workspace.canonicalProject)
+            }
             fold("Tùy chọn nâng cao", RunSummaryText.advanced(draft ?? shown), isOpen: $showsAdvanced, blocked: advancedBlocks)
                 .onChange(of: advancedBlocks, initial: true) { _, blocked in if blocked { showsAdvanced = true } }
             if showsAdvanced {
@@ -251,26 +258,8 @@ struct CoreNewRunSheet: View {
         }
     }
 
-    /// A plain button row, not a DisclosureGroup: the whole row answers, accessibility presses included.
     private func fold(_ title: String, _ detail: String, isOpen: Binding<Bool>, blocked: Bool = false) -> some View {
-        Button { isOpen.wrappedValue.toggle() } label: {
-            HStack(spacing: Metrics.sm) {
-                Image(systemName: "chevron.right")
-                    .imageScale(.small)
-                    .rotationEffect(.degrees(isOpen.wrappedValue ? 90 : 0))
-                    .foregroundStyle(Palette.secondaryText)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(detail).font(.callout).foregroundStyle(blocked ? Tone.error.text : Palette.secondaryText)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue("\(isOpen.wrappedValue ? "Đang mở" : "Đang đóng"), \(detail)")
+        FoldRow(title: title, detail: detail, isOpen: isOpen, blocked: blocked)
     }
 
     /// The team Core receives, one line per agent. The grant editor opens under its own agent.

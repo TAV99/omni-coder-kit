@@ -1,4 +1,67 @@
-# OmniKit desktop handoff · 2026-12-22
+# OmniKit desktop handoff · 2026-12-23
+
+## Lead reads the project (K1) and autonomy (B1a) · 2026-12-23
+
+The desktop half of [K1](../../native/plans/core/K1-lead-reads-project.md) and [B1a](../../native/plans/core/B1A-autonomy.md). Both Core halves are on their own branches (`codex/k1-project-read`, `codex/b1a-autonomy`) and are not merged. Each part shows only when the connected Core offers it, so this build still works with today's Core.
+
+**Reading the project**
+- **Asked once per project,** before its first message (`Lead/ProjectReadViews.swift`). "Cho đọc" and "Không, chỉ trò chuyện" both save the answer and send the message. "Hủy" keeps the draft. The question says that file contents go to the provider of the chosen Lead CLI, and that the credential check does not catch everything.
+- **Every turn lists what was read:** "Đã đọc 3 tệp · tìm 1 lần". It opens to paths and line numbers. Failed and cancelled turns keep their list.
+- **Settings › Quyền riêng tư** has the switch. The conversation's right pane says whether reading is on.
+- A read that Core refuses is not recorded, so the app cannot show it.
+
+**Autonomy**
+- **"Mức tự chủ"** is on the hand-over card and in New Run for coordinated runs (`Welcome/AutonomyPicker.swift`): Không đặt, Chặt, Cân bằng, Tin cậy trên máy. One sentence says what the level asks.
+- **Defaults:** a project with no runs starts at Cân bằng. One with runs stays at Không đặt until the person picks. The choice is saved per project when it is picked and when a run is accepted.
+- **It is checked like the rest of the card.** If Core reviews the team with another level, nothing starts.
+- **The journal says who decided:** "Core tự gửi yêu cầu sửa vòng 1 theo mức Cân bằng", not "Bạn gửi yêu cầu sửa".
+- The run's message box shows the level. The plan shows it in the reviewed policy.
+- **A finding with no task** can go to the task the person chooses, when Core reports `assign_findings` ([B1a follow-up](../../native/plans/core/B1A-follow-up.md), on the B1a branch). With an older Core the run page says it cannot be sent and suggests cancelling.
+
+**Verification**
+- `swift test`: 277 + 26 + 177 tests pass, no warnings.
+- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 105 tests against today's Core and B1a with its follow-up. K1 and a throwaway merge of both passed the same run before the last change, which only touches findings with no task. New cases cover the read question, the list of files, switching off, two windows, and a profile reaching the plan gate.
+- The throwaway merge had two conflicts, in `native/IPC.md` and `native/tests/e2e.rs`. Both sides only added lines. Its full Rust suite and clippy pass, without the follow-up.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- **Screen check** at 1024 × 772, dark mode, with a renamed Release app, the merged Core and CLI doubles: the question and its three answers, the list of files, the picker on the card, the level in the plan and the message box, and the Settings switch, whose change Core confirmed.
+
+**Not covered**
+- On screen: the picker in New Run, an automatic correction in the journal, choosing a task for a finding, and light mode. Tests cover the labels and the rules.
+- Real CLIs.
+
+**Next:** merge D2, B1a and K1 with this desktop work, then S4.
+
+
+## Chat first, S3 · 2026-12-22
+
+Step S3 of [Chat first](../../native/plans/CHAT-FIRST.md). SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.
+
+**What changed**
+- **One card** (`Lead/HandoverCard.swift`) replaces the design form and the team preview. It shows the goal, approach, done criteria, team, each worker's files and instructions, and the test.
+- **One button.** "Giao cho đội" saves the text, approves it, checks the team, then asks the Lead for a plan. `DiscoverySession.handOver` makes the same Core calls as before, in the same order. The plan gate is unchanged.
+- **What was shown is what starts.** The team is checked again on every press. If Core's team, test, options or goal differ from the card (`HandoverOrder.difference`), nothing starts and the card shows the current values.
+- **It stops at the first refusal** and says why. Finished steps stay in Core, so the next press continues from there.
+- **Prefilled** with the project's last team and test. The menu lists only teams that Core would accept for this Lead.
+- **Problems show before the press:** no fitting team, a missing test file, no worker chosen, or another unfinished run in the project, with a button to open that run.
+- **"Sửa và giao lại…"** hands the work over again after a run. It keeps the workers chosen last time. A worker added to the team since then appears unticked.
+- **Shorter talk.** A finished hand-over is one line with the team and run number (`HandoverTalk`). Core still keeps every step.
+- **"Tùy chọn nâng cao"** holds the schedule, worker questions, the exact text sent and the single steps.
+
+`DesignReviewView` and `TeamReviewView` are gone. `FoldRow` is now shared with New Run.
+
+**Verification**
+- `swift test` with warnings as errors: 263 + 26 + 172 tests pass.
+- The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 103 tests. New cases cover one press reaching the plan gate with an edited goal, handing over again, and a changed team stopping the chain and then resuming.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- **Screen check** at 1024 × 772 with a renamed Release app, a throwaway Core and CLI doubles. One press reached the plan gate with two workers. A team changed behind the card stopped the chain with no new run. The card and its values survived a relaunch.
+- Light mode covered the card, its edit fields and the talk. The refusal bar, the worker instructions line and the "run chưa xong" line were seen in dark mode only.
+
+**Not covered**
+- Picking from the team menu and the file picker, and typing into the multi-line fields on screen. The background tools cannot do these.
+- Resuming to a new run on screen: run #2 still held the project. The contract test covers it.
+- Real CLIs.
+
+**For S4:** the run page still uses the whole hand-over text as its headline.
 
 ## Chat first, S1 and S2 · 2026-12-22
 

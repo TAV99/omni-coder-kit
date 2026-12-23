@@ -99,6 +99,52 @@ struct RustDiscoveryWindowTests {
         await f.stop()
     }
 
+    /// K1: the person answers once, the turn lists what was read, and switching off stops the next read.
+    @Test func theLeadReadsOnlyAfterThePersonAllowsIt() async throws {
+        let f = try WindowDiscoveryFixture()
+        for name in ["a.js", "b.js"] { try Data("module.exports=1;".utf8).write(to: f.project.appendingPathComponent(name)) }
+        let client = try await f.launch()
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let chat = try #require(window.workspace.discovery)
+        guard client.supportsProjectRead else {
+            // A Core without it: nothing is asked and Settings has no switch.
+            #expect(await !chat.needsReadAnswer())
+            #expect(chat.projectRead == nil && !SettingsPage.pages(client).contains(.privacy))
+            await f.stop()
+            return
+        }
+        #expect(SettingsPage.pages(client).contains(.privacy))
+        #expect(await chat.needsReadAnswer())
+        #expect(await chat.setProjectRead(true))
+        #expect(await !chat.needsReadAnswer())
+
+        chat.selectedProvider = .codex
+        chat.draft = "k1-file:a.js"
+        #expect(await chat.startConversation())
+        _ = try await chat.waitUntilSettled()
+        let turn = try #require(chat.talk.last)
+        #expect(turn.reply == "k1-ok" && turn.projectReads.map(\.path) == ["a.js"])
+        #expect(ProjectReadText.summary(turn.projectReads) == "Đã đọc 1 tệp")
+
+        // A second window sees the saved answer. One acting on an old answer is refused, then reads Core again.
+        let other = try await RustWindow.open(f.project, home: f.state)
+        let second = try #require(other.workspace.discovery)
+        #expect(await !second.needsReadAnswer())
+        #expect(second.projectRead?.allowed == true)
+        #expect(await second.setProjectRead(false))
+        #expect(await !chat.setProjectRead(false))
+        #expect(chat.projectRead == second.projectRead && chat.problem != nil)
+
+        // Off is an answer too: the message still goes out, and no file is read.
+        #expect(await !chat.needsReadAnswer())
+        await chat.refresh()
+        chat.draft = "k1-file:b.js"
+        #expect(await chat.sendText())
+        _ = try await chat.waitUntilSettled()
+        #expect(chat.talk.last?.projectReads.isEmpty == true)
+        await f.stop()
+    }
+
     @Test func aRefusedStartKeepsTheMessageForAnotherTry() async throws {
         let f = try WindowDiscoveryFixture()
         _ = try await f.launch()

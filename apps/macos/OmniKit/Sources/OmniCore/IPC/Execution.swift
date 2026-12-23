@@ -69,17 +69,20 @@ extension CoreIPC {
         /// Run budget: one allowance of model calls and automatic retries for the whole run. Nil is
         /// omitted (legacy behavior). An explicit null or malformed object is kept in `unrecognized`.
         public var runBudget: RunBudget?
+        /// B1a: how much Core may decide by itself. Nil is omitted and keeps the behaviour without profiles.
+        public var autonomy: Autonomy?
         /// Field names, or `name=value` for an unknown order or context, that this build cannot
         /// represent. Kept for explanation only and never encoded.
         public internal(set) var unrecognized: [String] = []
 
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case order, maxParallel, providerLimits, workerContext, maxWorkerBytes, workspace, workerTools, workerArtifacts, runBudget
+            case order, maxParallel, providerLimits, workerContext, maxWorkerBytes, workspace, workerTools, workerArtifacts, runBudget, autonomy
         }
 
         public init(order: Order? = nil, maxParallel: Int? = nil, providerLimits: [String: Int]? = nil,
                     workerContext: WorkerContext? = nil, maxWorkerBytes: Int? = nil, workspace: Workspace? = nil,
-                    workerTools: WorkerTools? = nil, workerArtifacts: Bool? = nil, runBudget: RunBudget? = nil) {
+                    workerTools: WorkerTools? = nil, workerArtifacts: Bool? = nil, runBudget: RunBudget? = nil,
+                    autonomy: Autonomy? = nil) {
             self.order = order
             self.maxParallel = maxParallel
             self.providerLimits = providerLimits
@@ -89,6 +92,7 @@ extension CoreIPC {
             self.workerTools = workerTools
             self.workerArtifacts = workerArtifacts
             self.runBudget = runBudget
+            self.autonomy = autonomy
         }
 
         public init(from decoder: Decoder) throws {
@@ -102,6 +106,7 @@ extension CoreIPC {
             }
             order = lenient(.order, as: Order.self)
             workerContext = lenient(.workerContext, as: WorkerContext.self)
+            autonomy = lenient(.autonomy, as: Autonomy.self)
             maxParallel = try container.decodeIfPresent(Int.self, forKey: .maxParallel)
             providerLimits = try container.decodeIfPresent([String: Int].self, forKey: .providerLimits)
             maxWorkerBytes = try container.decodeIfPresent(Int.self, forKey: .maxWorkerBytes)

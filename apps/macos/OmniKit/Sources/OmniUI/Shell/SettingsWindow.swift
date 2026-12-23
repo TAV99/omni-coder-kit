@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Settings of a real project, outside the chat window.
 enum SettingsPage: String, Identifiable, Sendable {
-    case team, cli, extensions, tools, memory
+    case team, cli, extensions, tools, memory, privacy
 
     var id: Self { self }
 
@@ -14,6 +14,7 @@ enum SettingsPage: String, Identifiable, Sendable {
         case .extensions: "Skill và plugin"
         case .tools: "Công cụ MCP"
         case .memory: "Ghi chú dự án"
+        case .privacy: "Quyền riêng tư"
         }
     }
 
@@ -24,12 +25,18 @@ enum SettingsPage: String, Identifiable, Sendable {
         case .extensions: "puzzlepiece.extension"
         case .tools: "wrench.and.screwdriver"
         case .memory: "note.text"
+        case .privacy: "hand.raised"
         }
     }
 
     /// Pages the connected Core can serve.
-    static func pages(gateway: Bool, memory: Bool) -> [SettingsPage] {
-        [.team, .cli, .extensions] + (gateway ? [.tools] : []) + (memory ? [.memory] : [])
+    static func pages(gateway: Bool, memory: Bool, reading: Bool) -> [SettingsPage] {
+        [.team, .cli, .extensions] + (gateway ? [.tools] : []) + (memory ? [.memory] : []) + (reading ? [.privacy] : [])
+    }
+
+    static func pages(_ client: RustCoreClient) -> [SettingsPage] {
+        pages(gateway: client.supportsMCPGateway, memory: client.supportsMemory,
+              reading: client.supportsDiscovery && client.supportsProjectRead)
     }
 }
 
@@ -67,7 +74,7 @@ public struct SettingsWindow<Fallback: View>: View {
         if let workspace = router.workspace {
             NavigationSplitView {
                 List(selection: Binding { Optional(router.page) } set: { if let page = $0 { router.page = page } }) {
-                    ForEach(SettingsPage.pages(gateway: workspace.client.supportsMCPGateway, memory: workspace.client.supportsMemory)) { page in
+                    ForEach(SettingsPage.pages(workspace.client)) { page in
                         Label(page.title, systemImage: page.symbol).tag(page)
                     }
                 }
@@ -102,6 +109,12 @@ public struct SettingsWindow<Fallback: View>: View {
                 ProjectNotesView(workspace: workspace, memory: memory)
             } else {
                 unsupported("Core này chưa có ghi chú dự án.")
+            }
+        case .privacy:
+            if let session = workspace.discovery, session.supportsProjectRead {
+                PrivacySettingsView(session: session)
+            } else {
+                unsupported("Core này chưa đọc được tệp dự án khi trò chuyện.")
             }
         }
     }

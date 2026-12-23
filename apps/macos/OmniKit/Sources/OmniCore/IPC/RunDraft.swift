@@ -19,6 +19,8 @@ public struct RunDraft: Sendable, Equatable {
     public var leadNotes: [CoreIPC.NoteRef] = []
     /// D/E/F: scheduling, worker context and workspace. Nil on every new draft, so nothing is sent.
     public var executionPolicy: CoreIPC.ExecutionPolicy? = nil
+    /// B1a: kept apart from the schedule, which most runs never set. Nil sends nothing.
+    public var autonomy: CoreIPC.Autonomy? = nil
     /// The stopped run this draft repeats, for the sheet's label only. Never sent.
     public var repeatsRun: String? = nil
 
@@ -42,8 +44,18 @@ public struct RunDraft: Sendable, Equatable {
                   test: state.facts.test ?? "", manualRecovery: state.facts.manualRecovery)
         structuralReplans = state.structuralReplans
         leadNotes = state.leadNotes
-        executionPolicy = state.executionPolicy
+        use(policy: state.executionPolicy)
         repeatsRun = state.run.id
+    }
+
+    mutating func use(policy: CoreIPC.ExecutionPolicy?) {
+        autonomy = policy?.autonomy
+        executionPolicy = policy?.withoutAutonomy
+    }
+
+    /// What Core receives. Only a coordinated run has a schedule or a profile.
+    public var submittedPolicy: CoreIPC.ExecutionPolicy? {
+        mode == .coordinate ? .composed(executionPolicy, autonomy: autonomy) : nil
     }
 
     private static func grants(_ agent: CoreIPC.Agent) -> [String] {
@@ -182,6 +194,6 @@ public struct RunDraft: Sendable, Equatable {
                                interactiveQuestions: askQuestions, localTools: localTools,
                                structuralReplans: structuralReplans && mode == .coordinate,
                                leadNotes: mode == .rehearse ? [] : leadNotes,
-                               executionPolicy: mode == .coordinate ? executionPolicy : nil)
+                               executionPolicy: submittedPolicy)
     }
 }

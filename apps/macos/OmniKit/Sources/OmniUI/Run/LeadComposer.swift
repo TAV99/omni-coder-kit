@@ -55,6 +55,7 @@ struct DiscoveryComposer<Setup: View>: View {
     @State private var selection: TextSelection?
     /// The tester reopened the box while the thread has no use for it.
     @State private var reopened = false
+    @State private var asksToRead = false
 
     private var bytes: Int { session.draft.utf8.count }
     private var fits: Bool { RustCoreClient.fitsDiscoveryText(session.draft) }
@@ -103,6 +104,7 @@ struct DiscoveryComposer<Setup: View>: View {
             if textEnabled { isFocused = true }
         }
         .onChange(of: session.snapshot?.thread) { _, _ in reopened = false }
+        .readQuestion(isPresented: $asksToRead, session: session, send: deliver)
     }
 
     /// Why the box is folded away, or nil while the thread takes messages. A draft, a running
@@ -112,18 +114,19 @@ struct DiscoveryComposer<Setup: View>: View {
               session.draft.isEmpty else { return nil }
         if session.isReadOnly { return .readOnly }
         if session.activeQuestions != nil { return .questions }
-        if snapshot.approved && !reopened { return .approved }
+        if snapshot.approved && !reopened { return snapshot.runId == nil ? .approved : .handedOver }
         return nil
     }
 
     private enum Resting {
-        case readOnly, questions, approved
+        case readOnly, questions, approved, handedOver
 
         var text: String {
             switch self {
             case .readOnly: "Hội thoại chỉ đọc."
             case .questions: "Lead đang hỏi. Trả lời các câu hỏi phía trên để tiếp tục."
-            case .approved: "Thiết kế đã duyệt. Bước tiếp theo nằm ở mục Chọn đội phía trên."
+            case .approved: "Bản giao việc đã duyệt. Bấm Giao cho đội ở thẻ phía trên để đội bắt đầu."
+            case .handedOver: "Đã giao việc cho đội. Bạn vẫn có thể nhắn thêm cho Lead."
             }
         }
     }
@@ -135,7 +138,7 @@ struct DiscoveryComposer<Setup: View>: View {
                 .font(.callout)
                 .foregroundStyle(Palette.secondaryText)
             Spacer()
-            if resting == .approved {
+            if resting == .approved || resting == .handedOver {
                 Button("Nhắn thêm cho Lead…") {
                     reopened = true
                     isFocused = true
@@ -263,6 +266,12 @@ struct DiscoveryComposer<Setup: View>: View {
 
     private func send() {
         guard canSend else { return }
+        guard session.supportsProjectRead, session.projectRead?.isAnswered != true else { deliver(); return }
+        Task { if await session.needsReadAnswer() { asksToRead = true } else { deliver() } }
+    }
+
+    private func deliver() {
+        guard canSend else { return }
         Task { _ = startsNew ? await session.startConversation() : await session.sendText() }
     }
 }
@@ -278,6 +287,8 @@ struct DiscoveryOutstandingBar: View {
     let session: DiscoverySession
     let outstanding: DiscoveryOutstanding
     let canSendCommands: Bool
+    /// Nil sends the saved request again. A plan start also has a run to open.
+    var retry: (() async -> Void)?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Metrics.md) {
@@ -291,7 +302,9 @@ struct DiscoveryOutstandingBar: View {
                 Button("Làm mới") { Task { _ = await session.refresh() } }
                     .disabled(session.isSending || !canSendCommands)
                 Button("Bỏ yêu cầu chưa rõ") { session.discardOutstanding() }
-                Button("Gửi lại đúng nội dung cũ") { Task { _ = await session.retryOutstanding() } }
+                Button("Gửi lại đúng nội dung cũ") {
+                    Task { if let retry { await retry() } else { _ = await session.retryOutstanding() } }
+                }
                     .buttonStyle(.borderedProminent)
                     .disabled(session.isSending || !canSendCommands)
             }

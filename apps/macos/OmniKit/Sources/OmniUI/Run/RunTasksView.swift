@@ -27,6 +27,14 @@ struct RunTasksView: View {
                         .listRowSeparator(.hidden)
                         .selectionDisabled()
                 }
+                if let gate = model.desktop?.gate, GateBanner.hasNoTarget(gate, taskIDs: Set(model.tasks.map(\.id))) {
+                    VStack(alignment: .leading, spacing: Metrics.xs) {
+                        Label(model.desktop?.canAssignFindings == true ? GateBanner.unassigned : GateBanner.stuck, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.attention.text)
+                        ForEach(gate.findings ?? [], id: \.id) { Text("\($0.title): \($0.suggestion)").font(.callout).textSelection(.enabled) }
+                    }
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled()
+                }
                 if let desktop = model.desktop, desktop.status != "running" || desktop.problem != nil {
                     VStack(alignment: .leading, spacing: Metrics.xs) {
                         RunStatusLabel(desktop.status)

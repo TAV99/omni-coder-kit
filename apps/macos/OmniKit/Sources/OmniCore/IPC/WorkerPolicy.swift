@@ -143,6 +143,8 @@ public struct WorkerSupport: Sendable, Equatable {
     public let runBudgetCapabilities: CoreIPC.RunBudgetCapabilities?
     /// Health carried a run budget object this build could not use.
     public let runBudgetRejected: Bool
+    /// Autonomy profiles this connection accepts, in the app's order. Empty from a Core without them.
+    public let autonomy: [CoreIPC.Autonomy]
 
     public init(health: CoreIPC.Health) {
         executionPolicy = RustCoreClient.supportsExecutionPolicy(health)
@@ -154,6 +156,8 @@ public struct WorkerSupport: Sendable, Equatable {
         let budget = health.runBudgetCapabilities.flatMap { $0.version == CoreIPC.RunBudgetCapabilities.supportedVersion ? $0 : nil }
         runBudgetCapabilities = health.protocol == 1 ? budget : nil
         runBudgetRejected = health.runBudgetCapabilitiesMalformed || (health.runBudgetCapabilities != nil && budget == nil)
+        let profiles = health.autonomyCapabilities.flatMap { $0.version == CoreIPC.AutonomyCapabilities.supportedVersion ? $0.profiles : nil } ?? []
+        autonomy = health.protocol == 1 && executionPolicy ? CoreIPC.Autonomy.allCases.filter { profiles.contains($0.rawValue) } : []
     }
 
     /// The method-name checks of builds before I2. No worker capability object.
@@ -165,6 +169,7 @@ public struct WorkerSupport: Sendable, Equatable {
         capabilitiesRejected = false
         runBudgetCapabilities = nil
         runBudgetRejected = false
+        autonomy = []
     }
 
     public static let none = WorkerSupport(executionPolicy: false, taskWorktrees: false)
@@ -285,6 +290,9 @@ public struct WorkerSupport: Sendable, Equatable {
         }
         if let budget = policy.runBudget {
             issues += budgetIssues(budget)
+        }
+        if let profile = policy.autonomy, !autonomy.contains(profile) {
+            issues.append(AutonomyText.unsupported(profile))
         }
         if issues.isEmpty, !policy.isValid {
             issues.append("Lịch thực thi có giá trị ngoài phạm vi Core chấp nhận.")

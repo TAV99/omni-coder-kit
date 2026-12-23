@@ -277,7 +277,7 @@ public struct RunWindow: View {
             })
         }
         if let workspace {
-            for page in SettingsPage.pages(gateway: workspace.client.supportsMCPGateway, memory: workspace.client.supportsMemory) {
+            for page in SettingsPage.pages(workspace.client) {
                 items.append(PaletteItem(group: .settings, title: page.title) { openSettings(page) })
             }
         } else {

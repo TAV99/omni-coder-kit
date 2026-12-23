@@ -85,6 +85,8 @@ public struct DesktopState: Codable, Equatable, Sendable {
     public var runErrorCode: String? = nil
     public var canReadExecutionReport = false
     public var canReadTaskWorkspaces = false
+    /// Core lets the person choose the task for a finding that names none.
+    public var canAssignFindings = false
     /// Why the connected Core cannot take this run's policy again unchanged. Empty when it can.
     public var retryPolicyIssues: [String] = []
     /// W7 receipts from `task_completed` and `proposal` events, in event order. Bodies stay in Core.
@@ -147,8 +149,7 @@ public struct DesktopState: Codable, Equatable, Sendable {
 
     /// Findings on the open correction gate for one task.
     public func correctableFindings(for taskID: String) -> [CoreIPC.Issue] {
-        guard gate?.kind == "correction" else { return [] }
-        return (gate?.findings ?? []).filter { $0.taskId == taskID }
+        gate?.correctable(for: taskID, tasks: Set(graph?.nodes.map(\.id) ?? []), canAssign: canAssignFindings) ?? []
     }
 }
 
@@ -360,7 +361,8 @@ struct Projection: Sendable {
                 validation.buildDigest = nil
                 validation.report = nil
                 validation.diagnostic = nil
-                entry.kind = .approval
+                // A profile's own correction is Core's step, not the person's decision.
+                if event.agent != "Core" { entry.kind = .approval }
             case "assignment":
                 assignments.append(.init(id: event.agent, task: event.message, worker: event.agent, dependsOn: [], writes: []))
             case "stage_started":
@@ -496,7 +498,8 @@ struct Projection: Sendable {
 
         var validation = validation
         validation.test = job.rehearsal ? nil : job.test
-        validation.correctionLimit = job.test == nil ? 1 : 2
+        // A profile adds one round of the person's own after Core's two.
+        validation.correctionLimit = job.executionPolicy?.autonomy?.corrects == true ? 3 : job.test == nil ? 1 : 2
         if gate?.kind == "correction" { validation.correctionsUsed = max(0, gate!.version - 1) }
         if job.test == nil || job.rehearsal {
             validation.build = .skipped

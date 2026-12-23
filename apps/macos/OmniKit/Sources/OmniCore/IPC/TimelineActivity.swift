@@ -34,6 +34,13 @@ extension CoreIPC.TimelineItem {
 
     private var task: String { data["id"]?.string ?? data["task_id"]?.string ?? "?" }
 
+    /// The profile that decided instead of the person, or nil for a decision of their own.
+    private var profile: String? {
+        guard data["decided_by"]?.string == "profile" else { return nil }
+        let name = data["profile"]?.string ?? "?"
+        return CoreIPC.Autonomy(rawValue: name).map(AutonomyText.name) ?? name
+    }
+
     var category: LogKind {
         switch kind {
         case "task_failed" where data["reason"]?.string == "quota": .quota
@@ -51,6 +58,7 @@ extension CoreIPC.TimelineItem {
         case "quota_observed", "quota_wait_started", "quota_retry_claimed", "quota_wait_ended": .quota
         case "quota_policy_changed": .command
         case "replan_proposed": .plan
+        case "replan_applied" where profile != nil: .plan
         case "replan_applied", "replan_rejected": .approval
         case "replan_expired": .attention
         case "tool_requested": .attention
@@ -61,6 +69,8 @@ extension CoreIPC.TimelineItem {
         case "steer_proposed": .plan
         case "steer_expired": .attention
         case "steer_requested": .command
+        case "correction_requested" where profile != nil: .dispatch
+        case "correction_proposed": .check
         case "plan_change_requested", "correction_requested", "pause_task", "resume_task", "stop_turn", "cancel_task": .command
         case "awaiting_input", "awaiting_human", "role_switched": .attention
         case "cli_observation", "turn_finished": .run
@@ -115,6 +125,10 @@ extension CoreIPC.TimelineItem {
         case "plan_approved": return "Bạn duyệt kế hoạch v\(version)"
         case "plan_change_requested": return "Bạn yêu cầu sửa kế hoạch v\(version)"
         case "recovery_selected": return "Bạn chọn \(data["worker"]?.string ?? "?") cho \(task)"
+        case "correction_requested" where profile != nil:
+            let findings = data["finding_ids"]?.strings.joined(separator: ", ") ?? ""
+            return "Core tự gửi yêu cầu sửa vòng \(data["round"]?.int ?? 0) theo mức \(profile!)" + (findings.isEmpty ? "" : ": \(findings)")
+        case "correction_proposed": return "Core xét yêu cầu sửa của reviewer"
         case "correction_requested":
             let findings = data["finding_ids"]?.strings.joined(separator: ", ") ?? ""
             return "Bạn gửi yêu cầu sửa \(task)" + (findings.isEmpty ? "" : ": \(findings)")
@@ -156,6 +170,8 @@ extension CoreIPC.TimelineItem {
             let tasks = data["task_count"]?.int.map { " · \($0) tác vụ" } ?? ""
             return "Đề xuất \(replanRequest) chờ duyệt: đồ thị v\(from) → v\(from + 1)\(tasks)"
                 + (counts.isEmpty ? "" : " · " + counts.joined(separator: ", "))
+        case "replan_applied" where profile != nil:
+            return "Core tự chấp nhận \(replanRequest) theo mức \(profile!): đồ thị v\(data["graph_version"]?.int ?? 0)"
         case "replan_applied":
             return "Bạn chấp nhận \(replanRequest): đồ thị v\(data["graph_version"]?.int ?? 0)"
         case "replan_rejected":

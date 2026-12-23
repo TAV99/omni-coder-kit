@@ -259,6 +259,7 @@ public actor RustSession: OmniCore {
         state.runErrorCode = snapshot?.run.errorCode
         state.canReadExecutionReport = client.supportsExecutionPolicy
         state.canReadTaskWorkspaces = client.supportsTaskWorktrees && snapshot?.run.executionPolicy?.usesWorktrees == true
+        state.canAssignFindings = client.health.canAssignFindings
         state.retryPolicyIssues = snapshot.flatMap { s in s.run.executionPolicy.map { client.workerSupport.issues($0, team: s.run.team) } } ?? []
         state.artifactReceipts = projection.receipts
         state.workerQuestions = snapshot?.workerQuestions ?? []
@@ -1319,7 +1320,7 @@ public actor RustSession: OmniCore {
         if !draft.leadNotes.isEmpty, !client.supportsMemory {
             throw CoreError.invalidState("Core này chưa hỗ trợ ghi chú dự án. Bỏ ghi chú đã chọn hoặc cập nhật Core.")
         }
-        if let policy = draft.executionPolicy, draft.mode == .coordinate {
+        if let policy = draft.submittedPolicy {
             let issues = client.workerSupport.issues(policy, team: draft.team)
             if !issues.isEmpty { throw CoreError.invalidState(issues.joined(separator: " ")) }
         }
@@ -1503,7 +1504,8 @@ public actor RustSession: OmniCore {
         guard let gate = s.gate, gate.kind == "correction", gate.version == version else {
             throw CoreError.invalidState("Review đã đổi. Xem kết quả mới trước khi gửi")
         }
-        let allowed = Set((gate.findings ?? []).filter { $0.taskId == taskID }.map(\.id))
+        let allowed = Set(gate.correctable(for: taskID, tasks: Set(s.graph?.tasks.map(\.id) ?? []),
+                                           canAssign: client.health.canAssignFindings).map(\.id))
         guard !findingIDs.isEmpty, Set(findingIDs).count == findingIDs.count, findingIDs.allSatisfy(allowed.contains) else {
             throw CoreError.invalidState("Chỉ chọn mục review của tác vụ \(taskID)")
         }
@@ -1568,5 +1570,5 @@ public actor RustSession: OmniCore {
 }
 
 extension RunFacts {
-    static func active(_ status: String) -> Bool { ["running", "paused", "cancelling"].contains(status) }
+    public static func active(_ status: String) -> Bool { ["running", "paused", "cancelling"].contains(status) }
 }

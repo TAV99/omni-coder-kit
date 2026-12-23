@@ -72,6 +72,34 @@ public final class WorkspaceModel {
         return runID
     }
 
+    /// The project's unfinished run, if any. Core starts no second one beside it.
+    var activeRun: Int64? { history.first { $0.project == canonicalProject && RunFacts.active($0.status) }?.id }
+
+    /// The profile a new run of this project starts with: the saved choice, or balanced for a project without runs.
+    var startingAutonomy: CoreIPC.Autonomy? {
+        let isNew = historyComplete && !history.contains { $0.project == canonicalProject }
+            && RunDefaults.load(project: canonicalProject) == nil
+        return AutonomyDefault.start(project: canonicalProject, isNew: isNew, offered: client.workerSupport.autonomy)
+    }
+
+    /// Keeps the profile of an accepted run, so a project that began balanced stays so on its second run.
+    private func remember(autonomy: CoreIPC.Autonomy?) {
+        guard !client.workerSupport.autonomy.isEmpty else { return }
+        AutonomyDefault.save(autonomy, project: canonicalProject)
+    }
+
+    /// Hands the card's work to its team and opens the new run at its plan. Nil when a step was refused.
+    @discardableResult
+    func handOver(_ order: CoreIPC.HandoverOrder, again: Bool = false) async -> Int64? {
+        guard let discovery, let lead = discovery.snapshot?.leadRequirement else { return nil }
+        guard let runID = await discovery.handOver(order, again: again) else { return nil }
+        RunDefaults(preset: order.preset, mode: .coordinate, test: order.test).save(project: canonicalProject)
+        ChatDefaults(lead: lead, team: order.preset).save(project: canonicalProject)
+        remember(autonomy: order.executionPolicy?.autonomy)
+        await attachDiscoveryRun(runID)
+        return runID
+    }
+
     /// Lead P3: explicit receipt recovery for an uncertain `v1.design_start_plan`.
     @discardableResult
     public func retryDiscoveryStartPlan() async -> Int64? {
@@ -349,6 +377,7 @@ public final class WorkspaceModel {
     public func createRun(_ draft: RunDraft) async -> Bool {
         guard await model.perform({ _ in _ = try await self.session.createRun(draft) }) else { return false }
         RunDefaults(accepted: draft, previous: .load(project: canonicalProject))?.save(project: canonicalProject)
+        if draft.mode == .coordinate { remember(autonomy: draft.autonomy) }
         await afterLaunch()
         return true
     }

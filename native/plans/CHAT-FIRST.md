@@ -1,7 +1,7 @@
 # Chat first · 2026-12-22
 
-- **Status:** approved by the owner on 2026-12-22. S1 and S2 are built. S3 is next. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
-- **Details of S1 and S2:** see the [desktop handoff](../../apps/macos/HANDOFF.md).
+- **Status:** approved by the owner on 2026-12-22. S1, S2 and S3 are built. S4 is next. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
+- **Details of S1 to S3:** see the [desktop handoff](../../apps/macos/HANDOFF.md).
 - **Request:** the owner finds connecting Core, creating a run and running it too complicated. Omni should open ready to use and feel like chatting in Claude Desktop.
 
 ## What a person goes through today
@@ -40,7 +40,7 @@ Three decisions stay with the person: hand the work over, approve the plan, acce
 | **S3 · One card to start** | One button in place of steps 5 to 7 when a team is known | The card chains the existing design, approval, team preview and start calls. It shows the exact goal, files and test before the button is pressed. It stops at the first refusal and says why. It prefills the project's last team and test. |
 | **S4 · One conversation** | The run continues in the chat | Plan approval, progress, questions, diff and acceptance become cards in the same thread. Tasks and Activity remain as an optional detail view. |
 
-U2 (notification and Dock badge) follows S4. U3 waits for B1a as before.
+U2 (notification and Dock badge) follows S4. U3 (autonomy) is built ahead of S4, because B1a was ready.
 
 ### Core, by other agents
 
@@ -48,7 +48,7 @@ The desktop work cannot remove these limits:
 
 | Order | Work | Limit today |
 | --- | --- | --- |
-| K1 | **The Lead reads the project in chat**, read-only and bounded | The chat prompt forbids tools and carries no project files, so the Lead cannot answer questions about the code. |
+| K1 | **The Lead reads the project in chat**, read-only and bounded. [Approved design](core/K1-lead-reads-project.md). Built on `codex/k1-project-read` with its desktop part, not merged | The chat prompt forbids tools and carries no project files, so the Lead cannot answer questions about the code. |
 | K2 | **The Lead proposes files, team and test** (was B2c) | A new project still needs its files chosen by hand once. The person still approves the exact grants. |
 | K3 | **Replies appear as they are written** | The conversation shows a spinner until the whole reply is saved. |
 

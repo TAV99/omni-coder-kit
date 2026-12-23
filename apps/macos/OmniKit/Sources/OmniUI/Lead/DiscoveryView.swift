@@ -1,7 +1,7 @@
 import OmniCore
 import SwiftUI
 
-/// The conversation with one CLI Lead: a new one, or the open thread with its design and team cards.
+/// The conversation with one CLI Lead: a new one, or the open thread with its hand-over card.
 /// Opening, listing and reading spend zero CLI calls; sending text or answers runs one CLI Lead turn.
 struct DiscoveryView: View {
     let workspace: WorkspaceModel
@@ -151,13 +151,16 @@ struct DiscoveryView: View {
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
                     }
 
-                    ForEach(session.talk) { entry in
+                    ForEach(HandoverTalk.rows(session.talk)) { row in
+                        let entry = row.entry
                         let previousQuestions = questionsBefore(entry.version)
                         DiscoveryEntryRow(
                             entry: entry,
                             leadName: leadName,
                             previousQuestions: previousQuestions,
-                            isLatestActiveQuestions: entry.version == snapshot.version && session.activeQuestions != nil
+                            isLatestActiveQuestions: entry.version == snapshot.version && session.activeQuestions != nil,
+                            designOnCard: snapshot.runId == nil ? snapshot.design?.digest : nil,
+                            handedTo: row.team
                         )
                         .id(entry.version)
                     }
@@ -172,18 +175,8 @@ struct DiscoveryView: View {
                         .id("active-questions")
                     }
 
-                    if workspace.supportsDesignReview && snapshot.hasChat && !snapshot.hasPendingQuestions {
-                        DesignReviewView(
-                            session: session,
-                            snapshot: snapshot,
-                            canSendCommands: canSendCommands
-                        )
-                        .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
-                        .id("design-review")
-                    }
-
-                    if workspace.supportsTeamAssembly && (snapshot.approved || snapshot.assembly != nil || snapshot.runId != nil) {
-                        TeamReviewView(
+                    if workspace.supportsDesignReview && workspace.supportsTeamAssembly && snapshot.hasChat && !snapshot.hasPendingQuestions {
+                        HandoverCard(
                             workspace: workspace,
                             session: session,
                             snapshot: snapshot,
@@ -192,7 +185,7 @@ struct DiscoveryView: View {
                             openTeam: openTeam
                         )
                         .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
-                        .id("team-review")
+                        .id(cardID(snapshot))
                     }
                 }
                 .padding(.horizontal, Metrics.contentPadding)
@@ -204,10 +197,20 @@ struct DiscoveryView: View {
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.top, for: .alignment)
             .onChange(of: session.talk.last?.version) { _, last in
-                if let last { withAnimation { proxy.scrollTo(last, anchor: .bottom) } }
+                // The steps of a hand-over are written above its card. The card and its button stay in view.
+                if session.isHandingOver {
+                    proxy.scrollTo(cardID(snapshot), anchor: .bottom)
+                } else if let last {
+                    withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                }
+            }
+            .onChange(of: session.isHandingOver) { _, isRunning in
+                if !isRunning, snapshot.runId == nil { proxy.scrollTo(cardID(snapshot), anchor: .bottom) }
             }
         }
     }
+
+    private func cardID(_ snapshot: CoreIPC.DiscoverySnapshot) -> String { "handover-\(snapshot.thread)" }
 
     private func questionsBefore(_ version: Int64) -> [CoreIPC.Question] {
         session.entries.last(where: { $0.version < version && $0.questions != nil })?.questions ?? []
@@ -220,8 +223,21 @@ struct DiscoveryEntryRow: View {
     let leadName: String
     let previousQuestions: [CoreIPC.Question]
     let isLatestActiveQuestions: Bool
+    /// The design the hand-over card shows in full, so the talk does not repeat it.
+    var designOnCard: String?
+    /// The team and workers of a finished hand-over.
+    var handedTo: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Metrics.xs) {
+            step
+            // Outside the combined text, so its button still answers on its own.
+            ProjectReadsRow(reads: entry.projectReads, isPending: entry.isPending)
+        }
+        .frame(maxWidth: Metrics.contentMaxWidth, alignment: .leading)
+    }
+
+    private var step: some View {
         VStack(alignment: .leading, spacing: Metrics.xs) {
             if isMessage {
                 bubble
@@ -229,16 +245,13 @@ struct DiscoveryEntryRow: View {
                 Text(actorLabel).font(.callout.bold()).help(when)
             }
 
-            if entry.op == "design_decide", let decision = entry.designDecision {
-                Text("\(DesignReviewText.decision(decision))\(entry.stepDigest.map { " · \(String($0.prefix(10)))" } ?? "")")
-                    .font(.callout)
-            } else if entry.op == "team_propose" || entry.op == "team_route" {
+            if entry.op == "team_propose" || entry.op == "team_route" {
                 let workersDesc = entry.selectedWorkers.map { $0.joined(separator: ", ") } ?? "Lead gợi ý"
-                Text("Preset \(entry.presetName ?? "—") · \(workersDesc)")
+                Text("\(entry.presetName ?? "—") · \(workersDesc)")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
             } else if entry.op == "design_start_plan", let runID = entry.runId {
-                Text("Đã tạo và gắn Run #\(runID) để Lead lập kế hoạch.")
+                Text(([handedTo].compactMap { $0 } + ["Run #\(runID)"]).joined(separator: " · "))
                     .font(.callout)
                     .foregroundStyle(Tone.evidence.text)
             }
@@ -262,20 +275,19 @@ struct DiscoveryEntryRow: View {
                     }
                 }
             } else if entry.state == "done", let design = entry.designOutput {
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Text("\(entry.op == "design_edit" ? "Bản sửa thiết kế cục bộ" : "\(leadName) đề xuất thiết kế") · \(String(design.digest.prefix(10)))")
+                if design.digest == designOnCard {
+                    Text("Bản hiện tại nằm ở thẻ bên dưới.")
                         .font(.callout)
                         .foregroundStyle(Palette.secondaryText)
-                    Text(design.goal).bold().textSelection(.enabled)
-                    Text(design.approach).font(.callout).textSelection(.enabled)
+                } else {
+                    VStack(alignment: .leading, spacing: Metrics.xs) {
+                        Text(design.goal).bold().textSelection(.enabled)
+                        Text(design.approach).font(.callout).textSelection(.enabled)
+                    }
                 }
-            } else if entry.state == "done", let assembly = entry.assemblyOutput {
-                VStack(alignment: .leading, spacing: Metrics.xs) {
-                    Text("Bản xem trước đội · \(assembly.preset) · \(String(assembly.digest.prefix(10)))")
-                        .font(.callout)
-                        .foregroundStyle(Palette.secondaryText)
-                    Text(assembly.reason).font(.callout).textSelection(.enabled)
-                }
+            } else if entry.state == "done", entry.selectedWorkers == nil, let assembly = entry.assemblyOutput {
+                // Workers the person picked need no reason.
+                Text(assembly.reason).font(.callout).textSelection(.enabled)
             } else if entry.state == "failed" {
                 Label(DiscoveryText.failure(entry.failureReason), systemImage: "exclamationmark.triangle")
                     .font(.callout)
@@ -301,12 +313,12 @@ struct DiscoveryEntryRow: View {
 
     private var actorLabel: String {
         switch entry.op {
-        case "design_propose": "Đề xuất thiết kế"
-        case "design_edit": "Chỉnh sửa thiết kế"
-        case "design_decide": "Quyết định thiết kế"
-        case "team_propose": "Xem trước đội"
+        case "design_propose": entry.state == "done" ? "\(leadName) đã soạn bản giao việc" : "Soạn bản giao việc"
+        case "design_edit": "Bạn đã sửa bản giao việc"
+        case "design_decide": entry.designDecision == .reject ? "Bạn đã bỏ bản giao việc" : "Bạn đã duyệt bản giao việc"
+        case "team_propose": "Đội đã kiểm tra"
         case "team_route": "Định tuyến đội"
-        case "design_start_plan": "Yêu cầu lập kế hoạch"
+        case "design_start_plan": "Bạn đã giao việc"
         default: entry.inputAnswers != nil ? "Bạn đã trả lời" : "Bạn"
         }
     }
@@ -426,6 +438,12 @@ struct DiscoveryInspector: View {
                 Text("Chỉ một CLI Lead tham gia. Chưa có preset, worker, quyền ghi tệp hay run nào được tạo. Tin nhắn chỉ nằm trong cơ sở dữ liệu cục bộ của Core và không ghi vào Nhật ký hoạt động.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
+                if let setting = session.projectRead {
+                    Text(setting.allowed ? "Lead được đọc tệp của dự án. Tắt trong Cài đặt › Quyền riêng tư."
+                                         : "Lead không đọc được tệp nào của dự án. Bật trong Cài đặt › Quyền riêng tư.")
+                        .font(.callout)
+                        .foregroundStyle(Palette.secondaryText)
+                }
             }
 
             VStack(alignment: .leading, spacing: Metrics.xs) {
@@ -456,7 +474,7 @@ struct DiscoveryInspector: View {
                         .font(.callout)
                         .foregroundStyle(Tone.attention.text)
                 } else if let handoff = session.handoffForP3 {
-                    Text("Sẵn sàng rà soát thiết kế tại v\(handoff.version). Dùng thẻ Rà soát thiết kế chung trong khung hội thoại.")
+                    Text("Sẵn sàng soạn bản giao việc tại v\(handoff.version).")
                         .font(.callout)
                         .foregroundStyle(Tone.evidence.text)
                 } else {

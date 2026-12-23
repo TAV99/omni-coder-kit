@@ -103,6 +103,8 @@ public final class DiscoverySession {
     public private(set) var isOpening = false
     public private(set) var isSending = false
     public private(set) var isCancelling = false
+    /// One "Giao cho đội" press is running its steps.
+    public private(set) var isHandingOver = false
     public private(set) var isLoadingOlder = false
     public private(set) var isLoadingThreads = false
     /// Monotonic counter bumped when UI focus should return to the active input control.
@@ -117,6 +119,8 @@ public final class DiscoverySession {
     /// Lead P4: pinned `v1.thread_timeline` projection for the active thread.
     public private(set) var timeline: ThreadTimelineProjection?
     public private(set) var isLoadingTimeline = false
+    /// K1: whether the Lead may read this project. Nil until Core answers, or when it cannot.
+    public private(set) var projectRead: CoreIPC.ProjectReadSetting?
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pollTask: Task<Void, Never>?
@@ -144,6 +148,7 @@ public final class DiscoverySession {
     public var supportsProviderRegistry: Bool { client.supportsProviderRegistry }
     public var supportsTeamRoute: Bool { client.supportsTeamRoute }
     public var supportsWorkerQuestions: Bool { client.supportsWorkerQuestions }
+    public var supportsProjectRead: Bool { client.supportsProjectRead }
     public var isPending: Bool { snapshot?.pending == true }
     public var activeQuestions: [CoreIPC.Question]? {
         guard let q = snapshot?.questions, !q.isEmpty else { return nil }
@@ -241,6 +246,7 @@ public final class DiscoverySession {
         lastForkedChildID = nil
         timeline = nil
         isLoadingTimeline = false
+        projectRead = nil
         isOpening = false
         isSending = false
         isCancelling = false
@@ -258,8 +264,50 @@ public final class DiscoverySession {
             outstanding = restored
         }
         await loadThreads(reset: true)
+        await loadProjectRead()
         if threadID != nil {
             _ = await refresh()
+        }
+    }
+
+    // MARK: Reading the project (K1)
+
+    /// Reads the person's saved answer. A Core that cannot say leaves reading off.
+    public func loadProjectRead() async {
+        guard client.supportsProjectRead else { projectRead = nil; return }
+        let expectedProject = project
+        let saved = try? await client.projectRead(expectedProject)
+        guard project == expectedProject else { return }
+        projectRead = saved
+    }
+
+    /// Whether the person still has to say if the Lead may read this project.
+    public func needsReadAnswer() async -> Bool {
+        if projectRead == nil { await loadProjectRead() }
+        return projectRead?.isAnswered == false
+    }
+
+    /// Saves the person's own choice. On a refusal the shown state is Core's, read again.
+    @discardableResult
+    public func setProjectRead(_ allow: Bool) async -> Bool {
+        if projectRead == nil { await loadProjectRead() }
+        guard let current = projectRead else {
+            problem = "Chưa lưu được lựa chọn đọc dự án. Kiểm tra kết nối Core rồi thử lại."
+            return false
+        }
+        guard current.allowed != allow || !current.isAnswered else { return true }
+        let expectedProject = project
+        do {
+            let saved = try await client.setProjectRead(expectedProject, allow: allow, revision: current.revision,
+                                                        key: Self.newKey(prefix: "read"))
+            guard project == expectedProject else { return false }
+            projectRead = saved
+            return true
+        } catch {
+            guard project == expectedProject else { return false }
+            await loadProjectRead()
+            problem = "Chưa lưu được lựa chọn đọc dự án. Kiểm tra kết nối Core rồi thử lại."
+            return false
         }
     }
 
@@ -712,6 +760,49 @@ public final class DiscoverySession {
         lastStartedRunID = nil
         guard await retryOutstanding() else { return nil }
         return lastStartedRunID ?? snapshot?.runId
+    }
+
+    /// One press of "Giao cho đội": saves an edited text, approves that exact text, lets Core review the team
+    /// and starts the plan. Each step is an ordinary request with its own key. The first refusal or uncertain
+    /// reply stops the chain with `problem` or `outstanding` set, and the next press goes on from what Core
+    /// saved. The team is always reviewed again: that is local, and an old review can name an old preset.
+    /// `again` hands over work that already has a run: the text is saved anew, which starts a new review.
+    @discardableResult
+    public func handOver(_ order: CoreIPC.HandoverOrder, again: Bool = false) async -> Int64? {
+        guard !isHandingOver, let thread = threadID else { return nil }
+        let isLinked = snapshot?.runId != nil
+        if !again, let run = snapshot?.runId {
+            problem = "Bản giao việc này đã được giao ở Run #\(run)."
+            return nil
+        }
+        isHandingOver = true
+        defer { isHandingOver = false }
+        let expectedProject = project
+        // Opening another conversation between two steps ends the hand-over instead of moving it there.
+        func isHere() -> Bool { threadID == thread && project == expectedProject }
+
+        if isLinked || !order.design.matches(snapshot?.design) {
+            guard await editDesign(order.design), isHere() else { return nil }
+        }
+        guard let design = snapshot?.design, order.design.matches(design) else {
+            problem = "Bản giao việc vừa đổi ở nơi khác. Xem lại rồi bấm Giao cho đội lần nữa."
+            return nil
+        }
+        if snapshot?.approved != true {
+            guard await decideDesign(digest: design.digest, decision: .approve), isHere() else { return nil }
+        }
+        guard await proposeTeam(preset: order.preset, test: order.test, workers: order.workers,
+                                workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy),
+              isHere() else { return nil }
+        guard let assembly = snapshot?.assembly else {
+            problem = "Chưa đọc được đội Core vừa kiểm tra. Bấm Giao cho đội lần nữa."
+            return nil
+        }
+        if let difference = order.difference(from: assembly) {
+            problem = "Chưa giao việc: \(difference) trên Core đã khác thẻ này. Xem lại thẻ rồi bấm Giao cho đội lần nữa."
+            return nil
+        }
+        return await startPlan(assemblyDigest: assembly.digest)
     }
 
     // MARK: Lead P4 · Thread continuity, passive registry & preference routing
@@ -1202,10 +1293,13 @@ public final class DiscoverySession {
             return "Thiết kế đã thay đổi. Đã làm mới bản mới nhất; hãy rà soát và quyết định lại."
         }
         if lower.contains("preview or preset changed") {
-            return "Đội xem trước hoặc preset đã thay đổi. Hãy xem trước lại đội rồi mới yêu cầu lập kế hoạch."
+            return "Đội vừa thay đổi. Xem lại bản giao việc rồi bấm Giao cho đội lần nữa."
         }
         if lower.contains("stale") || lower.contains("pending") {
             return "Hội thoại đã thay đổi ở nơi khác hoặc có lượt đang chạy. Đã làm mới mà chưa gửi lại yêu cầu của bạn."
+        }
+        if lower.contains("while one is active") {
+            return "Dự án còn một run chưa xong. Hoàn tất hoặc hủy run đó rồi giao việc tiếp."
         }
         if lower.contains("8192") {
             return "Nội dung vượt giới hạn 8.192 byte UTF-8."

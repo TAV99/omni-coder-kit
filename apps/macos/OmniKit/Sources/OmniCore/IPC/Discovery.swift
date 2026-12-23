@@ -103,6 +103,8 @@ extension CoreIPC {
         public let state: String
         public let at: Date
         public let runId: Int64?
+        /// K1: what Core read for the Lead on this turn. Kept raw so a newer record never hides the turn.
+        public var reads: JSONValue? = nil
 
         public var id: Int64 { version }
         public var isPending: Bool { state == "pending" }

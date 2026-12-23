@@ -10,6 +10,9 @@ struct CoreCorrectionInspector: View {
     @State private var note = ""
     @State private var comments: [InlineFeedback] = []
 
+    /// With a profile, the person's own round ends the corrections whatever its number.
+    private var isLastRound: Bool { model.desktop?.executionPolicy?.autonomy?.corrects == true }
+
     var body: some View {
         let payload = try? InlineFeedback.note(note, comments: comments)
         let desktop = model.desktop
@@ -35,6 +38,9 @@ struct CoreCorrectionInspector: View {
                                 .font(.callout)
                                 .foregroundStyle(finding.severity == "must_fix" ? Tone.error.text : Palette.secondaryText)
                             Text(finding.title)
+                            if finding.taskId != task.id {
+                                Text("Reviewer không gắn lỗi này với tác vụ nào").font(.callout).foregroundStyle(Palette.secondaryText)
+                            }
                             Text(Finding(id: finding.id, severity: .suggestion, title: "", path: finding.path, line: finding.line).location ?? "Nhận xét chung")
                                 .monospaced(finding.path != nil).font(.callout).foregroundStyle(Palette.secondaryText)
                             if !finding.suggestion.isEmpty {
@@ -73,7 +79,7 @@ struct CoreCorrectionInspector: View {
                 }
             }
             if let gate {
-                Label("Lần sửa \(gate.version) trên \(validation.correctionLimit). Sau đó Core build, chạy test và review lại; bằng chứng cũ bị bỏ.",
+                Label("Lần sửa \(gate.version) trên \(validation.correctionLimit). Sau đó Core build, chạy test và review lại; bằng chứng cũ bị bỏ.\(isLastRound ? " Đây là lần sửa cuối: chưa đạt nữa thì run dừng." : "")",
                       systemImage: "clock")
                     .font(.callout)
             }

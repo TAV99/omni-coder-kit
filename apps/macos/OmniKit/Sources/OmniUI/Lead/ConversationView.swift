@@ -105,7 +105,7 @@ struct ConversationView: View {
                     RecoveryBanner(status: status, open: showTasks)
                 }
                 if let gate = model.desktop?.gate {
-                    GateBanner(gate: gate, open: {
+                    GateBanner(gate: gate, taskIDs: Set(model.tasks.map(\.id)), canAssign: model.desktop?.canAssignFindings == true, open: {
                         if gate.isClarification, let id = gate.questionId {
                             withAnimation { proxy.scrollTo(id, anchor: .top) }
                         } else if gate.isReplan, let id = gate.requestId {
@@ -279,13 +279,25 @@ struct UnsentRow: View {
 /// The gate Core is waiting on. The decision itself stays with the versioned controls.
 struct GateBanner: View {
     let gate: CoreIPC.Gate
+    let taskIDs: Set<String>
+    let canAssign: Bool
     let open: () -> Void
+
+    static let unassigned = "Reviewer nêu lỗi không thuộc tác vụ nào. Chọn tác vụ sẽ sửa lỗi này để gửi."
+    static let stuck = "Reviewer nêu lỗi không thuộc tác vụ nào nên không gửi sửa được. Hủy run rồi giao lại với mô tả rõ hơn."
+
+    /// No finding names a task of this run. An older Core then refuses every correction.
+    static func hasNoTarget(_ gate: CoreIPC.Gate, taskIDs: Set<String>) -> Bool {
+        gate.kind == "correction" && !(gate.findings ?? []).contains { taskIDs.contains($0.taskId) }
+    }
+
+    private var isStuck: Bool { !canAssign && Self.hasNoTarget(gate, taskIDs: taskIDs) }
 
     var body: some View {
         HStack(spacing: Metrics.md) {
             Label(title, systemImage: "person.fill.questionmark").foregroundStyle(Tone.attention.text)
             Spacer()
-            Button(gate.isClarification ? "Tới câu hỏi" : gate.isTool || gate.isReplan ? "Tới yêu cầu" : "Mở để quyết định", action: open)
+            if !isStuck { Button(gate.isClarification ? "Tới câu hỏi" : gate.isTool || gate.isReplan ? "Tới yêu cầu" : "Mở để quyết định", action: open) }
         }
         .padding(.horizontal, Metrics.contentPadding)
         .padding(.vertical, Metrics.sm)
@@ -296,6 +308,8 @@ struct GateBanner: View {
         switch gate.kind {
         case "plan": "Kế hoạch v\(gate.version) đang chờ bạn duyệt"
         case "recovery": "Lead đang chờ bạn chọn cách khôi phục \(gate.taskId ?? "")"
+        case "correction" where isStuck: Self.stuck
+        case "correction" where Self.hasNoTarget(gate, taskIDs: taskIDs): Self.unassigned
         case "correction": "Đang chờ bạn quyết định sửa lỗi"
         case "clarification": "Lead cần bạn trả lời vài câu trước khi lập kế hoạch"
         case "tool": "Lead xin tra cứu bằng \(ToolText.name(gate.adapter ?? "?", gate.operation ?? "?")). Chờ bạn quyết định"
@@ -344,6 +358,10 @@ struct ChatComposer: View {
             }
             .padding(.horizontal, Metrics.contentPadding)
             HStack {
+                if let autonomy = model.desktop?.executionPolicy?.autonomy {
+                    Label("\(AutonomyText.title): \(AutonomyText.name(autonomy))", systemImage: "shield")
+                        .help("Đã chốt khi tạo run. \(AutonomyText.always)")
+                }
                 if !thread.canSend {
                     Text(Self.closed(thread.status))
                 }

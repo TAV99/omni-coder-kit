@@ -54,8 +54,8 @@ import Testing
     }
 
     @Test func realWindowsKeepSettingsOutOfTheSidebar() {
-        #expect(SettingsPage.pages(gateway: false, memory: false) == [.team, .cli, .extensions])
-        #expect(SettingsPage.pages(gateway: true, memory: true) == [.team, .cli, .extensions, .tools, .memory])
+        #expect(SettingsPage.pages(gateway: false, memory: false, reading: false) == [.team, .cli, .extensions])
+        #expect(SettingsPage.pages(gateway: true, memory: true, reading: true) == [.team, .cli, .extensions, .tools, .memory, .privacy])
         #expect(!RunWindow.showsInspector(for: .newChat) && !RunWindow.showsInspector(for: .thread(1)))
         #expect(RunWindow.showsInspector(for: .run("1")))
     }
@@ -68,11 +68,13 @@ import Testing
         #expect(SidebarView.shown(Array(1...20), all: false, keep: 15) == Array(1...8) + [15])
     }
 
-    @Test func theDesignFormWaitsUntilThereIsSomethingToRead() {
-        #expect(DesignReviewView.isFolded(hasDesign: false, editing: false, uncertainSend: false))
-        #expect(!DesignReviewView.isFolded(hasDesign: true, editing: false, uncertainSend: false))
-        #expect(!DesignReviewView.isFolded(hasDesign: false, editing: true, uncertainSend: false))
-        #expect(!DesignReviewView.isFolded(hasDesign: false, editing: false, uncertainSend: true))
+    @Test func theHandoverCardWaitsUntilThereIsSomethingToHandOver() {
+        #expect(HandoverCard.Stage(hasDesign: false, editing: false, run: nil) == .invitation)
+        #expect(HandoverCard.Stage(hasDesign: true, editing: false, run: nil) == .card)
+        #expect(HandoverCard.Stage(hasDesign: false, editing: true, run: nil) == .card)
+        #expect(HandoverCard.Stage(hasDesign: true, editing: false, run: 7) == .handedOver(7))
+        // Editing after a hand-over prepares a new one.
+        #expect(HandoverCard.Stage(hasDesign: true, editing: true, run: 7) == .card)
     }
 
     @Test func aPickedTeamBringsItsOwnLead() {

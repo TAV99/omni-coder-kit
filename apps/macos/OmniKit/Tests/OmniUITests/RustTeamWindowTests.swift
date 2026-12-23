@@ -135,6 +135,122 @@ struct RustTeamWindowTests {
         await f.stop()
     }
 
+    /// The one-card hand-over: one press saves the edit, approves it, reviews the team and starts the plan.
+    @Test func oneHandoverReachesThePlanGateWithTheEditedGoal() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let discovery = try #require(window.workspace.discovery)
+        _ = try #require(await discovery.openThread(provider: .codex))
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+
+        var design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        design.acceptance = "Sum is three, checked by hand"
+        let team = try #require(await window.workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: team, workers: ["Backend", "Frontend"], test: "test.js")
+        let runID = try #require(await window.workspace.handOver(order))
+        #expect(discovery.snapshot?.runId == runID && !discovery.isHandingOver)
+        #expect(RunDefaults.load(project: window.workspace.canonicalProject)
+            == RunDefaults(preset: "Pool", mode: .coordinate, test: "test.js"))
+
+        // The plan still waits for the person, and no worker has run.
+        _ = try await f.waitGate(direct, runID: runID, kind: "plan")
+        #expect(f.launches(".claude") + f.launches(".gemini") == 0)
+        #expect(try await direct.run(runID).goal.contains("checked by hand"))
+        // Pressing again cannot start a second run.
+        #expect(await window.workspace.handOver(order) == nil)
+        #expect(try await direct.history().count == 1)
+        await window.model.controlRun(.cancel)
+        _ = try await f.waitStatus(direct, runID: runID, status: "cancelled")
+
+        // "Sửa và giao lại" hands over the same text on purpose, for example with another team.
+        let second = try #require(await window.workspace.handOver(order, again: true))
+        #expect(second != runID && discovery.snapshot?.runId == second)
+        _ = try await f.waitGate(direct, runID: second, kind: "plan")
+        await window.model.controlRun(.cancel)
+        await f.stop()
+    }
+
+    @Test func aTeamThatDiffersFromTheCardStopsTheHandoverAndItResumes() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let discovery = try #require(window.workspace.discovery)
+        _ = try #require(await discovery.openThread(provider: .codex))
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+        let design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        let shown = try #require(await window.workspace.team(named: "Pool"))
+
+        // Someone changes a worker after the card was drawn.
+        var changed = f.team
+        changed[1].instructions = "Rewrite everything"
+        try await direct.saveTeam("Pool", team: changed)
+        let stale = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: shown, workers: ["Backend", "Frontend"], test: "test.js")
+        #expect(await window.workspace.handOver(stale) == nil)
+        #expect(discovery.problem?.contains("đội trên Core đã khác") == true && !discovery.isHandingOver)
+        #expect(try await direct.history().isEmpty)
+
+        // With the current team on the card, the saved approval is used and only the team is reviewed again.
+        let current = try #require(await window.workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: current, workers: ["Backend", "Frontend"], test: "test.js")
+        let runID = try #require(await window.workspace.handOver(order))
+        #expect(discovery.entries.filter { $0.op == "design_decide" }.count == 1)
+        _ = try await f.waitGate(direct, runID: runID, kind: "plan")
+        #expect(f.launches(".claude") + f.launches(".gemini") == 0)
+        await window.model.controlRun(.cancel)
+        await f.stop()
+    }
+
+    /// B1a: the profile on the card is the one Core reviews, runs with and shows at the plan gate.
+    @Test func theCardsProfileReachesThePlanGate() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        guard !direct.workerSupport.autonomy.isEmpty else {
+            #expect(window.workspace.startingAutonomy == nil)
+            await f.stop()
+            return
+        }
+        await window.workspace.reload()
+        #expect(window.workspace.startingAutonomy == .balanced)
+        let discovery = try #require(window.workspace.discovery)
+        _ = try #require(await discovery.openThread(provider: .codex))
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+
+        // Reviewed without a profile, as before the update.
+        let design = try #require(discovery.snapshot?.design)
+        #expect(await discovery.decideDesign(digest: design.digest, decision: .approve))
+        #expect(await discovery.proposeTeam(preset: "Pool", test: "test.js", workers: ["Backend", "Frontend"]))
+        _ = try await discovery.waitUntilSettled()
+        let form = HandoverForm()
+        await form.load(window.workspace, snapshot: try #require(discovery.snapshot))
+        form.showDesign(discovery.snapshot?.design)
+        #expect(form.autonomy == .balanced && form.executionPolicy == nil)
+        #expect(form.workers == ["Backend", "Frontend"] && form.test == "test.js")
+
+        let runID = try #require(await window.workspace.handOver(form.order))
+        let gate = try await f.waitGate(direct, runID: runID, kind: "plan")
+        #expect(gate.executionPolicy?.autonomy == .balanced)
+        #expect(try await direct.run(runID).executionPolicy?.autonomy == .balanced)
+        // The project is no longer new, and still starts balanced.
+        await window.workspace.loadHistory(reset: true)
+        #expect(window.workspace.startingAutonomy == .balanced)
+        await window.model.controlRun(.cancel)
+        await f.stop()
+    }
+
     @Test func ordinaryNewRunRemainsUsableAlongsideP3Discovery() async throws {
         let f = try await WindowTeamFixture.create()
         let direct = try await f.launch()
