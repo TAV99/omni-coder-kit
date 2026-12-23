@@ -35,8 +35,11 @@ public struct RustWindow: View {
                           workspace: session.workspace)
                     .task { await session.core.watch() }
                     .task {
+                        session.workspace.callCenter.opened(session.workspace)
                         await session.workspace.reload()
                         await session.workspace.watchHistory()
+                        // The loop ends only when the window closes.
+                        session.workspace.callCenter.closed(session.workspace)
                     }
                     .onChange(of: session.workspace.project, initial: true) {
                         // Launch variables name a development project, which must not replace the person's own.

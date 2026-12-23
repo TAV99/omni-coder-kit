@@ -37,6 +37,15 @@ public final class WorkspaceModel {
     public private(set) var coreIsDown = false
     /// The run being attached, so a conversation does not ask for it twice.
     @ObservationIgnored private var opening: Int64?
+    /// A run the person asked for from a notification. The window shows it, then clears this.
+    var runToShow: Int64?
+    /// The run this window shows while it is the active one.
+    @ObservationIgnored private var runInView: Int64?
+    @ObservationIgnored private let watch = RunWatch()
+    /// Shared by every window. Tests use their own.
+    @ObservationIgnored var callCenter = RunCallCenter.shared
+    /// Runs of this window that wait for the person or ended.
+    private var calls: [RunCall] = []
     @ObservationIgnored private var historyLoading = false
     @ObservationIgnored private var memoryCache: ProjectMemory?
     @ObservationIgnored private var discoveryCache: DiscoverySession?
@@ -226,12 +235,34 @@ public final class WorkspaceModel {
         if merged != history { history = merged }
     }
 
+    var hasOpenRuns: Bool { watch.isWorking }
+
+    func waits(run: Int64) -> Bool { calls.contains { $0.run == run && $0.kind.isDecision } }
+
+    /// Reads what waits for the person in this project, whichever run the window shows.
+    func readCalls() async {
+        let read = await watch.read(history, project: canonicalProject, client: client)
+        guard !Task.isCancelled else { return }
+        if calls != read { calls = read }
+        callCenter.update(self, calls: calls, inView: runInView, isWorking: hasOpenRuns)
+    }
+
+    /// Looking at a run is enough to stop announcing it.
+    func look(at run: Int64?) {
+        guard run != runInView else { return }
+        runInView = run
+        callCenter.update(self, calls: calls, inView: run, isWorking: hasOpenRuns)
+    }
+
     /// Re-reads the newest history page while the window is open.
     func watchHistory(every interval: Duration = .seconds(3)) async {
+        await readCalls()
+        callCenter.releaseFollower(of: self)
         while !Task.isCancelled {
             try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { return }
             await refreshHistory()
+            await readCalls()
         }
     }
 

@@ -305,6 +305,109 @@ struct RustTeamWindowTests {
         await f.stop()
     }
 
+    /// U2: a run nobody looks at calls for each decision once, whichever run the window shows.
+    @Test func anUnwatchedRunCallsForItsDecisions() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let workspace = window.workspace
+        await workspace.reload()
+        let watch = RunWatch()
+        func read() async -> [RunCall] {
+            await workspace.refreshHistory()
+            return await watch.read(workspace.history, project: workspace.canonicalProject, client: workspace.client)
+        }
+        #expect(await read().isEmpty)
+
+        let discovery = try #require(workspace.discovery)
+        _ = try #require(await discovery.openThread(provider: .codex))
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+        let design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        let team = try #require(await workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: team, workers: ["Backend", "Frontend"], test: "test.js")
+        let run = try #require(await workspace.handOver(order))
+        _ = try await f.waitGate(direct, runID: run, kind: "plan")
+        let plan = await read()
+        #expect(plan.map(\.kind) == [.plan] && plan.map(\.run) == [run])
+        #expect(await read() == plan)
+
+        try await window.core.refresh()
+        #expect(await shows(.plan, in: window.model))
+        await window.model.approvePlan(version: try #require(window.model.desktop?.plan?.version))
+        _ = try await f.waitStatus(direct, runID: run, status: "awaiting_human")
+        #expect(await read().map(\.kind) == [.result])
+
+        // A window opened later finds the result without announcing it again.
+        let late = await RunWatch().read(workspace.history, project: workspace.canonicalProject, client: workspace.client)
+        #expect(late.map(\.kind) == [.result] && late.allSatisfy { $0.isQuiet })
+
+        try await window.core.refresh()
+        for _ in 0..<100 where window.model.desktop?.candidate == nil { try await Task.sleep(for: .milliseconds(50)) }
+        await window.model.decideCandidate(digest: try #require(window.model.desktop?.candidate?.reviewedDigest), accept: true)
+        #expect(await read().isEmpty)
+        await f.stop()
+    }
+
+    /// U2: closing the window does not lose the run, and its notice opens the project again.
+    @Test func aRunStillCallsAfterItsWindowCloses() async throws {
+        let f = try await WindowTeamFixture.create()
+        let direct = try await f.launch()
+        try await direct.saveTeam("Pool", team: f.team)
+        let desk = FakeDesk(), center = RunCallCenter(desk: desk, every: .milliseconds(100))
+        let window = try await RustWindow.open(f.project, home: f.state)
+        let workspace = window.workspace
+        workspace.callCenter = center
+        center.opened(workspace)
+        let discovery = try #require(workspace.discovery)
+        _ = try #require(await discovery.openThread(provider: .codex))
+        #expect(await discovery.sendText("Plan it"))
+        _ = try await discovery.waitUntilSettled()
+        #expect(await discovery.proposeDesign())
+        _ = try await discovery.waitUntilSettled()
+        let design = CoreIPC.DesignProposal(from: try #require(discovery.snapshot?.design))
+        let team = try #require(await workspace.team(named: "Pool"))
+        let order = CoreIPC.HandoverOrder(design: design, preset: "Pool", team: team, workers: ["Backend", "Frontend"], test: "test.js")
+        let run = try #require(await workspace.handOver(order))
+        _ = try await f.waitGate(direct, runID: run, kind: "plan")
+        try await window.core.refresh()
+        #expect(await shows(.plan, in: window.model))
+
+        // Looked at, then approved with the window still open.
+        workspace.look(at: run)
+        await workspace.readCalls()
+        #expect(desk.posted.isEmpty && desk.badge == 1 && workspace.waits(run: run))
+        center.show(run: run, project: workspace.canonicalProject)
+        #expect(workspace.runToShow == run)
+        await window.model.approvePlan(version: try #require(window.model.desktop?.plan?.version))
+
+        center.closed(workspace)
+        _ = try await f.waitStatus(direct, runID: run, status: "awaiting_human")
+        for _ in 0..<60 where desk.posted.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(desk.posted == ["awaiting_human"])
+        #expect(desk.badge == 1)
+
+        // Its notice opens the project, and the new window is told which run to show.
+        var opened: [URL] = []
+        center.openProject = { opened.append($0) }
+        center.show(run: run, project: workspace.canonicalProject)
+        #expect(opened.map(\.lastPathComponent) == ["project"])
+        let again = try await RustWindow.open(f.project, home: f.state)
+        again.workspace.callCenter = center
+        center.opened(again.workspace)
+        #expect(again.workspace.runToShow == run)
+        await again.workspace.refreshHistory()
+        await again.workspace.readCalls()
+        center.releaseFollower(of: again.workspace)
+        #expect(desk.posted.count == 1 && desk.badge == 1)
+        center.closed(again.workspace)
+        #expect(desk.badge == 0)
+        await f.stop()
+    }
+
     /// S4: a retry stays in the conversation, and reading an old run leaves the unfinished one as the project's.
     @Test func aRetryStaysInTheConversation() async throws {
         let f = try await WindowTeamFixture.create()

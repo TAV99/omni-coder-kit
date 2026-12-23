@@ -7,6 +7,11 @@ public struct RunStatus: Equatable, Sendable {
     public let symbol: String
     public let tone: Tone
 
+    /// - Parameter waiting: a run Core still counts as running stands at a decision.
+    init(_ status: String, waiting: Bool) {
+        self.init(waiting && status == "running" ? "awaiting_human" : status)
+    }
+
     public init(_ status: String, rehearsal: Bool = false) {
         (title, symbol, tone) = switch status {
         case "running": ("Đang chạy", "circle.dotted", .active)

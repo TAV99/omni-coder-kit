@@ -34,12 +34,12 @@ The stall measurement used the release build on a throwaway data folder with no 
 
 ### Desktop, by Claude
 
-[Chat first](CHAT-FIRST.md), approved on 2026-12-22, now sets this order: S1 to S4 (built), then U2 and U3. It absorbs U4 and U5. U1 is committed.
+[Chat first](CHAT-FIRST.md), approved on 2026-12-22, now sets this order: S1 to S4, then U2 and U3, all built. It absorbs U4 and U5. U1 is committed.
 
 | Order | Work | Depends on Core |
 | --- | --- | --- |
 | U1 | **New Run, goal first** (below) | No |
-| U2 | **Call the person back:** a notification and a Dock badge when a run needs a decision or ends | No |
+| U2 | **Call the person back:** a notification and a Dock badge when a run needs a decision or ends. Built on 2026-12-23 | No |
 | U3 | **Autonomy:** picker, what each level asks, composer badge, "decided by profile" labels. Built and merged | B1a |
 | U4 | **Right pane:** Diff and Graph beside Subagents, so the Lead thread stays in view | No |
 | U5 | **Lead conversation:** design and team on one screen | No. Core needs the design approval saved before it previews a team, so the app must chain the two calls. |

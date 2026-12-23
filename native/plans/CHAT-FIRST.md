@@ -1,6 +1,6 @@
 # Chat first · 2026-12-22
 
-- **Status:** approved by the owner on 2026-12-22. S1 to S4 are built. U2 is next. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
+- **Status:** approved by the owner on 2026-12-22. S1 to S4 and U2 are built. This replaces the desktop order in [NEXT.md](NEXT.md) and absorbs U4 and U5.
 - **Details of S1 to S4:** see the [desktop handoff](../../apps/macos/HANDOFF.md).
 - **Request:** the owner finds connecting Core, creating a run and running it too complicated. Omni should open ready to use and feel like chatting in Claude Desktop.
 
@@ -40,7 +40,7 @@ Three decisions stay with the person: hand the work over, approve the plan, acce
 | **S3 · One card to start** | One button in place of steps 5 to 7 when a team is known | The card chains the existing design, approval, team preview and start calls. It shows the exact goal, files and test before the button is pressed. It stops at the first refusal and says why. It prefills the project's last team and test. |
 | **S4 · One conversation** | The run continues in the chat | Plan approval, progress, questions, diff and acceptance become cards in the same thread. Tasks and Activity remain as an optional detail view. |
 
-U2 (notification and Dock badge) follows S4. U3 (autonomy) is built ahead of S4, because B1a was ready.
+U2 (notification and Dock badge) followed S4 and is built. U3 (autonomy) is built ahead of S4, because B1a was ready.
 
 ### Core, by other agents
 

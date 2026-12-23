@@ -136,6 +136,8 @@ public struct RunWindow: View {
         .onChange(of: appearsActive, initial: true) { _, active in
             if let workspace, active || SettingsRouter.shared.workspace == nil { SettingsRouter.shared.workspace = workspace }
         }
+        .onChange(of: runInView, initial: true) { _, run in workspace?.look(at: run) }
+        .onChange(of: workspace?.runToShow, initial: true) { _, run in show(run) }
         // A run that ends while the question is open has nothing left to cancel.
         .onChange(of: model.desktop?.facts.isActive) { _, active in
             if active != true { confirmsCancel = false }
@@ -175,7 +177,10 @@ public struct RunWindow: View {
         }
         .environment(\.frozenAt, model.store.frozenAt)
         .environment(\.coreAcceptsCommands, model.canSendCommands)
-        .onAppear { model.startListening() }
+        .onAppear {
+            model.startListening()
+            RunCallCenter.shared.openProject = { openWindow(id: ProjectWindow.id, value: $0) }
+        }
         .onChange(of: model.run?.id, initial: true) { _, runID in runChanged(to: runID) }
         // P7: an interactive run opens on its Lead conversation; Tasks stays one click away.
         .onChange(of: model.conversation?.runID) { old, new in
@@ -318,6 +323,20 @@ public struct RunWindow: View {
         }
         selectedTaskID = model.needsYou.first?.id
         selectedLogID = nil
+    }
+
+    /// The run in front of the person. Nil while another window or app is active.
+    private var runInView: Int64? {
+        guard appearsActive else { return nil }
+        return threadRun ?? (isRunSelected ? model.run.flatMap { Int64($0.id) } : nil)
+    }
+
+    /// Brings a run called from a notification forward, in its conversation when that is known.
+    private func show(_ run: Int64?) {
+        guard let run, let workspace else { return }
+        workspace.runToShow = nil
+        hostWindow?.makeKeyAndOrderFront(nil)
+        selection = workspace.thread(of: run).map(SidebarItem.thread) ?? .run(String(run))
     }
 
     private func showRunPage(_ page: RunTab) {

@@ -184,7 +184,7 @@ struct SidebarView: View {
     private func row(_ summary: CoreIPC.Summary) -> some View {
         // The displayed run uses the live status; other rows use the history page.
         let live = model.desktop.flatMap { $0.run.id == String(summary.id) ? $0.status : nil }
-        let status = RunStatus(live ?? summary.status)
+        let status = RunStatus(live ?? summary.status, waiting: workspace?.waits(run: summary.id) == true)
         return VStack(alignment: .leading, spacing: 2) {
             Text(RunTitle.short(summary.goal)).lineLimit(2)
             HStack(spacing: Metrics.xs) {

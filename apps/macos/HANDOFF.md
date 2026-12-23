@@ -1,5 +1,37 @@
 # OmniKit desktop handoff · 2026-12-23
 
+## Calling the person back, U2 · 2026-12-23
+
+Step U2 of [the plan](../../native/plans/NEXT.md): a notification and a Dock badge when a run needs a decision or ends. SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`. The code is in `OmniUI/Calls/`.
+
+**What changed**
+- **A notification for each decision:** plan, review findings, recovery, steering, a question or lookup, and the result. Also when a run fails, is interrupted, or finishes with nothing to accept. Cancelling, rejecting and accepting are the person's own acts, so they send nothing.
+- **Once each** (`RunCallCenter`). A new plan version is a new decision. There is one notice per run, replaced by the next and withdrawn when the run moves on.
+- **Quiet while the person is looking.** Nothing is sent for the run shown in the active window. A result already waiting when the project opens is only counted.
+- **Dock badge:** the number of runs that wait. A decision stays until it is made. An ending leaves once it is seen.
+- **Any run, not only the one on screen** (`RunWatch`). It reads `v1.snapshot` for unfinished runs every 3 seconds, beside the history read the sidebar already does. No CLI is called.
+- **A closed window** does not lose its run. The app follows it until it ends. Quitting the app stops this.
+- **Clicking a notice** brings its window forward, or opens the project, and shows the run in its conversation when that is known.
+- **Permission** is asked once, when the first run starts. Refusing leaves the conversation and the sidebar as they were.
+- The sidebar says "Chờ bạn" for a run at a decision. It said "Đang chạy".
+
+The notice shows the project's folder name and the first clause of the goal, at most 80 characters. macOS decides whether it appears on the lock screen.
+
+**Verification**
+- `swift test`: 277 + 26 + 197 tests pass, no warnings.
+- The Swift–Rust contract (`--require-i4b`): matches 10/10 scenarios across 109 tests.
+- `npm test`: 3425 pass, 0 fail, 12 skipped.
+- New live cases with CLI doubles: a run nobody watches calls at its plan and its result, and a run still calls after its window closes. The second one found that a window closed while showing the run kept it silent. Fixed.
+- **On a real Mac,** with the Release app signed ad hoc like the beta and an isolated Core with CLI doubles. macOS showed banners for a plan, a recovery, a result and a failed run, and withdrew them after a decision and a cancel. The badge followed each step. Both were read from the system log and the Dock's label.
+- **S4 on screen,** in dark mode at 1024 × 772: hand-over, plan, recovery and result cards, approving, accepting, a retry in the same conversation, "Chi tiết run", "Về cuộc trò chuyện", scrolling, and "Chờ bạn" in the sidebar. Accepting left the project's files unchanged.
+
+**Not covered**
+- Opening the right run from a real click. During the check macOS opened an older build in `native/target/desktop-empty` that has the same bundle ID. Test with one copy per bundle ID. A test covers what happens after the click.
+- S4 on screen in light mode, seen only in the off-screen pictures, and the bar at the top, whose card never left the view.
+- The Developer ID signed app and real CLIs.
+
+**Next:** the desktop order in [NEXT.md](../../native/plans/NEXT.md) leaves U6, which waits for D1. Before a push to `main`: rotate the P16 pins once for this Core, and finish the security review of Phases A and C, D2, B1a and K1.
+
 ## Chat first, S4 · 2026-12-23
 
 Step S4 of [Chat first](../../native/plans/CHAT-FIRST.md): the run continues in its conversation. SwiftUI only, with no Core change. It is on `claude/phase-c-mcp-gateway`.
@@ -29,10 +61,8 @@ Step S4 of [Chat first](../../native/plans/CHAT-FIRST.md): the run continues in 
 - **Pictures, not a screen check.** The Mac was locked, so the real run window was drawn off screen at 1024 × 740 and 1300 × 800 with CLI doubles: hand-over card, plan, working, result, accepted and stopped, in light or dark mode. The temporary test that drew them is removed.
 
 **Not covered**
-- On screen: clicking the cards, the sidebar, the toolbar buttons, scrolling and the bar at the top. The plan calls for a screen check at 1024 pt in light and dark mode, and it is still open.
+- Parts of the screen check. U2 above lists what was seen later and what is still open.
 - Real CLIs.
-
-**Next:** U2. Before a push to `main`: rotate the P16 pins once for this Core, and finish the security review of Phases A and C, D2, B1a and K1.
 
 ## Lead reads the project (K1) and autonomy (B1a) · 2026-12-23
 
