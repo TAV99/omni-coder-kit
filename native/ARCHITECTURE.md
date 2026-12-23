@@ -34,7 +34,100 @@ SwiftUI ── RustWindow / AppModel / RustSession / client ──┤
 
 For each provider CLI turn or version probe, Core re-enters its own executable as a [private owner](src/provider/guard.rs). Only Core holds the write end of a control pipe. The owner creates the disposable directory and starts the sandboxed CLI in a new process group. It retains the direct child until cleanup so the group ID cannot be recycled. Pipe closure on cancellation or daemon loss stops the group. The owner also cleans descendants when the direct child exits. Prompts travel on stdin. The API, build and tool runners have separate lifecycles.
 
-After execution, the service closes user controls and keeps the capacity slot through the terminal transaction. It retries five times with 25, 50, 100, 200 and 400 ms delays outside the mutex. Each attempt checks durable status before writing. If settlement fails, a separate transaction interrupts only a still-active row. A failure of both paths sets the [restart flag](IPC.md#service-health-and-final-writes). Read-only health and the socket accept loop use atomics. Other requests still share a bounded worker pool and serialized SQLite state. The steady-state busy timeout is 500 ms per SQLite lock wait.
+After execution, the service closes user controls and keeps the capacity slot through the terminal transaction. It retries five times with 25, 50, 100, 200 and 400 ms delays outside the mutex. Each attempt checks durable status before writing. If settlement fails, a separate transaction interrupts only a still-active row. A failure of both paths sets the [restart flag](IPC.md#service-health-and-final-writes). Read-only health and the socket accept loop use atomics. Requests use separate bounded control, ordinary and slow lanes; SQLite state remains serialized. The steady-state busy timeout is 500 ms per SQLite lock wait.
+
+### D2 request intake and control lanes
+
+One nonblocking `poll` reactor owns client sockets. Incomplete frames have one
+four-second deadline from acceptance, with the existing 256 KiB limit including
+LF. At most 64 incomplete frames and 128 client descriptors are retained.
+Admission evicts only the oldest incomplete frame. Pending/executing requests
+and completed replies cannot be evicted; acceptance waits if all descriptors
+belong to complete requests. The reactor sleeps on socket readiness, the nearest
+I/O deadline and a worker-completion wake socket. Pending requests do not poll
+disconnected peers, avoiding a hangup busy loop. Transient accept errors
+(`ECONNABORTED`, `EMFILE`, `ENFILE`) disable listener polling for 50 ms without
+blocking existing clients or completion wakes; repeated failures restart the
+backoff instead of ending Core or spinning.
+
+An exhaustive `Method::lane` match reserves two control workers (32 admitted
+jobs), two ordinary workers (32 jobs), and six slow workers (six jobs, including
+executing work). All eleven D2 controls have explicit entries. Unknown wire
+names pass through ordinary validation; a new enum variant requires an explicit
+classification. Ordinary reads and writes cannot queue behind stalled scans.
+Only methods whose own dispatch can wait for external work use the slow lane,
+even when an individual request would replay or use cached data. Local recovery
+preflight and discovery/design reservation, receipt replay and background-thread
+handoff stay ordinary. Launching asynchronous provider work does not make the
+request slow.
+
+The slow-lane audit is: `probe`, `providers`, `cli_status`, `models` (synchronous
+CLI checks/scans); `start`, `team_route`, `team_propose`, `design_start_plan`
+(synchronous `Pins::probe` on applicable paths); `recover` (optional checkpoint
+rewind invokes Git); `git_status` (Git inspection); `git_delivery`, `mcp_configure`
+(Git/configuration work and confirmation dialogs). These external calls run
+outside the state mutex. `discovery_send`, `design_propose` and `recovery_status`
+perform no synchronous CLI, dialog or network work.
+
+Dispatch workers do not read/write sockets or encode replies. Two separate
+encoding workers produce frames capped at the existing 4 MiB limit. The reactor
+writes at most 64 KiB per client per turn, with a total four-second write deadline.
+Independent output allowances (32 control, 32 ordinary, 12 slow) bound retained
+Values/replies without holding dispatch permits. Admission saturation returns the
+existing `Service is busy` / `service_busy` error **before dispatch**. An executed
+request whose response cannot be delivered retains an uncertain transport
+outcome; it is never relabelled busy. Keyed receipts remain authoritative. Health
+fields, strict JSON validation, socket permissions and cancel persistence order
+are unchanged.
+
+`stop` still refuses active execution or a held delivery confirmation lock. A
+successful stop closes incomplete readers immediately, drains accepted requests
+and bounded output writes, and joins dispatch, encoder, run and discovery threads
+before removing the socket. Already accepted slow work can delay full shutdown
+until its existing timeout; acknowledgement does not wait for it. No mechanism
+answers or bypasses a human confirmation.
+
+State-lock audit (wire names omit `v1.`):
+
+| Methods checked | State work and external-work boundary |
+| --- | --- |
+| `health`, `probe`, `cli_status`, `models`, `extensions` | No state guard; atomics, CLI checks/scans or extension inspection. |
+| `providers` | Read activity, release state before probes. |
+| `git_delivery`, `mcp_configure` | Try existing delivery lock, copy home, release state before Git/dialog/configuration work. |
+| `git_status` | Build database-backed inspection, release state before Git process checks. |
+| `recovery_status`, `recover` | Read recovery material, release state for local input preflight. Recover can also rewind via Git, outside state, then reacquires/rechecks before reservation. |
+| `start`, `design_start_plan`, `team_route`, `team_propose` | Validate/reserve under state; release for `Pins::probe`, then revalidate. Execution uses tracked threads outside state. |
+| `discovery_send`, `design_propose` | Persist reservation; provider invocation uses a tracked thread outside state. |
+| `tools`, `decide_tool`, `mcp_inventory` | Read run/gate/home, release for local inventory/extension inspection/tool recheck; decide-tool replays/revalidates after reacquiring. No tool invocation. |
+| `stop`, `events`, `pause`, `resume`, `cancel`, `pause_task`, `resume_task`, `stop_turn`, `cancel_task`, `discovery_cancel` | Database/live state and nonblocking delivery-lock check. Persist cancellation before flags/notifications. |
+| `approve_plan`, `request_plan_change`, `quota`, `set_quota_policy`, `reply_preview`, `steer`, `decide_steering`, `propose_replan`, `replan`, `decide_replan`, `tool_request`, `worker_answer`, `answer_questions`, `chat`, `send_lead_message`, `send_correction`, `retry_task`, `reassign_task`, `recovery_options` | Local validation, transactions and interaction queues/gates; no synchronous provider/dialog/network call. |
+| `thread_rename`, `thread_archive`, `thread_fork`, `design_edit`, `design_decide`, `save_team`, `save_note`, `forget_note`, `discovery_open` | Local validation, catalog/file inspection and database writes. |
+| `agents`, `task_workspaces`, `task_diff`, `execution_report`, `context_budget`, `memory`, `worker_dialogue`, `questions`, `provider_registry`, `thread_timeline`, `discovery_read`, `discovery_list`, `conversation`, `projects`, `timeline`, `history`, `graph`, `run`, `snapshot`, `handoff`, `teams`, `team` | Database projections, local file/artifact reads and live interaction snapshots. |
+| `github_status`, `github_tracking`, `ship_draft`, `ship`, `export_patch`, `changes`, `diff`, `decide_candidate`, `evidence`, `patch`, `integration_status` | Cached GitHub receipts and local candidate/evidence validation; no Git execution, publishing or network request. |
+
+SQLite, local filesystem stalls, expensive replay and CPU starvation remain
+outside the measured guarantee. These local operations still share the state
+mutex; SQLite has a 500 ms busy timeout per lock wait. No safety or persistence
+check was removed to meet latency.
+
+The ignored `control_lanes_07_measure_before_and_after` benchmark uses 20 fresh
+contention waves of ten concurrent calls: 200 attempts per scenario, each with a
+six-second client budget. Successful-response percentiles are separate from all
+attempts; drops/timeouts are printed. Reviewer-supplied red results outside the
+agent sandbox, on unchanged production code, followed by reviewer-supplied after
+measurements (debug build, reviewer machine, 2026-12-22):
+
+| Scenario | Before | After |
+| --- | --- | --- |
+| 20 silent clients | 0/200 answered; drops, broken pipes and timeouts. Successful p50/p95/max undefined; exact attempt percentiles not supplied. | 200/200 answered; p50 12.205 ms, p95 21.156 ms, max 26.026 ms; 0 failures. |
+| Six stalled CLI scans | 0/200 answered; all timed out near 6,002 ms. Exact attempt p50/p95/max not supplied. | 200/200 answered; p50 10.364 ms, p95 17.496 ms, max 23.568 ms; 0 failures. |
+| Real cancel of an ignoring double | Acknowledgement 1.690 ms; process group gone 40.558 ms. | Acknowledgement 1.851 ms; process group gone 26.958 ms. |
+
+The agent sandbox denies Unix socket binding (`Operation not permitted (os
+error 1)`). The after transport and process-group observations above come from
+the reviewer's outside-sandbox run. The in-process dialog test holds the real
+delivery mutex and all six slow slots while controls run, without opening `osascript` or adding consent
+bypasses.
 
 ### Project memory and context
 
