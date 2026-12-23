@@ -176,6 +176,106 @@ pub(crate) fn invoke_observed(
     invoke_timed(agent, prompt, cancelled, preview, None)
 }
 
+/// Discovery has separate arguments and capture limits; run chat keeps its mode.
+pub(crate) fn invoke_discovery(
+    agent: &Agent,
+    prompt: &str,
+    cancel: &AtomicBool,
+    preview: &Bytes<'_>,
+) -> Result<String> {
+    ensure!(agent.connection == "cli", "Discovery requires CLI");
+    ensure!(!cancel.load(Ordering::Acquire), "Turn cancelled");
+    ensure!(
+        !prompt.trim().is_empty() && prompt.len() <= crate::memory::CEILING,
+        "Prompt is empty or exceeds 256 KiB"
+    );
+    let (cmd, owner) = guard::command(&agent.provider, &agent.model, &agent.effort, "discovery")?;
+    let (status, stdout, stderr) = capture_observed_mode(
+        cmd,
+        &cli_input(&agent.provider, prompt),
+        cancel,
+        TIMEOUT,
+        Some(preview),
+        Some(owner),
+        Some(&agent.provider),
+    )?;
+    let output = discovery_output(status, &stdout, &stderr, &agent.provider)?;
+    parse_discovery_reply(&agent.provider, &output, stdout.len())
+}
+
+fn parse_discovery_reply(provider: &str, output: &str, stdout_bytes: usize) -> Result<String> {
+    if provider == "claude" {
+        // Do not discard tool evidence with partial messages, even if the final
+        // result claims success. This restriction is discovery-only.
+        for frame in output
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        {
+            ensure!(
+                !(frame["type"] == "assistant"
+                    && frame["message"]["content"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|v| v["type"] == "tool_use"))),
+                "Claude attempted a discovery tool"
+            );
+        }
+        let result = last_result(output).context("Incomplete CLI response")?;
+        if result["is_error"] != false {
+            // Preserve legacy classification when no recognized numeric status
+            // exists (for example an expired sign-in or quota text).
+            let message = parse_reply("claude", &result.to_string(), false)
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_else(|| "Claude failed the turn".into());
+            return Err(CliExit::reported(&result, stdout_bytes, &message).into());
+        }
+        let text = parse_reply("claude", &result.to_string(), false)?;
+        ensure!(
+            !text.trim().is_empty() && text.len() <= 128 * 1024,
+            "Provider response empty or exceeds 128 KiB"
+        );
+        Ok(text)
+    } else {
+        let text = parse_reply(provider, output, false)?;
+        ensure!(
+            !text.trim().is_empty() && text.len() <= 128 * 1024,
+            "Provider response empty or exceeds 128 KiB"
+        );
+        Ok(text)
+    }
+}
+
+fn discovery_output(
+    status: std::process::ExitStatus,
+    stdout: &[u8],
+    stderr: &[u8],
+    provider: &str,
+) -> Result<String> {
+    process_output(status, stdout, stderr, provider == "claude").map_err(|error| {
+        if error.downcast_ref::<CliExit>().is_some() {
+            error
+        } else {
+            // Quota observations contain only fixed messages. Attach redacted
+            // process facts without copying the conversation into the error.
+            CliExit::from_process(
+                status,
+                stdout,
+                stderr,
+                error.to_string(),
+                provider == "claude",
+            )
+            .into()
+        }
+    })
+}
+
+fn last_result(text: &str) -> Option<Value> {
+    text.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|v| v["type"] == "result")
+}
+
 fn invoke_timed(
     agent: &Agent,
     prompt: &str,
@@ -413,6 +513,20 @@ fn cli_request_mode(
     }
     if provider == "codex" {
         cmd.arg("-");
+    }
+    Ok(())
+}
+
+fn cli_discovery_request_mode(
+    cmd: &mut Command,
+    provider: &str,
+    model: &str,
+    effort: &str,
+    cwd: &Path,
+) -> Result<()> {
+    cli_request_mode(cmd, provider, model, effort, cwd, true)?;
+    if provider == "claude" {
+        cmd.args(["--settings", r#"{"showThinkingSummaries":true}"#]);
     }
     Ok(())
 }
@@ -656,12 +770,24 @@ pub(crate) fn capture_process(
     capture_observed(cmd, input, cancelled, timeout, None, None)
 }
 fn capture_observed(
+    cmd: Command,
+    input: &str,
+    cancelled: &AtomicBool,
+    timeout: Duration,
+    preview: Option<&Bytes<'_>>,
+    owner: Option<std::io::PipeWriter>,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
+    capture_observed_mode(cmd, input, cancelled, timeout, preview, owner, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn capture_observed_mode(
     mut cmd: Command,
     input: &str,
     cancelled: &AtomicBool,
     timeout: Duration,
     preview: Option<&Bytes<'_>>,
     owner: Option<std::io::PipeWriter>,
+    discovery: Option<&str>,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
     thread::scope(|scope| {
         ensure!(!cancelled.load(Ordering::Acquire), "Turn cancelled");
@@ -680,7 +806,10 @@ fn capture_observed(
         let overflow = Arc::new(AtomicBool::new(false));
         let stdout_cap = overflow.clone();
         let stderr_cap = overflow.clone();
-        let out = scope.spawn(move || capture_live(stdout, stdout_cap, preview));
+        let out = scope.spawn(move || match discovery {
+            Some(provider) => capture_discovery(stdout, stdout_cap, preview, provider),
+            None => capture_live(stdout, stdout_cap, preview),
+        });
         let err = scope.spawn(move || capture(stderr, stderr_cap));
         let start = Instant::now();
         let result = loop {
@@ -775,6 +904,7 @@ impl CliExit {
         stdout: &[u8],
         stderr: &[u8],
         message: String,
+        stream: bool,
     ) -> Self {
         use std::os::unix::process::ExitStatusExt;
         Self {
@@ -783,9 +913,12 @@ impl CliExit {
             stderr: stderr_class(stderr),
             stderr_bytes: stderr.len(),
             stdout_bytes: stdout.len(),
-            api_status: serde_json::from_slice::<Value>(stdout)
-                .ok()
-                .and_then(|v| api_status(&v)),
+            api_status: if stream {
+                std::str::from_utf8(stdout).ok().and_then(last_result)
+            } else {
+                serde_json::from_slice::<Value>(stdout).ok()
+            }
+            .and_then(|v| api_status(&v)),
             message,
         }
     }
@@ -866,8 +999,39 @@ fn execute_observed(
 ) -> Result<String> {
     let (status, stdout, stderr) =
         capture_observed(cmd, input, cancelled, timeout, preview, owner)?;
+    process_output(status, &stdout, &stderr, preview.is_some())
+}
+fn process_output(
+    status: std::process::ExitStatus,
+    stdout: &[u8],
+    stderr: &[u8],
+    stream: bool,
+) -> Result<String> {
+    // Only Claude stream records have type=result. Other protocols retain their
+    // previous classification. Byte evidence still counts retained stdout.
+    let result = if stream {
+        std::str::from_utf8(stdout).ok().and_then(last_result)
+    } else {
+        None
+    };
+    let encoded = result.map(|v| v.to_string());
+    let claude_frames = stream
+        && std::str::from_utf8(stdout).ok().is_some_and(|s| {
+            s.lines()
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                .any(|v| {
+                    matches!(
+                        v["type"].as_str(),
+                        Some("stream_event" | "assistant" | "result")
+                    )
+                })
+        });
+    let diagnostic_stdout = encoded
+        .as_deref()
+        .map(str::as_bytes)
+        .unwrap_or(if claude_frames { b"" } else { stdout });
     if !status.success() {
-        if let Ok(text) = std::str::from_utf8(&stdout) {
+        if let Ok(text) = std::str::from_utf8(diagnostic_stdout) {
             for provider in ["codex", "claude", "agy"] {
                 if let Some(obs) = crate::quota::classify(provider, text, crate::quota::now()) {
                     return Err(obs.into());
@@ -877,11 +1041,12 @@ fn execute_observed(
         // Provider diagnostics may contain credentials or project text.
         // Claude reports sign-in errors as JSON on stdout with exit code 1.
         // Classify known diagnostics only. Never persist the provider payload.
-        let diagnostic = String::from_utf8_lossy(&stderr).to_ascii_lowercase();
-        let output = String::from_utf8_lossy(&stdout).to_ascii_lowercase();
+        let diagnostic = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        let output = String::from_utf8_lossy(diagnostic_stdout).to_ascii_lowercase();
         let message = if output.contains("not logged in")
             || output.contains("please run /login")
-            || serde_json::from_slice::<Value>(&stdout).is_ok_and(|v| sign_in_rejected(&v))
+            || serde_json::from_slice::<Value>(diagnostic_stdout)
+                .is_ok_and(|v| sign_in_rejected(&v))
             || diagnostic.contains("authentication required")
         {
             "Check CLI sign-in".to_owned()
@@ -903,9 +1068,13 @@ fn execute_observed(
                 "Provider exited with {status}. Check CLI installation, login, model and access"
             )
         };
-        return Err(CliExit::from_process(status, &stdout, &stderr, message).into());
+        let mut exit = CliExit::from_process(status, stdout, stderr, message, claude_frames);
+        if let Ok(v) = serde_json::from_slice::<Value>(diagnostic_stdout) {
+            exit.api_status = api_status(&v);
+        }
+        return Err(exit.into());
     }
-    String::from_utf8(stdout).map_err(|_| anyhow::anyhow!("Provider output was not UTF-8"))
+    String::from_utf8(stdout.to_vec()).map_err(|_| anyhow::anyhow!("Provider output was not UTF-8"))
 }
 
 #[cfg(test)]
@@ -1354,4 +1523,76 @@ mod supervision_tests {
         assert_eq!(stdout.read(&mut ready).unwrap(), 0);
         assert!(start.elapsed() < Duration::from_secs(1));
     }
+}
+
+#[cfg(test)]
+#[path = "provider/k3_tests.rs"]
+mod k3_tests;
+
+// Only discovery drops already-observed partial envelopes. Unknown/tool/result
+// records are retained, so parse_reply still sees all authority-bearing frames.
+fn capture_discovery(
+    mut stream: impl Read,
+    overflow: Arc<AtomicBool>,
+    preview: Option<&Bytes<'_>>,
+    provider: &str,
+) -> Result<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut line = Vec::new();
+    let mut observed = 0usize;
+    let mut buffer = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut buffer)?;
+        if n == 0 {
+            if !line.is_empty() {
+                if let Some(callback) = preview {
+                    callback(b"\n");
+                }
+                if !discovery_discard(&line, provider) {
+                    all.extend_from_slice(&line);
+                }
+            }
+            if all.len() as u64 > MAX_OUTPUT {
+                overflow.store(true, Ordering::Release);
+                bail!("Provider exceeded output limit");
+            }
+            return Ok(all);
+        }
+        observed += n;
+        if observed > 32 * 1024 * 1024 {
+            overflow.store(true, Ordering::Release);
+            bail!("Provider exceeded output limit");
+        }
+        if let Some(callback) = preview {
+            callback(&buffer[..n]);
+        }
+        for part in buffer[..n].split_inclusive(|b| *b == b'\n') {
+            line.extend_from_slice(part);
+            if line.len() as u64 > MAX_OUTPUT {
+                overflow.store(true, Ordering::Release);
+                bail!("Provider exceeded output limit");
+            }
+            if part.last() == Some(&b'\n') {
+                let discard = discovery_discard(&line, provider);
+                if !discard {
+                    all.extend_from_slice(&line);
+                }
+                line.clear();
+                if all.len() as u64 > MAX_OUTPUT {
+                    overflow.store(true, Ordering::Release);
+                    bail!("Provider exceeded output limit");
+                }
+            }
+        }
+    }
+}
+
+fn discovery_discard(line: &[u8], provider: &str) -> bool {
+    serde_json::from_slice::<Value>(line).ok().is_some_and(|v| {
+        (provider == "claude" && v["type"] == "stream_event")
+            || (provider == "agy"
+                && v["event"] == "step_update"
+                && v["step_update"]["state"] == "ACTIVE"
+                && v["step_update"]["step_type"] == "agent_response")
+    })
 }

@@ -159,3 +159,10 @@ mod tests {
         assert_eq!(stream.view()["state"], "discarded");
     }
 }
+
+mod candidates;
+mod discovery;
+pub(crate) use discovery::DiscoveryPreview;
+#[cfg(test)]
+#[path = "stream/discovery_tests.rs"]
+mod discovery_tests;

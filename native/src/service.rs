@@ -47,7 +47,7 @@ macro_rules! rpc_methods {
 rpc_methods! {
     ApprovePlan => "v1.approve_plan", RequestPlanChange => "v1.request_plan_change",
     Quota => "v1.quota", SetQuotaPolicy => "v1.set_quota_policy",
-    ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
+    DiscoveryPreview => "v1.discovery_preview", ReplyPreview => "v1.reply_preview", Steer => "v1.steer", DecideSteering => "v1.decide_steering",
     Agents => "v1.agents",
     TaskWorkspaces => "v1.task_workspaces",
     TaskDiff => "v1.task_diff",
@@ -133,6 +133,7 @@ impl Method {
             | Self::RequestPlanChange
             | Self::Quota
             | Self::SetQuotaPolicy
+            | Self::DiscoveryPreview
             | Self::ReplyPreview
             | Self::Steer
             | Self::DecideSteering
@@ -253,7 +254,10 @@ struct State {
     discovery: HashMap<i64, (i64, Arc<AtomicBool>)>,
 }
 // The accept loop and health readers must not queue behind a SQLite writer.
+type DiscoveryPreviews =
+    Arc<Mutex<HashMap<(i64, i64), Arc<Mutex<crate::stream::DiscoveryPreview>>>>>;
 struct Service {
+    previews: DiscoveryPreviews,
     state: Mutex<State>,
     delivery: Mutex<()>,
     executions: Mutex<Vec<thread::JoinHandle<()>>>,
@@ -263,6 +267,16 @@ struct Service {
     restart_required: AtomicBool,
 }
 impl Service {
+    fn clear_previews(&self) {
+        for (_, entry) in self
+            .previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain()
+        {
+            entry.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+        }
+    }
     fn track(&self, worker: thread::JoinHandle<()>) {
         let mut workers = self.executions.lock().unwrap();
         for index in (0..workers.len()).rev() {
@@ -393,6 +407,26 @@ fn settle(shared: &Service, id: i64, result: Result<String>) {
 
 // The reservation is already committed. Keep a slot until the terminal write succeeds
 // or the daemon requires a restart. Never block an IPC worker on provider I/O.
+// Lock order: state -> preview map -> entry is permitted; never the reverse.
+// Callbacks use only the entry, never State or SQLite. RAII also covers unwind,
+// failed spawn (the unstarted closure is dropped), and exhausted store retries.
+struct DiscoveryLease {
+    previews: DiscoveryPreviews,
+    key: (i64, i64),
+}
+impl Drop for DiscoveryLease {
+    fn drop(&mut self) {
+        if let Some(entry) = self
+            .previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key)
+        {
+            entry.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+        }
+    }
+}
+
 fn launch_discovery(
     shared: &Shared,
     mut state: std::sync::MutexGuard<'_, State>,
@@ -404,12 +438,23 @@ fn launch_discovery(
         .discovery
         .insert(turn.thread, (turn.version, flag.clone()));
     shared.running.fetch_add(1, Ordering::Release);
+    let preview = Arc::new(Mutex::new(crate::stream::DiscoveryPreview::default()));
+    shared
+        .previews
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert((turn.thread, turn.version), preview.clone());
+    let lease = DiscoveryLease {
+        previews: shared.previews.clone(),
+        key: (turn.thread, turn.version),
+    };
     let service = shared.clone();
     let task = turn.clone();
     let cancel = flag.clone();
     match thread::Builder::new()
         .name(format!("discovery-{}", turn.thread))
         .spawn(move || {
+            let _lease = lease;
             let result = std::panic::catch_unwind(|| {
                 crate::store::discovery::reading::run(
                     &task,
@@ -431,7 +476,21 @@ fn launch_discovery(
                             .db
                             .audit_reads(&task, reads)
                     },
-                    |prompt| provider::invoke(&task.lead, prompt, &cancel),
+                    |prompt| {
+                        ensure!(!cancel.load(Ordering::Acquire), "Discovery cancelled");
+                        let generation = preview
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .begin(&task.lead.provider, task.preview_kind());
+                        provider::invoke_discovery(&task.lead, prompt, &cancel, &|bytes| {
+                            if !cancel.load(Ordering::Acquire) {
+                                preview
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .push(generation, bytes);
+                            }
+                        })
+                    },
                 )
             })
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Discovery provider failed")));
@@ -448,6 +507,10 @@ fn launch_discovery(
 }
 
 fn finish_discovery(shared: &Service, turn: &Turn, reply: Result<String>, flag: &AtomicBool) {
+    let _cleanup = DiscoveryLease {
+        previews: shared.previews.clone(),
+        key: (turn.thread, turn.version),
+    };
     let mut state = shared.state.lock().unwrap();
     state.discovery.remove(&turn.thread);
     for delay in [25, 50, 100, 200, 400, 0] {
@@ -474,6 +537,28 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
     ensure!(params.is_object(), "Expected an object");
     let wire = method;
     let method = Method::parse(method)?;
+    if matches!(method, Method::DiscoveryPreview) {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Query {
+            thread: i64,
+            version: i64,
+        }
+        let q: Query = from_value(params)?;
+        let entry = shared
+            .previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&(q.thread, q.version))
+            .cloned();
+        let mut view = entry.map_or_else(
+            || crate::stream::DiscoveryPreview::default().view(),
+            |p| p.lock().unwrap_or_else(|e| e.into_inner()).view(),
+        );
+        view["thread"] = json!(q.thread);
+        view["version"] = json!(q.version);
+        return Ok(view);
+    }
     if matches!(method, Method::Probe) {
         return Ok(json!(provider::probe()));
     }
@@ -497,6 +582,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         );
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
             "project_read_capabilities":{"version":1,"rounds":3,"bytes":49152},
+            "discovery_preview_capabilities":{"version":1,"text":["claude","agy"],"thinking":["claude","codex"]},
             "worker_capabilities":crate::graph::Policy::worker_capabilities(),
             "run_budget_capabilities":crate::run_budget::Limits::capabilities(),
             "autonomy_capabilities":{"version":1,"profiles":["strict","balanced","trusted_local"],"auto_correction_rounds":2,"assign_findings":true},
@@ -943,6 +1029,14 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
                 .context("No pending Lead turn")?;
             ensure!(*version == p.version, "Stale discovery version");
             flag.store(true, Ordering::Release);
+            if let Some(preview) = shared
+                .previews
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(p.thread, p.version))
+            {
+                preview.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+            }
             Ok(json!({"thread":p.thread,"version":version,"cancelling":true}))
         }
         Method::Start
@@ -1065,6 +1159,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         }
         Method::Probe
         | Method::Extensions
+        | Method::DiscoveryPreview
         | Method::Health
         | Method::CliStatus
         | Method::Models => {
@@ -1590,6 +1685,7 @@ pub fn serve(home: &Path) -> Result<()> {
     let listener = UnixListener::bind(&path)
         .context("Could not bind local socket. Choose a shorter OMNI_NATIVE_HOME")?;
     let shared = Arc::new(Service {
+        previews: Arc::default(),
         delivery: Mutex::new(()),
         executions: Mutex::new(Vec::new()),
         running: AtomicUsize::new(0),
@@ -1604,6 +1700,15 @@ pub fn serve(home: &Path) -> Result<()> {
     });
     listener.set_nonblocking(true)?;
     let result = connections(&listener, &shared);
+    // Intake errors also retire discovery previews. Acquire State before the
+    // registry, never from a preview callback or while holding a preview lock.
+    {
+        let state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        for (_, flag) in state.discovery.values() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+    shared.clear_previews();
     if shared.stopping.load(Ordering::Acquire) {
         shared.join_executions();
     }
@@ -1690,6 +1795,7 @@ mod control_lane_tests {
         };
         let id = launch.id;
         let shared = Arc::new(Service {
+            previews: Arc::default(),
             state: Mutex::new(State {
                 home: dir.path().to_path_buf(),
                 db,
@@ -1790,3 +1896,7 @@ mod control_lane_tests {
 
 #[cfg(test)]
 mod project_read_tests;
+
+#[cfg(test)]
+#[path = "service/k3_tests.rs"]
+mod k3_tests;

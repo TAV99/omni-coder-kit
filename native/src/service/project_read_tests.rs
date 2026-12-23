@@ -17,6 +17,7 @@ fn project_read_scanning_keeps_controls_below_500ms_and_cancel_ends_scan() {
     let id = launch.id;
     let cancel = Arc::new(AtomicBool::new(false));
     let service = Arc::new(Service {
+        previews: Arc::default(),
         state: Mutex::new(State {
             home: root.clone(),
             db,

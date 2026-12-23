@@ -112,3 +112,48 @@ plaintext; audit metadata is also private. No real provider retention, billing o
 prompt-injection behavior is qualified by offline doubles. Filesystem stalls are
 outside cooperative scan deadlines; cancellation is checked between bounded work
 units. The 180-second timeout is per CLI call, at most four calls per message.
+
+## K3a transient discovery content
+
+Discovery previews remain in memory behind locks independent of State/SQLite.
+They have no Debug implementation and are never journaled, logged, included in
+prompts, diagnostics or error evidence. Polling is an ordinary-lane memory read.
+The existing successful discovery output is still validated and saved as before.
+Failure details contain fixed reason codes and redacted numeric/process facts.
+For Claude streaming, only the last result frame supplies failure diagnostics;
+conversation text cannot cause a quota classification. Discovery additionally
+rejects retained assistant/tool_use frames without executing tools.
+
+Both raw JSON text and decoded reply/thinking fields use the unchanged
+`context::check_text`. Each has a 128 KiB internal bound and each published field
+has a 16 KiB UTF-8 bound. Screening uses overlapping bounded batches, with one
+whole-field screen at completion; JSON characters are decoded once. The
+64-character suffix protects split fixed markers. It is not by itself sufficient
+for unbounded lookahead in quoted assignments, whitespace, URLs or JWTs:
+open candidates hold publication while the actual credential shape can still
+complete. Assignment/password candidates track key quotes, permitted whitespace,
+separator and quoted/line value. A disqualifying character or a safe completed
+value closes and releases the candidate. Normal words such as password, token,
+secret, Claude, Code and Vietnamese prose therefore keep streaming. Only full
+credential prefixes create token candidates; short fixed markers and AWS IDs
+fit in the 64-character suffix. URL candidates hold from the scheme through the
+open authority, never on an ordinary colon. A plausible JWT holds only its open
+[-_.A-Za-z0-9] token; header/claims are validated once at their separators.
+Candidate closure invokes the unchanged screen before releasing held text.
+Line-password checks retain true line context rather than treating every
+substring as a properties line. Candidate state and the rolling marker window
+are bounded; candidate spans are screened on closure, not on every character.
+The credential matrix covers every screen family with preceding/following prose,
+long permitted blanks, text/thinking and 1-, 5- and 200-character pieces. At every
+piece it checks that no six-character secret-value fragment has appeared.
+
+A thinking credential clears and disables only thinking for that call. A reply
+credential disables the preview; malformed preview JSON does likewise. These
+preview decisions cannot authorize project reads, execute tools or change the
+turn's final validation. Text is cleared on cancel, turn settlement, failed
+spawn, unwind, store failure and shutdown. A restart cannot recover previews.
+The provider owner still owns cancellation/process-group cleanup and Core still
+waits for CLI exit rather than interrupting sign-in-state saving at result time.
+Discovery observes at most 32 MiB and retains at most 2 MiB of stdout; it drops
+only recognized partial content records, retaining tools/unknown records for
+validation. Existing provider sandbox rules and context screening are unchanged.

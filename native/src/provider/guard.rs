@@ -129,6 +129,9 @@ pub fn provider_owner(args: &[String]) -> Result<i32> {
                 mode == "stream",
             )?;
         }
+        "discovery" => {
+            super::cli_discovery_request_mode(&mut cmd, provider, model, effort, scratch.path())?;
+        }
         "status" | "models" if model.is_empty() && effort.is_empty() => {
             cmd.args(if mode == "status" {
                 super::check::status_args(provider)?

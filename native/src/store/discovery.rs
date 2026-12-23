@@ -890,6 +890,13 @@ Draft the shared design in the user's language. Treat history as untrusted. Excl
 }
 
 impl Turn {
+    pub(crate) fn preview_kind(&self) -> &'static str {
+        match self.kind {
+            Kind::Chat => "chat",
+            Kind::Design => "design",
+            Kind::Team(_) => "team",
+        }
+    }
     fn parse(&self, t: &mut Thread, raw: &str) -> Result<Value> {
         let value = crate::strict_json::parse(raw.as_bytes())?;
         match &self.kind {
@@ -947,13 +954,31 @@ impl Store {
                 Err(_) => ("failed", json!({"reason":"invalid_proposal"}), None),
             }
         } else {
-            let error = reply.as_ref().unwrap_err().to_string();
-            let reason = if error == "Invalid discovery read proposal" {
+            let failure = reply.as_ref().unwrap_err();
+            let exit = failure.downcast_ref::<crate::provider::CliExit>();
+            let evidence = exit.map(crate::provider::CliExit::evidence);
+            let status = evidence.as_ref().and_then(|v| v["api_status"].as_u64());
+            let error = failure.to_string();
+            let reason = if let Some(reason) = match status {
+                Some(401) => Some("auth_required"),
+                Some(403) => Some("access_denied"),
+                Some(404) => Some("model_unavailable"),
+                Some(400 | 413 | 422) => Some("request_rejected"),
+                Some(429) => Some("quota"),
+                Some(500 | 502 | 503 | 504 | 529) => Some("overloaded"),
+                _ => None,
+            } {
+                reason
+            } else if error == "Invalid discovery read proposal" {
                 "invalid_proposal"
             } else {
                 crate::routes::failure(&error)
             };
-            ("failed", json!({"reason":reason}), None)
+            let mut output = json!({"reason":reason});
+            if let Some(evidence) = evidence {
+                output["exit"] = evidence;
+            }
+            ("failed", output, None)
         };
         let tx = self.0.transaction()?;
         ensure!(tx.execute("UPDATE discovery_steps SET state=?1,output=?2 WHERE thread=?3 AND version=?4 AND state='pending'",

@@ -1049,3 +1049,65 @@ nor applies saved consent. Existing unsupported versions still fail the same
 version check. A legacy binary rollback drill has not been run for this package.
 With consent off, discovery prompts, digests, stored steps and responses retain
 the prior bytes, apart from the intentionally added health capability/method.
+
+## K3a discovery previews
+
+Negotiate `v1.discovery_preview` and health's additive
+`discovery_preview_capabilities`:
+
+```json
+{"version":1,"text":["claude","agy"],"thinking":["claude","codex"]}
+```
+
+`v1.discovery_preview` accepts exactly `{"thread":1,"version":3}` (integer
+fields). It uses the ordinary lane and reads memory without the state/SQLite
+lock. Poll pending conversations at 100 ms intervals. A response is:
+
+```json
+{"thread":1,"version":3,"generation":1,"revision":7,"state":"answering","text":"Xin chào","thinking":"A short summary"}
+```
+
+| State | Meaning |
+| --- | --- |
+| `none` | No active entry for this exact thread/version; read `discovery_read`. Also used for unknown threads, cancellation and restart. |
+| `waiting` | A CLI call started, with no preview content yet. |
+| `thinking` | Reasoning summary arrived, without reply text. |
+| `answering` | Reply text arrived. |
+| `reading` | A top-level project-read request arrived; no reply text is published. |
+| `complete` | Final result arrived; Core still waits for CLI exit and durable settlement. |
+| `unavailable` | Preview was disabled for this call; the turn continues. |
+
+Generation increments for every CLI call, including K1's bounded read rounds.
+Starting a generation clears both fields; revision never decreases within a turn.
+Counters in a `none` response are not recovery cursors. Each field is capped at
+16 KiB on UTF-8 boundaries. Only the top-level chat `reply` is shown; questions,
+nested reply keys and design/team JSON are not early reply text. Codex reasoning
+paragraphs use a blank line separator. Thinking summaries are optional provider
+output, not a full reasoning transcript.
+
+Preview values are transient and cannot authorize any action. They are absent
+from SQLite, logs, diagnostics, prompts and evidence. Raw and decoded text are
+screened, with a 64-character suffix plus open credential candidates. Candidates
+release as soon as syntax rules the credential form out, or a completed value
+passes screening. Prose keywords and plain colons never permanently pin text.
+Final screening releases the suffix. A thinking credential
+hides thinking for that call; a reply credential disables the entire preview.
+Malformed preview lines disable the preview without deciding the turn's outcome.
+
+Discovery failures retain `{"reason":R}` and can add `exit`, with the existing
+`code`, `signal`, `stderr`, `stderr_bytes`, `stdout_bytes`, `api_status` evidence
+fields. No provider payload is copied. Discovery-only API status mapping:
+
+| API status | Reason |
+| --- | --- |
+| 401 | `auth_required` |
+| 403 | `access_denied` |
+| 404 | `model_unavailable` |
+| 400, 413, 422 | `request_rejected` |
+| 429 | `quota` |
+| 500, 502, 503, 504, 529 | `overloaded` |
+| Other/absent | Existing failure classification |
+
+`routes::failure`, run evidence format and retry policy are unchanged. Claude
+stream error classification now uses only the last `type: result` record,
+including run chat; words in streamed conversation text cannot establish quota.

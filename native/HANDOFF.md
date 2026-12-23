@@ -4,6 +4,14 @@
 
 Read the [acceptance notes](PHASE-A.md) before the historical entries below. New editing runs use isolated checked patches and CLI preflight. Ship can request local branch creation with a Core-owned macOS confirmation. The installed beta and release pins are separate from this candidate.
 
+## Live replies in discovery chat, K3a · 2026-12-23
+
+`v1.discovery_preview` returns a pending turn's reply text and reasoning summary from memory. A failed turn keeps its redacted exit facts and has clearer reasons. The contract is in [IPC.md](IPC.md), the behaviour in [LEAD-DISCOVERY.md](LEAD-DISCOVERY.md) and the desktop side in [the desktop handoff](../apps/macos/HANDOFF.md).
+
+- **Files:** `stream/discovery.rs` (decoder and screen), `stream/candidates.rs` (what to hold back), `invoke_discovery` in `provider.rs`, the preview map in `service.rs`.
+- **Changed outside discovery:** a failed Claude run-chat turn is now classified from its last `result` record, not from the text of the conversation.
+- **Pins:** `native/src` changed, so the P16 pins must rotate before the next beta.
+
 ## CLI check and model catalog · 2026-12-20
 
 Core owns the CLI checks, the model catalog and validation (owner choice A). See `IPC.md` › "Choosing from the catalog".

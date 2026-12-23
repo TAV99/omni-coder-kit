@@ -373,7 +373,58 @@ fn discovery_failed_answers_remain_open_until_an_explicit_retry_settles() {
         let failed = settled(&f, t);
         let entry = failed["entries"].as_array().unwrap().last().unwrap();
         assert_eq!(entry["state"], "failed");
-        assert_eq!(entry["output"], json!({"reason":reason}));
+        let output = entry["output"].as_object().unwrap();
+        assert_eq!(output["reason"], reason);
+        assert!(
+            output
+                .keys()
+                .all(|k| matches!(k.as_str(), "reason" | "exit"))
+        );
+        if let Some(exit) = output.get("exit") {
+            let exit = exit.as_object().unwrap();
+            let mut keys = exit.keys().map(String::as_str).collect::<Vec<_>>();
+            keys.sort();
+            assert_eq!(
+                keys,
+                [
+                    "api_status",
+                    "code",
+                    "signal",
+                    "stderr",
+                    "stderr_bytes",
+                    "stdout_bytes"
+                ]
+            );
+            assert!(exit["code"].is_null() || exit["code"].is_i64());
+            assert!(exit["signal"].is_null() || exit["signal"].is_i64());
+            assert!(exit["api_status"].is_null() || exit["api_status"].is_u64());
+            assert!(exit["stderr_bytes"].is_u64() && exit["stdout_bytes"].is_u64());
+            assert!(matches!(
+                exit["stderr"].as_str(),
+                Some(
+                    "empty"
+                        | "unread"
+                        | "sign_in"
+                        | "quota"
+                        | "permission"
+                        | "model"
+                        | "timeout"
+                        | "other"
+                )
+            ));
+        } else {
+            assert_eq!(text, "p2-quota", "process failure must retain exit facts");
+        }
+        assert!(
+            !entry["output"]
+                .to_string()
+                .contains("PRIVATE_FIXTURE_MARKER")
+        );
+        assert!(
+            !entry["output"]
+                .to_string()
+                .contains("Authentication required")
+        );
         assert_eq!(failed["version"], version + 1);
         assert_eq!(failed["questions"], *questions);
         f.interrupt();

@@ -141,3 +141,72 @@ durable private conversation and may quote source; transient read outcomes are n
 scrubs earlier-round outcomes from every later prompt of that turn. A fresh
 message reads current files again if consent is still enabled. Offline doubles
 test Core boundaries, not a real provider's response to prompt injection.
+
+## K3a live replies and failure details
+
+The memory-only [preview method](IPC.md#k3a-discovery-previews) exposes pending
+chat reply text and available reasoning summaries. Claude discovery uses a
+separate owner mode with stream-json, partial messages, and
+`--settings {"showThinkingSummaries":true}`. Codex and AGY keep their arguments.
+Codex has reasoning paragraphs but no partial reply text. Repeated discovery
+text deltas are ordinary content, including identical spaces or newlines.
+AGY deltas are joined per step index; a DONE delta beginning with that step's
+entire prefix contributes only its new suffix.
+
+The incremental JSON decoder handles UTF-8, escapes and surrogate pairs across
+pieces. It ignores nested reply keys and questions. A top-level `read` changes the
+state to `reading`; the next K1 call increments generation and clears both fields.
+Consent, read prompts, the four-call limit and successful saved outputs remain
+unchanged. Design/team calls can show thinking, but never their JSON as text.
+
+A Claude `assistant` frame containing a `tool_use` item fails the discovery turn,
+even if a later result claims success. Such frames are retained for validation;
+no tool is executed. Malformed preview frames disable only the preview. Final
+validation remains authoritative. Discovery does not stop a CLI at its result
+frame: it waits for process exit before saving the step.
+
+Claude partial stream_event records and AGY ACTIVE agent-response updates are
+observed but not retained. Retained stdout remains limited to 2 MiB; discovery
+observed stdout is capped at 32 MiB. Unknown and tool records still count toward
+the retained limit. Output-limit failure uses the existing refused path and the
+provider owner terminates its process group. Exit byte evidence describes
+retained output, not discarded envelope overhead.
+
+The preview registry and each entry have locks separate from State. A callback
+locks only its entry. No state lock is ever acquired while a preview lock is held.
+Turn leases remove and clear entries after settlement, failed spawn, unwind and
+exhausted store retries. Cancel removes content immediately; shutdown clears all
+entries for that service. Late output cannot revive a cancelled generation.
+
+Offline checks include `cargo test --lib k3a_`, argument goldens and the dedicated
+`tests/k3_live_replies.rs` executable. The latter includes four-conversation load
+and three-conversation load with cancellation of a real active run on the double.
+Run e2e outside environments blocking Unix sockets or nested sandbox-exec:
+
+```sh
+cargo test --locked --offline --test k3_live_replies -- --test-threads=1
+```
+
+No live CLI/account qualification is implied by these doubles.
+
+### Open credential candidates and strict retained records
+
+The 64-character suffix is supplemented by open grammar candidates for
+assignments/passwords, bearer/prefix tokens, URL authorities and JWTs. A safe
+closure or disqualifying character releases a candidate immediately; ordinary
+keywords, Vietnamese prose and colons do not pin the rest of the response.
+Text and thinking have streaming-progress and credential-fragment regressions.
+The e2e progress check requires the partial reply to reach its held suffix before
+the CLI's final frame, not merely display its first words.
+
+Malformed preview decoding disables only preview. Codex and AGY final parsing
+still receives retained output unchanged: a malformed retained line, including
+an unfinished record at EOF, fails the turn exactly as before. Capture passes a
+synthetic newline only to the preview callback at EOF so it can inspect its last
+buffered line. No newline is appended to retained output, and no malformed
+retained data is filtered out. Recognized complete partial records can still be
+discarded under the discovery retention policy.
+
+The preview registry is an Arc<Mutex<...>> field of Service. Each turn lease owns
+an Arc of that map, independently of State and the lifetime of the Service value;
+there is no global registry or address-derived key.
