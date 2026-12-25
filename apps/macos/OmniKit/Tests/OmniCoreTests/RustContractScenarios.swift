@@ -347,7 +347,8 @@ final class P15Fixture: @unchecked Sendable {
         let bin = home.appendingPathComponent(".local/bin")
         try Self.run("/usr/bin/cc", ["-DP15", "-I", root.appendingPathComponent("tests/fixtures").path,
                                      root.appendingPathComponent("tests/fixtures/recovery.c").path, "-o", bin.appendingPathComponent("codex").path])
-        for name in ["claude", "agy"] { try fm.copyItem(at: bin.appendingPathComponent("codex"), to: bin.appendingPathComponent(name)) }
+        // One file under three names, so macOS checks it once.
+        for name in ["claude", "agy"] { try fm.linkItem(at: bin.appendingPathComponent("codex"), to: bin.appendingPathComponent(name)) }
         for name in ["codex", "claude", "agy"] {
             try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: bin.appendingPathComponent(name).path)
         }
@@ -397,8 +398,29 @@ final class P15Fixture: @unchecked Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
+    /// macOS checks a new program the first time it runs. With many fixtures starting at once that took up to
+    /// 4 seconds, which is all Core allows for a CLI's version, and a worker then failed before its first call.
+    /// Without a home the doubles stop at once and are not counted as launched.
+    private func warmCLIs() async throws {
+        let started = try ["codex", "claude", "agy"].compactMap { name -> Process? in
+            let p = Process()
+            p.executableURL = home.appendingPathComponent(".local/bin/" + name)
+            guard FileManager.default.isExecutableFile(atPath: p.executableURL!.path) else { return nil }
+            p.arguments = ["--version"]
+            p.environment = ["HOME": "/nonexistent"]
+            p.standardInput = FileHandle.nullDevice
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            return p
+        }
+        for _ in 0..<1500 where started.contains(where: \.isRunning) { try await Task.sleep(for: .milliseconds(20)) }
+        for p in started where p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+
     /// `binary` replaces the Core under test, e.g. an older release for compatibility checks.
     func launch(binary: URL? = nil, legacy: Bool = true) async throws -> RustCoreClient {
+        try await warmCLIs()
         let p = Process()
         p.executableURL = binary ?? root.appendingPathComponent("target/debug/omni-core")
         p.arguments = ["serve"]

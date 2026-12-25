@@ -18,6 +18,7 @@ public struct DiscoveryOutstanding: Codable, Sendable, Equatable {
         case threadRename(title: String)
         case threadArchive(archived: Bool)
         case threadFork(atVersion: Int64, title: String)
+        case threadNote(text: String)
     }
 
     public let project: String
@@ -25,16 +26,19 @@ public struct DiscoveryOutstanding: Codable, Sendable, Equatable {
     public let version: Int64
     public let key: String
     public let payload: Payload
+    /// K3b additions, apart from `payload` so requests saved by an older app still decode.
+    public var options: CoreIPC.TurnOptions?
     /// Safe Vietnamese description when the outcome is uncertain. Never includes user text.
     public var problem: String?
 
     public init(project: String, thread: Int64, version: Int64, key: String,
-                payload: Payload, problem: String? = nil) {
+                payload: Payload, options: CoreIPC.TurnOptions? = nil, problem: String? = nil) {
         self.project = project
         self.thread = thread
         self.version = version
         self.key = key
         self.payload = payload
+        self.options = options
         self.problem = problem
     }
 }
@@ -71,6 +75,9 @@ public struct DiscoveryKeys: Sendable {
 @MainActor
 @Observable
 public final class DiscoverySession {
+    /// Who the message box writes to. A team starts only on "Giao cho đội", never from a message.
+    public enum Destination: Sendable { case chat, team }
+
     private struct SavedDraft {
         var text: String = ""
         var questionDraft = QuestionDraft()
@@ -92,6 +99,10 @@ public final class DiscoverySession {
     public var selectedModel: String = ""
     /// Empty is the CLI default. Only levels the chosen model lists are offered.
     public var selectedEffort: String = ""
+    /// Always chat again after a hand-over and in every conversation that is opened.
+    public var destination = Destination.chat
+    /// The CLI picked for the next message, while it differs from the conversation's.
+    public private(set) var pickedLead: CoreIPC.LeadRequirement?
     /// Multiline draft for the active thread. Preserved across refreshes and reconnects.
     public var draft: String = ""
     /// Typed answers for the active question group. Preserved across failed turns and reconnects.
@@ -133,6 +144,8 @@ public final class DiscoverySession {
     @ObservationIgnored private var activeQuestionsSignature: [CoreIPC.Question]?
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let previewInterval: Duration = .milliseconds(100)
+    /// Enough for the longest reply Core keeps.
+    private static let maxPreviewReads = 9
     /// The saved turn is still read this often while its preview is followed, for the files Core read.
     @ObservationIgnored private let savedReadInterval: Duration = .seconds(1)
 
@@ -156,7 +169,30 @@ public final class DiscoverySession {
     public var supportsTeamRoute: Bool { client.supportsTeamRoute }
     public var supportsWorkerQuestions: Bool { client.supportsWorkerQuestions }
     public var supportsProjectRead: Bool { client.supportsProjectRead }
+    public var supportsDirectChat: Bool { client.supportsDirectChat }
+    public var supportsLeadChange: Bool { client.supportsLeadChange }
+    public var supportsThreadNote: Bool { client.supportsThreadNote }
+    public var supportsReadScopes: Bool { client.supportsReadScopes }
+    public var supportsTeamLeadChoice: Bool { client.supportsTeamLeadChoice }
+    /// Core can answer directly and take a message straight to a team, so the box can offer both.
+    public var offersDestination: Bool { client.supportsDirectChat && client.supportsTeamLeadChoice && client.supportsDesignReview }
     public var isPending: Bool { snapshot?.pending == true }
+
+    /// The CLI the next message goes to.
+    public var nextLead: CoreIPC.LeadRequirement { pickedLead ?? snapshot?.leadRequirement ?? selectedLead }
+
+    /// Picks the CLI for the next message. Nothing runs, and picking the conversation's own CLI undoes it.
+    public func pick(_ lead: CoreIPC.LeadRequirement) {
+        guard let snapshot else { use(lead); return }
+        guard client.supportsLeadChange else { return }
+        pickedLead = lead == snapshot.leadRequirement ? nil : lead
+    }
+
+    /// The first message to another CLI: it knows the talk only from what Core sends along.
+    public var bringsInAnotherCLI: Bool {
+        guard let pickedLead, let snapshot else { return false }
+        return snapshot.hasChat && pickedLead.provider != snapshot.provider
+    }
     public var activeQuestions: [CoreIPC.Question]? {
         guard let q = snapshot?.questions, !q.isEmpty else { return nil }
         return q
@@ -181,9 +217,9 @@ public final class DiscoverySession {
         threadID == nil && client.supportsDiscoveryOpen && client.supportsDiscoverySend && !isOpening && !isSending
     }
 
-    /// The entries that are part of the talk. Naming, archiving and forking are bookkeeping.
+    /// The entries that are part of the talk. Naming, archiving, forking and the note are bookkeeping.
     public var talk: [CoreIPC.DiscoveryEntry] {
-        entries.filter { !["thread_rename", "thread_archive", "thread_fork"].contains($0.op) }
+        entries.filter { !["thread_rename", "thread_archive", "thread_fork", "thread_note"].contains($0.op) }
     }
 
     public var canAnswerQuestions: Bool {
@@ -247,6 +283,8 @@ public final class DiscoverySession {
         questionDraft = QuestionDraft()
         activeQuestionsSignature = nil
         savedDrafts = [:]
+        destination = .chat
+        pickedLead = nil
         outstanding = nil
         problem = nil
         lastStartedRunID = nil
@@ -293,22 +331,30 @@ public final class DiscoverySession {
     /// Whether the person still has to say if the Lead may read this project.
     public func needsReadAnswer() async -> Bool {
         if projectRead == nil { await loadProjectRead() }
-        return projectRead?.isAnswered == false
+        return projectRead?.needsAnswer(for: nextLead.provider) == true
     }
 
     /// Saves the person's own choice. On a refusal the shown state is Core's, read again.
     @discardableResult
-    public func setProjectRead(_ allow: Bool) async -> Bool {
+    /// `everywhere` is the answer for every project without its own, and leaves this project's answer alone.
+    public func setProjectRead(_ allow: Bool, everywhere: Bool = false) async -> Bool {
         if projectRead == nil { await loadProjectRead() }
         guard let current = projectRead else {
             problem = "Chưa lưu được lựa chọn đọc dự án. Kiểm tra kết nối Core rồi thử lại."
             return false
         }
-        guard current.allowed != allow || !current.isAnswered else { return true }
+        let scope: CoreIPC.ReadScope? = client.supportsReadScopes ? (everywhere ? .all : .project) : nil
+        if everywhere {
+            guard current.all?.allowed != allow else { return true }
+        } else if current.allowed == allow, current.isAnswered, !current.needsAnswer(for: nextLead.provider),
+                  current.scope != CoreIPC.ReadScope.all.rawValue {
+            return true
+        }
         let expectedProject = project
         do {
-            let saved = try await client.setProjectRead(expectedProject, allow: allow, revision: current.revision,
-                                                        key: Self.newKey(prefix: "read"))
+            let saved = try await client.setProjectRead(expectedProject, allow: allow,
+                                                        revision: everywhere ? current.all?.revision ?? 0 : current.revision,
+                                                        key: Self.newKey(prefix: "read"), scope: scope)
             guard project == expectedProject else { return false }
             projectRead = saved
             return true
@@ -414,10 +460,12 @@ public final class DiscoverySession {
         guard RustCoreClient.fitsDiscoveryText(message) else {
             problem = message.utf8.count > CoreIPC.maxDiscoveryTextBytes
                 ? "Tin nhắn vượt giới hạn \(CoreIPC.maxDiscoveryTextBytes) byte UTF-8 (\(message.utf8.count) byte)."
-                : "Nhập nội dung cần trao đổi với Lead."
+                : "Nhập nội dung tin nhắn."
             return false
         }
+        let wanted = destination
         guard let opened = await openThread(), threadID == opened.thread else { return false }
+        destination = wanted
         savedDrafts[nil] = nil
         draft = message
         if client.supportsThreadRename, !(await renameThread(title: Self.title(from: message))) {
@@ -425,7 +473,13 @@ public final class DiscoverySession {
             discardOutstanding()
         }
         guard threadID == opened.thread else { return false }
-        return await sendText()
+        return await send()
+    }
+
+    /// Sends the draft where the box points: an answer from the CLI, or a hand-over text for the team.
+    @discardableResult
+    public func send() async -> Bool {
+        destination == .team && offersDestination ? await proposeDesign(text: draft) : await sendText()
     }
 
     /// The first line of a message, at most 60 characters and cut at a word.
@@ -454,6 +508,12 @@ public final class DiscoverySession {
         _ = await refresh()
     }
 
+    /// Shows a page already read, without asking Core for it.
+    func show(page: CoreIPC.DiscoverySnapshot) {
+        show(page.thread)
+        applyLatest(page)
+    }
+
     /// Switches to a thread, or to no thread for a new conversation, and restores the draft written there.
     private func show(_ id: Int64?) {
         if threadID != id {
@@ -472,6 +532,8 @@ public final class DiscoverySession {
         draft = restoredDraft.text
         questionDraft = restoredDraft.questionDraft
         activeQuestionsSignature = nil
+        destination = .chat
+        pickedLead = nil
         if let id, let saved = keys.pending(for: id), saved.project == project {
             var pending = saved
             pending.problem = pending.problem ?? Self.uncertainMessage
@@ -548,7 +610,7 @@ public final class DiscoverySession {
             return false
         }
         guard let snapshot, let id = threadID, snapshot.thread == id else {
-            problem = "Mở một hội thoại với Lead trước khi gửi tin."
+            problem = "Mở một cuộc trò chuyện trước khi gửi tin."
             return false
         }
         guard !snapshot.isReadOnly else {
@@ -556,7 +618,7 @@ public final class DiscoverySession {
             return false
         }
         guard !snapshot.pending else {
-            problem = "Lead đang xử lý lượt trước. Chờ xong hoặc hủy lượt hiện tại."
+            problem = "Lượt trước đang chạy. Chờ xong hoặc hủy lượt đó."
             return false
         }
         guard !snapshot.hasPendingQuestions else {
@@ -565,7 +627,7 @@ public final class DiscoverySession {
         }
         let message = explicitText ?? draft
         guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            problem = "Nhập nội dung cần trao đổi với Lead."
+            problem = "Nhập nội dung tin nhắn."
             return false
         }
         guard !message.contains("\0") else {
@@ -581,7 +643,8 @@ public final class DiscoverySession {
             thread: id,
             version: snapshot.version,
             key: key ?? Self.newKey(prefix: "send"),
-            payload: .text(message)
+            payload: .text(message),
+            options: messageOptions
         )
         return await execute(request, clearTextDraftOnAccept: explicitText == nil || explicitText == draft)
     }
@@ -598,7 +661,7 @@ public final class DiscoverySession {
             return false
         }
         guard let snapshot, let id = threadID, snapshot.thread == id else {
-            problem = "Mở một hội thoại với Lead trước khi trả lời."
+            problem = "Mở một cuộc trò chuyện trước khi trả lời."
             return false
         }
         guard !snapshot.isReadOnly else {
@@ -606,7 +669,7 @@ public final class DiscoverySession {
             return false
         }
         guard !snapshot.pending else {
-            problem = "Lead đang xử lý lượt trước."
+            problem = "Lượt trước đang chạy."
             return false
         }
         guard let questions = snapshot.questions, !questions.isEmpty else {
@@ -629,9 +692,15 @@ public final class DiscoverySession {
             thread: id,
             version: snapshot.version,
             key: key ?? Self.newKey(prefix: "answer"),
-            payload: .answers(rawAnswers)
+            payload: .answers(rawAnswers),
+            options: messageOptions
         )
         return await execute(request, clearTextDraftOnAccept: false)
+    }
+
+    /// Nil for a Core that knows only one way to talk and one CLI per conversation.
+    private var messageOptions: CoreIPC.TurnOptions? {
+        CoreIPC.TurnOptions(direct: client.supportsDirectChat ? true : nil, lead: pickedLead).ifAny
     }
 
     /// Explicit receipt recovery: resends ONLY the exact saved key, version and payload.
@@ -655,26 +724,33 @@ public final class DiscoverySession {
         }
         var request = saved
         request.problem = nil
-        let clearDraft: Bool = if case .text(let text) = request.payload { draft == text } else { false }
+        let clearDraft: Bool = if case .text(let text) = request.payload { draft == text } else { request.options?.text == draft }
         return await execute(request, clearTextDraftOnAccept: clearDraft)
     }
 
     // MARK: Lead P3 · Design review, team assembly and atomic plan start
 
-    /// Requests an asynchronous Lead design draft (consumes 1 CLI Lead turn).
+    /// Requests an asynchronous Lead design draft (consumes 1 CLI Lead turn). With `text` it needs no earlier chat.
     @discardableResult
-    public func proposeDesign(key: String? = nil) async -> Bool {
+    public func proposeDesign(text: String? = nil, key: String? = nil) async -> Bool {
         guard client.supportsDesignPropose else {
             problem = "Core đang kết nối chưa hỗ trợ đề xuất thiết kế."
             return false
         }
-        guard checkMutationReady(requireChat: true, allowOpenQuestions: false) else { return false }
+        if let text, !RustCoreClient.fitsDiscoveryText(text) {
+            problem = text.utf8.count > CoreIPC.maxDiscoveryTextBytes
+                ? "Tin nhắn vượt giới hạn \(CoreIPC.maxDiscoveryTextBytes) byte UTF-8 (\(text.utf8.count) byte)."
+                : "Nhập việc cần giao cho đội."
+            return false
+        }
+        guard checkMutationReady(requireChat: text == nil, allowOpenQuestions: false) else { return false }
         guard let snapshot, let id = threadID else { return false }
         let request = DiscoveryOutstanding(
             project: project, thread: id, version: snapshot.version,
-            key: key ?? Self.newKey(prefix: "design"), payload: .designPropose
+            key: key ?? Self.newKey(prefix: "design"), payload: .designPropose,
+            options: CoreIPC.TurnOptions(lead: pickedLead, text: text).ifAny
         )
-        return await execute(request, clearTextDraftOnAccept: false)
+        return await execute(request, clearTextDraftOnAccept: text != nil && text == draft)
     }
 
     /// Saves a local design revision without spending a CLI turn. Produces a new digest.
@@ -721,6 +797,7 @@ public final class DiscoverySession {
     public func proposeTeam(preset: String, test: String, workers: [String]? = nil,
                             workerQuestions: Bool = false,
                             executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                            lead: CoreIPC.TeamLead? = nil,
                             key: String? = nil) async -> Bool {
         guard client.supportsTeamPropose else {
             problem = "Core đang kết nối chưa hỗ trợ xem trước đội."
@@ -732,7 +809,8 @@ public final class DiscoverySession {
             project: project, thread: id, version: snapshot.version,
             key: key ?? Self.newKey(prefix: workers == nil ? "recommend" : "select"),
             payload: .teamPropose(preset: preset, test: test, workers: workers,
-                                  workerQuestions: workerQuestions, executionPolicy: executionPolicy)
+                                  workerQuestions: workerQuestions, executionPolicy: executionPolicy),
+            options: CoreIPC.TurnOptions(teamLead: lead).ifAny
         )
         return await execute(request, clearTextDraftOnAccept: false)
     }
@@ -803,7 +881,7 @@ public final class DiscoverySession {
             guard await decideDesign(digest: design.digest, decision: .approve), isHere() else { return nil }
         }
         guard await proposeTeam(preset: order.preset, test: order.test, workers: order.workers,
-                                workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy),
+                                workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy, lead: order.teamLead),
               isHere() else { return nil }
         guard let assembly = snapshot?.assembly else {
             problem = "Chưa đọc được đội Core vừa kiểm tra. Bấm Giao cho đội lần nữa."
@@ -813,7 +891,9 @@ public final class DiscoverySession {
             problem = "Chưa giao việc: \(difference) trên Core đã khác thẻ này. Xem lại thẻ rồi bấm Giao cho đội lần nữa."
             return nil
         }
-        return await startPlan(assemblyDigest: assembly.digest)
+        let run = await startPlan(assemblyDigest: assembly.digest)
+        if run != nil { destination = .chat }
+        return run
     }
 
     // MARK: Lead P4 · Thread continuity, passive registry & preference routing
@@ -841,6 +921,23 @@ public final class DiscoverySession {
         return ok
     }
 
+    /// Saves the person's own note for the CLI. Empty text removes it. Local only, and no approval changes.
+    @discardableResult
+    public func saveNote(_ text: String, key: String? = nil) async -> Bool {
+        guard client.supportsThreadNote else {
+            problem = "Core đang kết nối chưa hỗ trợ ghi nhớ."
+            return false
+        }
+        guard text.utf8.count <= CoreIPC.ThreadNote.maxBytes, !text.contains("\0") else {
+            problem = "Ghi nhớ dài tối đa \(CoreIPC.ThreadNote.maxBytes) byte UTF-8 (hiện \(text.utf8.count))."
+            return false
+        }
+        guard checkMutationReady(requireChat: false, allowOpenQuestions: true), let snapshot, let id = threadID else { return false }
+        let request = DiscoveryOutstanding(project: project, thread: id, version: snapshot.version,
+                                           key: key ?? Self.newKey(prefix: "note"), payload: .threadNote(text: text))
+        return await execute(request, clearTextDraftOnAccept: false)
+    }
+
     /// Local mutation: archives or restores the active thread. Blocks archiving active linked work.
     @discardableResult
     public func archiveThread(_ archived: Bool, key: String? = nil) async -> Bool {
@@ -861,7 +958,7 @@ public final class DiscoverySession {
             return false
         }
         if snapshot.pending {
-            problem = "Đang có lượt Lead chạy. Chờ xong hoặc hủy trước."
+            problem = "Đang có lượt chạy. Chờ xong hoặc hủy trước."
             return false
         }
         let request = DiscoveryOutstanding(
@@ -917,6 +1014,7 @@ public final class DiscoverySession {
     public func routeTeam(preset: String, test: String, routing: [CoreIPC.TeamRouteRule],
                           workerQuestions: Bool = false,
                           executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                          lead: CoreIPC.TeamLead? = nil,
                           key: String? = nil) async -> Bool {
         guard client.supportsTeamRoute else {
             problem = "Core đang kết nối chưa hỗ trợ định tuyến đội theo ưu tiên."
@@ -928,7 +1026,8 @@ public final class DiscoverySession {
             project: project, thread: id, version: snapshot.version,
             key: key ?? Self.newKey(prefix: "route"),
             payload: .teamRoute(preset: preset, test: test, routing: routing,
-                                workerQuestions: workerQuestions, executionPolicy: executionPolicy)
+                                workerQuestions: workerQuestions, executionPolicy: executionPolicy),
+            options: CoreIPC.TurnOptions(teamLead: lead).ifAny
         )
         return await execute(request, clearTextDraftOnAccept: false)
     }
@@ -979,7 +1078,7 @@ public final class DiscoverySession {
             return false
         }
         guard let snapshot, let id = threadID, snapshot.thread == id else {
-            problem = "Mở một hội thoại với Lead trước."
+            problem = "Mở một cuộc trò chuyện trước."
             return false
         }
         guard !isReadOnly else {
@@ -987,11 +1086,12 @@ public final class DiscoverySession {
             return false
         }
         guard !snapshot.pending else {
-            problem = "Lead đang xử lý lượt trước. Chờ xong hoặc hủy lượt hiện tại."
+            problem = "Lượt trước đang chạy. Chờ xong hoặc hủy lượt đó."
             return false
         }
-        if requireChat && !snapshot.hasChat {
-            problem = "Cần ít nhất một lượt trao đổi hoàn tất với Lead trước."
+        // A text written straight to the team needs no earlier chat.
+        if requireChat && !snapshot.hasChat && snapshot.design == nil {
+            problem = "Cần ít nhất một lượt trò chuyện hoàn tất trước."
             return false
         }
         if !allowOpenQuestions && snapshot.hasPendingQuestions {
@@ -1065,7 +1165,8 @@ public final class DiscoverySession {
                 if await self.followLive(while: isCurrent), ContinuousClock.now - lastSaved < self.savedReadInterval { continue }
                 guard !Task.isCancelled, isCurrent() else { return }
                 lastSaved = ContinuousClock.now
-                let latest = await self.refresh()
+                // Only the running turn changes here, and earlier replies may be long.
+                let latest = await self.refresh(limit: self.entries.isEmpty ? CoreIPC.discoveryPageLimit : 1)
                 if latest?.pending == false { return }
             }
         }
@@ -1074,11 +1175,16 @@ public final class DiscoverySession {
     /// Reads the pending turn's preview. False when there is nothing to follow, so the saved turn is read instead.
     private func followLive(while isCurrent: () -> Bool) async -> Bool {
         guard client.supportsDiscoveryPreview, !isCancelling, let snapshot, snapshot.pending else { return false }
-        guard let read = try? await client.discoveryPreview(thread: snapshot.thread, version: snapshot.version),
-              isCurrent(), !isCancelling, self.snapshot?.pending == true, self.snapshot?.version == snapshot.version else { return false }
         var turn = live.flatMap { $0.version == snapshot.version ? $0 : nil } ?? LiveTurn(thread: snapshot.thread, version: snapshot.version)
+        let shown = turn
+        // A long reply that is behind catches up in one go, at 16 KiB a read.
+        for _ in 0..<Self.maxPreviewReads {
+            guard let read = try? await client.discoveryPreview(thread: snapshot.thread, version: snapshot.version, after: turn.point),
+                  isCurrent(), !isCancelling, self.snapshot?.pending == true, self.snapshot?.version == snapshot.version else { return false }
+            guard turn.apply(read), turn.hasMore else { break }
+        }
         // Unchanged reads redraw nothing.
-        if turn.apply(read) { live = turn }
+        if turn != shown { live = turn }
         return true
     }
 
@@ -1120,15 +1226,15 @@ public final class DiscoverySession {
             switch request.payload {
             case .text(let text):
                 _ = try await client.discoverySend(
-                    thread: request.thread, version: request.version, key: request.key, text: text
+                    thread: request.thread, version: request.version, key: request.key, text: text, options: request.options
                 )
             case .answers(let answers):
                 _ = try await client.discoveryAnswer(
-                    thread: request.thread, version: request.version, key: request.key, answers: answers
+                    thread: request.thread, version: request.version, key: request.key, answers: answers, options: request.options
                 )
             case .designPropose:
                 _ = try await client.designPropose(
-                    thread: request.thread, version: request.version, key: request.key
+                    thread: request.thread, version: request.version, key: request.key, options: request.options
                 )
             case .designEdit(let proposal):
                 _ = try await client.designEdit(
@@ -1143,13 +1249,13 @@ public final class DiscoverySession {
                 _ = try await client.teamPropose(
                     thread: request.thread, version: request.version, key: request.key,
                     preset: preset, test: test, workers: workers,
-                    workerQuestions: workerQuestions, executionPolicy: policy
+                    workerQuestions: workerQuestions, executionPolicy: policy, lead: request.options?.teamLead
                 )
             case .teamRoute(let preset, let test, let routing, let workerQuestions, let policy):
                 _ = try await client.teamRoute(
                     thread: request.thread, version: request.version, key: request.key,
                     preset: preset, test: test, routing: routing,
-                    workerQuestions: workerQuestions, executionPolicy: policy
+                    workerQuestions: workerQuestions, executionPolicy: policy, lead: request.options?.teamLead
                 )
             case .designStartPlan(let digest):
                 let started = try await client.designStartPlan(
@@ -1170,6 +1276,10 @@ public final class DiscoverySession {
                     atVersion: atVersion, title: title
                 )
                 forkedChild = forked.child
+            case .threadNote(let text):
+                _ = try await client.saveThreadNote(
+                    thread: request.thread, version: request.version, key: request.key, text: text
+                )
             }
             keys.forget(thread: expectedThread)
             guard started == generation, project == expectedProject, threadID == expectedThread else {
@@ -1266,6 +1376,7 @@ public final class DiscoverySession {
         }
 
         snapshot = fresh
+        if pickedLead == fresh.leadRequirement { pickedLead = nil }
         lastReadVersion = fresh.version
         if let idx = threads.firstIndex(where: { $0.thread == fresh.thread }) {
             let existing = threads[idx]

@@ -20,8 +20,10 @@ public enum CoreIPC {
         public let projectReadCapabilities: ProjectReadCapabilities?
         /// K3a. Nil when omitted or unreadable; a bad object never fails health.
         public let discoveryPreviewCapabilities: DiscoveryPreviewCapabilities?
+        /// K3b. Nil when omitted or unreadable; a bad object never fails health.
+        public let conversationCapabilities: ConversationCapabilities?
 
-        enum CodingKeys: String, CodingKey { case `protocol`, pid, running, version, methods, workerCapabilities, runBudgetCapabilities, autonomyCapabilities, projectReadCapabilities, discoveryPreviewCapabilities }
+        enum CodingKeys: String, CodingKey { case `protocol`, pid, running, version, methods, workerCapabilities, runBudgetCapabilities, autonomyCapabilities, projectReadCapabilities, discoveryPreviewCapabilities, conversationCapabilities }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -33,6 +35,7 @@ public enum CoreIPC {
             autonomyCapabilities = try? container.decodeIfPresent(AutonomyCapabilities.self, forKey: .autonomyCapabilities)
             projectReadCapabilities = try? container.decodeIfPresent(ProjectReadCapabilities.self, forKey: .projectReadCapabilities)
             discoveryPreviewCapabilities = try? container.decodeIfPresent(DiscoveryPreviewCapabilities.self, forKey: .discoveryPreviewCapabilities)
+            conversationCapabilities = try? container.decodeIfPresent(ConversationCapabilities.self, forKey: .conversationCapabilities)
             if container.contains(.workerCapabilities), (try? container.decodeNil(forKey: .workerCapabilities)) == false {
                 let capabilities = try? container.decode(WorkerCapabilities.self, forKey: .workerCapabilities)
                 workerCapabilities = capabilities

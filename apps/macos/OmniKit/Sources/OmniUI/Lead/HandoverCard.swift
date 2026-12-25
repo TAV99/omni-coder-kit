@@ -55,13 +55,18 @@ struct HandoverCard: View {
                 }
             }
             switch Stage(hasDesign: snapshot.design != nil, editing: form.isEditing, run: snapshot.runId) {
-            case .invitation: invitation
+            // With the choice in the message box, chat stays free of offers to hand work over.
+            case .invitation: if !session.offersDestination || session.destination == .team { invitation }
             case .card: card
             case .handedOver(let run): if !isRunActive { handedOver(run) }
             }
         }
         .onAppear { if !form.isEditing { form.showDesign(snapshot.design) } }
-        .onChange(of: snapshot.design?.digest) { _, _ in form.showDesign(snapshot.design) }
+        .onChange(of: snapshot.design?.digest) { _, _ in
+            form.showDesign(snapshot.design)
+            if session.offersDestination, !session.isHandingOver { form.adoptPicked(project: workspace.canonicalProject) }
+        }
+        .onChange(of: snapshot.leadRequirement) { _, lead in form.follow(lead) }
         .onChange(of: snapshot.assembly?.digest) { _, _ in form.showAssembly(snapshot.assembly) }
         .task(id: workspace.teams) { await form.load(workspace, snapshot: snapshot) }
         // Teams are edited in the settings window. Coming back reads the saved ones again.
@@ -75,7 +80,7 @@ struct HandoverCard: View {
 
     private var invitation: some View {
         HStack(spacing: Metrics.md) {
-            Button("Soạn bản giao việc") { Task { _ = await session.proposeDesign() } }
+            Button(session.offersDestination ? "Soạn từ cuộc trò chuyện" : "Soạn bản giao việc") { Task { _ = await session.proposeDesign() } }
                 .disabled(!isIdle)
                 .help("Lead tổng hợp cuộc trò chuyện thành bản giao việc để bạn xem. Chạy 1 lượt gọi CLI Lead.")
             Button("Tự viết…") { form.isEditing = true }
@@ -188,6 +193,10 @@ struct HandoverCard: View {
                     ForEach(workspace.teams.filter { form.teams[$0] != nil }, id: \.self) { name in
                         Button(name) {
                             form.choose(name)
+                            if session.offersDestination {
+                                let lead = ChatDefaults.load(project: workspace.canonicalProject)?.lead ?? snapshot.leadRequirement
+                                ChatDefaults(lead: lead, team: name).save(project: workspace.canonicalProject)
+                            }
                             Task { await form.readCatalogs(workspace) }
                         }
                     }
@@ -201,8 +210,11 @@ struct HandoverCard: View {
                 }
                 .fixedSize()
                 .accessibilityLabel("Đội: \(form.preset.isEmpty ? "chưa chọn" : form.preset)")
-                .help("Chỉ liệt kê đội do \(DiscoveryText.leadLine(snapshot.leadRequirement)) làm Lead, như cuộc trò chuyện này.")
+                .help(form.teamLead == nil
+                    ? "Chỉ liệt kê đội do \(DiscoveryText.leadLine(snapshot.leadRequirement)) làm Lead, như cuộc trò chuyện này."
+                    : "Đội nhận việc này. Đội đã lưu không đổi.")
             }
+            if form.teamLead != nil, let own = ChatDefaults.lead(of: form.savedTeam) { leadRow(own) }
             ForEach(form.team.filter { $0.role != .lead }, id: \.name) { member in
                 // With one worker there is nothing to choose. A worker left out stays in sight.
                 if member.role == .worker, form.teamWorkers.count > 1 {
@@ -213,6 +225,36 @@ struct HandoverCard: View {
                 } else {
                     memberRow(member)
                 }
+            }
+        }
+    }
+
+    /// The Lead of this hand-over: the CLI that already knows the conversation, or the team's own.
+    @ViewBuilder
+    private func leadRow(_ own: CoreIPC.LeadRequirement) -> some View {
+        let here = snapshot.leadRequirement
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Metrics.sm) {
+                Text("Lead").bold()
+                if own == here {
+                    Text(DiscoveryText.leadLine(own)).foregroundStyle(Palette.secondaryText)
+                } else {
+                    Menu {
+                        Picker("Lead", selection: $form.teamLead) {
+                            Text("\(DiscoveryText.leadLine(here)) · đang trò chuyện").tag(CoreIPC.TeamLead?.some(.conversation))
+                            Text("\(DiscoveryText.leadLine(own)) · Lead của đội").tag(CoreIPC.TeamLead?.some(.preset))
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        Text(DiscoveryText.leadLine(form.teamLead == .preset ? own : here)).lineLimit(1)
+                    }
+                    .fixedSize()
+                    .help("Chỉ đổi cho lần giao này.")
+                }
+            }
+            if let shared = HandoverTeam.sharedCLI(form.team) {
+                Text(shared).font(.callout).foregroundStyle(Palette.secondaryText)
             }
         }
     }

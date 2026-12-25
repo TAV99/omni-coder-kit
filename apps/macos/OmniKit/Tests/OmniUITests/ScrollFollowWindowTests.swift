@@ -9,6 +9,8 @@ import Testing
         var rows = 12
         var live = ""
         var isLive = false
+        var saved: String?
+        var earlier: String?
     }
 
     struct Thread: View {
@@ -19,9 +21,10 @@ import Testing
         var body: some View {
             ScrollViewReader { _ in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let earlier = talk.earlier { ReplyText(text: earlier) }
                         ForEach(0..<talk.rows, id: \.self) { Text("Tin nhắn \($0)").frame(height: 40).id($0) }
-                        if talk.isLive { Text(talk.live) }
+                        if talk.isLive { ReplyText(text: talk.live) } else if let saved = talk.saved { ReplyText(text: saved) }
                         Color.gray.frame(height: 24)
                     }
                     .padding(.vertical, 14)
@@ -93,5 +96,40 @@ import Testing
             try await settle(window)
         }
         #expect(below(scroll) <= ScrollFollow.nearEnd, "hidden: \(below(scroll))")
+    }
+
+    // In a lazy list the page's height jumped by thousands of points with each piece of text, and once the page
+    // stopped following in the middle of the reply (K3b screen check, 2026-12-25).
+    @Test func aReplyThatGrowsVeryLongStaysInView() async throws {
+        let talk = Talk()
+        // Another long reply above it, out of view.
+        talk.earlier = (0..<560).map { "Đoạn \($0). Giỏ hàng giữ danh sách sản phẩm và số lượng, tính lại tổng sau mỗi thay đổi, và báo lỗi rõ ràng." }.joined(separator: "\n\n")
+        let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Thread(talk: talk))
+        window.orderBack(nil)
+        defer { window.close() }
+        try await settle(window, 0.4)
+        let content = try #require(window.contentView)
+        let scroll = try #require(scrollView(in: content))
+        talk.isLive = true
+        talk.rows += 1
+        var lost: [String] = [], height: CGFloat = 0
+        for part in 0..<60 {
+            for line in 0..<3 { talk.live += "Đoạn \(part * 3 + line). Giỏ hàng giữ danh sách sản phẩm và số lượng, tính lại tổng sau mỗi thay đổi.\n\n" }
+            try await settle(window, 0.06)
+            let now = scroll.documentView?.frame.height ?? 0
+            if now < height - 20 { lost.append("\(talk.live.utf8.count) B: \(Int(height)) to \(Int(now)) pt high") }
+            height = now
+            if part % 5 == 4, below(scroll) > 400 { lost.append("\(talk.live.utf8.count) B: \(Int(below(scroll))) pt hidden") }
+        }
+        try await settle(window, 0.4)
+        #expect(lost.isEmpty, "\(lost)")
+        #expect(below(scroll) <= ScrollFollow.nearEnd, "hidden: \(below(scroll))")
+
+        talk.saved = talk.live
+        talk.isLive = false
+        try await settle(window, 0.5)
+        #expect(below(scroll) <= ScrollFollow.nearEnd, "hidden after saving: \(below(scroll))")
     }
 }

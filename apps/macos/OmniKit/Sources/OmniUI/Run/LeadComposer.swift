@@ -51,7 +51,9 @@ struct DiscoveryComposer<Setup: View>: View {
     let canSendCommands: Bool
     /// The run handed over from here has ended, so the next message starts the next piece of work.
     var isRunOver = false
-    /// What the next conversation will use, shown in the box until one is open.
+    /// Opens the note, when part of the talk no longer reaches the CLI.
+    var openNote: (() -> Void)?
+    /// Where the message goes: the project of a new conversation, chat or team, and the CLI.
     @ViewBuilder var setup: Setup
     @Environment(\.chatColumnWidth) private var column
     @FocusState private var isFocused: Bool
@@ -70,20 +72,28 @@ struct DiscoveryComposer<Setup: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
-            if let outstanding = session.outstanding, case .text = outstanding.payload {
+            if let outstanding = session.outstanding, isMessage(outstanding.payload) {
                 DiscoveryOutstandingBar(session: session, outstanding: outstanding, canSendCommands: canSendCommands)
             }
 
             if let resting {
                 restingRow(resting)
             } else {
-                if session.snapshot?.approved == true, session.snapshot?.runId == nil {
+                if !session.supportsDirectChat, session.snapshot?.approved == true, session.snapshot?.runId == nil {
                     Label("Tin mới sẽ bỏ thiết kế đã duyệt và đội đã xem trước; Lead soạn lại thiết kế từ đầu.",
                           systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(Tone.attention.text)
                 }
                 box
+            }
+
+            if resting == nil, session.bringsInAnotherCLI, !session.isPending {
+                quietRow(ConversationText.handover(to: session.nextLead.provider, hasNote: session.supportsThreadNote), action: "Dùng lại CLI cũ") {
+                    if let snapshot = session.snapshot { session.pick(snapshot.leadRequirement) }
+                }
+            } else if resting == nil, !session.isPending, let openNote, session.snapshot?.nextContext?.dropped == true {
+                quietRow("Một số lượt cũ không còn được gửi cho CLI.", action: "Xem ghi nhớ", perform: openNote)
             }
 
             if resting == nil, let hint = statusHint {
@@ -117,8 +127,18 @@ struct DiscoveryComposer<Setup: View>: View {
               session.draft.isEmpty else { return nil }
         if session.isReadOnly { return .readOnly }
         if session.activeQuestions != nil { return .questions }
+        // A plain message leaves the hand-over text alone, so the box can stay open beside it.
+        if session.supportsDirectChat { return nil }
         if snapshot.approved && !reopened && !(isRunOver && snapshot.runId != nil) { return snapshot.runId == nil ? .approved : .handedOver }
         return nil
+    }
+
+    /// The card has its own bar for the steps of a hand-over.
+    private func isMessage(_ payload: DiscoveryOutstanding.Payload) -> Bool {
+        switch payload {
+        case .text, .threadNote: true
+        default: false
+        }
     }
 
     private enum Resting {
@@ -127,7 +147,7 @@ struct DiscoveryComposer<Setup: View>: View {
         var text: String {
             switch self {
             case .readOnly: "Hội thoại chỉ đọc."
-            case .questions: "Lead đang hỏi. Trả lời các câu hỏi phía trên để tiếp tục."
+            case .questions: "Trả lời các câu hỏi phía trên để tiếp tục."
             case .approved: "Bản giao việc đã duyệt. Bấm Giao cho đội ở thẻ phía trên để đội bắt đầu."
             case .handedOver: "Đã giao việc cho đội. Bạn vẫn có thể nhắn thêm cho Lead."
             }
@@ -156,7 +176,7 @@ struct DiscoveryComposer<Setup: View>: View {
     private var box: some View {
         VStack(alignment: .leading, spacing: Metrics.sm) {
             TextField(text: $session.draft, selection: $selection, prompt: Text(prompt), axis: .vertical) {
-                Text("Tin nhắn cho Lead")
+                Text(prompt)
             }
             .textFieldStyle(.plain)
             .font(.body)
@@ -172,16 +192,8 @@ struct DiscoveryComposer<Setup: View>: View {
             .disabled(!textEnabled)
 
             HStack(alignment: .center, spacing: Metrics.sm) {
-                if let snapshot = session.snapshot {
-                    Label(DiscoveryText.leadLine(snapshot.leadRequirement),
-                          systemImage: "sparkle")
-                        .font(.caption)
-                        .foregroundStyle(Palette.secondaryText)
-                        .help("Mỗi tin gửi chạy 1 lượt gọi CLI Lead. Chưa tạo run hay gọi worker.")
-                    Spacer()
-                } else {
-                    setup.frame(maxWidth: .infinity)
-                }
+                // The split view sizes the window by ideal widths, which long names would push out.
+                setup.frame(minWidth: 0, idealWidth: 240, maxWidth: .infinity)
                 if bytes > CoreIPC.maxDiscoveryTextBytes * 3 / 4 || overLimit {
                     Text("\(bytes)/\(CoreIPC.maxDiscoveryTextBytes) byte")
                         .font(.caption)
@@ -199,7 +211,7 @@ struct DiscoveryComposer<Setup: View>: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!session.canCancelPending || !canSendCommands)
-                    .help(session.isCancelling ? "Đang hủy…" : "Hủy lượt Lead đang chạy")
+                    .help(session.isCancelling ? "Đang hủy…" : "Dừng câu trả lời đang chạy")
                     .accessibilityLabel("Hủy lượt")
                 } else {
                     SendButton(isEnabled: canSend, action: send)
@@ -213,8 +225,14 @@ struct DiscoveryComposer<Setup: View>: View {
         .opacity(textEnabled || session.isPending ? 1 : 0.7)
     }
 
-    private var prompt: String {
-        startsNew ? "Mô tả việc cần làm hoặc hỏi Lead" : "Nhắn tiếp cho Lead"
+    private var prompt: String { ConversationText.prompt(session.destination, lead: session.nextLead.provider) }
+
+    private func quietRow(_ text: String, action: String, perform: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Metrics.sm) {
+            Text(text).foregroundStyle(Palette.secondaryText).lineLimit(2)
+            Button(action, action: perform).buttonStyle(.link)
+        }
+        .font(.caption)
     }
 
     private var statusHint: String? {
@@ -225,7 +243,7 @@ struct DiscoveryComposer<Setup: View>: View {
             return "Hội thoại đang ở chế độ chỉ đọc nên không thể gửi thêm tin."
         }
         if session.activeQuestions != nil {
-            return "Trả lời nhóm câu hỏi phía trên để tiếp tục. Không gửi tin nhắn rời khi Lead đang hỏi."
+            return "Trả lời nhóm câu hỏi phía trên để tiếp tục."
         }
         if session.outstanding != nil {
             return "Xử lý lượt gửi chưa rõ kết quả trước khi gửi tin mới."
@@ -233,7 +251,8 @@ struct DiscoveryComposer<Setup: View>: View {
         if !canSendCommands {
             return "Chưa kết nối Core. Bản nháp của bạn vẫn được giữ."
         }
-        return "Câu trả lời của Lead chỉ để tham khảo. Chưa có gì chạy trên dự án cho đến khi bạn giao việc."
+        return ConversationText.hint(session.destination, lead: session.nextLead.provider, hasDraft: session.snapshot?.design != nil,
+                                     offersTeam: session.offersDestination)
     }
 
     /// Puts a line break at the caret, replacing any selected text.
@@ -252,13 +271,13 @@ struct DiscoveryComposer<Setup: View>: View {
 
     private func send() {
         guard canSend else { return }
-        guard session.supportsProjectRead, session.projectRead?.isAnswered != true else { deliver(); return }
+        guard session.supportsProjectRead, session.projectRead?.needsAnswer(for: session.nextLead.provider) != false else { deliver(); return }
         Task { if await session.needsReadAnswer() { asksToRead = true } else { deliver() } }
     }
 
     private func deliver() {
         guard canSend else { return }
-        Task { _ = startsNew ? await session.startConversation() : await session.sendText() }
+        Task { _ = startsNew ? await session.startConversation() : await session.send() }
     }
 }
 

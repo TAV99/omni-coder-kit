@@ -44,24 +44,77 @@ struct NewChatView: View {
     }
 }
 
-/// Project, team and Lead CLI of the next conversation, as quiet menus inside the message box.
+/// Where the next message goes, as quiet menus inside the message box: chat or team, and the CLI. A new conversation also has its project.
 struct ChatSetupChips: View {
     let workspace: WorkspaceModel
     @Bindable var session: DiscoverySession
     var openSettings: (SettingsPage) -> Void = { _ in }
+    /// The team is at work on this run, so there is nothing to hand over yet.
+    var activeRun: Int64?
     @State private var team: String?
     @State private var picksLead = false
 
+    /// Longer names are cut: a menu asks for its whole label and would push the window wider.
+    private static let maxName: CGFloat = 130
+
     var body: some View {
-        HStack(spacing: Metrics.md) {
-            projectMenu
-            if workspace.supportsTeamAssembly { teamMenu }
-            Spacer(minLength: 0)
-            leadButton
+        ViewThatFits(in: .horizontal) {
+            row(isCompact: false)
+            row(isCompact: true)
         }
         .font(.callout)
         .foregroundStyle(Palette.secondaryText)
         .task(id: workspace.canonicalProject) { team = ChatDefaults.load(project: workspace.canonicalProject)?.team }
+    }
+
+    /// A narrow box keeps what the person chooses here and shows the project, named above it, as an icon.
+    private func row(isCompact: Bool) -> some View {
+        HStack(spacing: Metrics.md) {
+            if session.threadID == nil {
+                if isCompact { projectMenu.labelStyle(.iconOnly) } else { projectMenu }
+            }
+            if session.offersDestination { destinationMenu }
+            if showsTeam { teamMenu }
+            Spacer(minLength: 0)
+            if session.threadID == nil || session.supportsLeadChange {
+                leadButton
+            } else {
+                name(DiscoveryText.leadLine(session.nextLead), max: 160)
+            }
+        }
+    }
+
+    private func name(_ text: String, max width: CGFloat = maxName) -> some View {
+        AtMost(width: width) { Text(text).lineLimit(1).truncationMode(.middle) }
+    }
+
+    /// Before a Core that can answer directly, every conversation was on its way to a team.
+    private var showsTeam: Bool {
+        guard workspace.supportsTeamAssembly else { return false }
+        return session.offersDestination ? session.destination == .team : session.threadID == nil
+    }
+
+    private var destinationMenu: some View {
+        let blocked = ConversationText.destinationIsFixed(isPending: session.isPending, activeRun: activeRun)
+        return Menu {
+            Picker("Gửi tới", selection: $session.destination) {
+                Text("Trò chuyện").tag(DiscoverySession.Destination.chat)
+                Text("Đội làm").tag(DiscoverySession.Destination.team)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label(session.destination == .team ? "Đội làm" : "Trò chuyện",
+                  systemImage: session.destination == .team ? "person.2" : "bubble.left").lineLimit(1)
+        }
+        .chip()
+        .disabled(blocked != nil)
+        .help(blocked ?? "Trò chuyện với một CLI, hoặc soạn việc để giao cho đội")
+        .accessibilityLabel("Gửi tới: \(session.destination == .team ? "đội" : "trò chuyện")")
+        // Setting a team up is only asked of someone who wants one.
+        .onChange(of: session.destination) { _, destination in
+            if destination == .team, workspace.teams.isEmpty { openSettings(.team) }
+        }
     }
 
     private var projectMenu: some View {
@@ -76,7 +129,7 @@ struct ChatSetupChips: View {
                 ProjectWindow.choose { url in Task { await workspace.open(project: url) } }
             }
         } label: {
-            Label(workspace.projectName, systemImage: "folder").lineLimit(1).truncationMode(.middle)
+            Label { name(workspace.projectName) } icon: { Image(systemName: "folder") }
         }
         .chip()
         .help(workspace.canonicalProject)
@@ -85,17 +138,18 @@ struct ChatSetupChips: View {
 
     private var teamMenu: some View {
         Menu {
-            Button("Đội tự chọn") { pick(team: nil) }
+            Button("Đội tự chọn") { save(team: nil) }
             ForEach(workspace.teams, id: \.self) { name in
                 Button(name) { pick(team: name) }
             }
             Divider()
             Button("Quản lý đội…") { openSettings(.team) }
         } label: {
-            Label(shownTeam ?? "Đội tự chọn", systemImage: "person.2").lineLimit(1)
+            // "Đội làm" beside it already has the icon.
+            name(shownTeam ?? "Đội tự chọn", max: 110)
         }
         .chip()
-        .help("Đội sẽ làm khi bạn giao việc. Trò chuyện chỉ dùng Lead.")
+        .help("Đội sẽ làm khi bạn giao việc.")
         .accessibilityLabel("Đội: \(shownTeam ?? "tự chọn")")
     }
 
@@ -105,31 +159,29 @@ struct ChatSetupChips: View {
     private var leadButton: some View {
         Button { picksLead = true } label: {
             HStack(spacing: Metrics.xs) {
-                Text(DiscoveryText.leadLine(session.selectedLead)).lineLimit(1)
+                name(DiscoveryText.leadLine(session.nextLead), max: 160)
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("CLI và model trả lời cuộc trò chuyện này")
-        .accessibilityLabel("Lead: \(DiscoveryText.leadLine(session.selectedLead))")
+        .help("\(DiscoveryText.leadLine(session.nextLead)): CLI và model trả lời cuộc trò chuyện này")
+        .disabled(session.isPending)
+        .accessibilityLabel("CLI: \(DiscoveryText.leadLine(session.nextLead))")
         .popover(isPresented: $picksLead, arrowEdge: .bottom) { leadPicker }
     }
 
     private var leadPicker: some View {
         Form {
-            Picker("CLI", selection: Binding { session.selectedProvider } set: { provider in
-                session.use(.init(provider: provider, model: ""))
-                save(team: nil)
-            }) {
+            Picker("CLI", selection: Binding { lead.provider } set: { change(.init(provider: $0, model: "")) }) {
                 ForEach(Runtime.allCases, id: \.self) { Text($0.displayName).tag($0) }
             }
             CatalogModelPicker(
-                title: "Model", runtime: session.selectedProvider,
-                model: Binding { session.selectedModel.isEmpty ? nil : session.selectedModel }
-                    set: { session.selectedModel = $0 ?? ""; save(team: nil) },
-                effort: Binding { session.selectedEffort.isEmpty ? nil : session.selectedEffort }
-                    set: { session.selectedEffort = $0 ?? ""; save(team: nil) },
+                title: "Model", runtime: lead.provider,
+                model: Binding { lead.model.isEmpty ? nil : lead.model }
+                    set: { change(.init(provider: lead.provider, model: $0 ?? "", effort: lead.effort)) },
+                effort: Binding { lead.effort.isEmpty ? nil : lead.effort }
+                    set: { change(.init(provider: lead.provider, model: lead.model, effort: $0 ?? "")) },
                 workspace: workspace)
         }
         .formStyle(.grouped)
@@ -137,9 +189,18 @@ struct ChatSetupChips: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A team keeps its own Lead, and Core refuses a conversation led by another one.
-    private func pick(team name: String?) {
-        guard let name else { save(team: nil); return }
+    private var lead: CoreIPC.LeadRequirement { session.nextLead }
+
+    /// Read again on each set: the model picker sets the model and the effort one after the other.
+    private func change(_ lead: CoreIPC.LeadRequirement) {
+        session.pick(lead)
+        // Only a new conversation starts from the saved CLI.
+        if session.threadID == nil { save(team: session.supportsTeamLeadChoice ? team : nil) }
+    }
+
+    /// Before Core let the Lead be chosen, it refused a conversation led by another CLI than the team's.
+    private func pick(team name: String) {
+        guard !session.supportsTeamLeadChoice else { save(team: name); return }
         Task {
             guard let lead = ChatDefaults.lead(of: await workspace.team(named: name)) else { return }
             session.use(lead)
@@ -149,7 +210,22 @@ struct ChatSetupChips: View {
 
     private func save(team name: String?) {
         team = name
-        ChatDefaults(lead: session.selectedLead, team: name).save(project: workspace.canonicalProject)
+        let saved = ChatDefaults.load(project: workspace.canonicalProject)?.lead
+        ChatDefaults(lead: session.threadID == nil ? session.selectedLead : saved ?? session.nextLead, team: name)
+            .save(project: workspace.canonicalProject)
+    }
+}
+
+/// As wide as its content, up to a limit. A frame with a maximum width always takes the whole of it.
+struct AtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(.init(width: min(proposal.width ?? width, width), height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(bounds.size))
     }
 }
 

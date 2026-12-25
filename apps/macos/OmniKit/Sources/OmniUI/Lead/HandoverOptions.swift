@@ -68,7 +68,8 @@ struct HandoverOptions: View {
                         let order = form.order
                         Task {
                             _ = await session.proposeTeam(preset: order.preset, test: order.test, workers: nil,
-                                                          workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy)
+                                                          workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy,
+                                                          lead: order.teamLead)
                         }
                     }
                     .disabled(!canReviewTeam)
@@ -135,7 +136,8 @@ private struct TeamRouting: View {
                                          paths: required.isEmpty ? nil : required)
         Task {
             _ = await session.routeTeam(preset: order.preset, test: order.test, routing: [rule],
-                                        workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy)
+                                        workerQuestions: order.workerQuestions, executionPolicy: order.executionPolicy,
+                                        lead: order.teamLead)
         }
     }
 }

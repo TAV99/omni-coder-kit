@@ -10,12 +10,15 @@ extension CoreIPC {
         public let test: String
         public let workerQuestions: Bool
         public let executionPolicy: ExecutionPolicy?
+        /// Nil when Core still needs the team's own Lead to match the conversation.
+        public let teamLead: TeamLead?
 
         public var workers: [String] { team.filter { $0.role == .worker }.map(\.name) }
 
         /// `team` is the whole saved preset. Core drops the other workers, also as backups, so the card does too.
         public init(design: DesignProposal, preset: String, team: [Agent], workers: Set<String>, test: String,
-                    workerQuestions: Bool = false, executionPolicy: ExecutionPolicy? = nil) {
+                    workerQuestions: Bool = false, executionPolicy: ExecutionPolicy? = nil, teamLead: TeamLead? = nil) {
+            self.teamLead = teamLead
             self.design = design
             self.preset = preset
             self.team = team.filter { $0.role != .worker || workers.contains($0.name) }.map { member in

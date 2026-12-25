@@ -93,6 +93,9 @@ extension RustCoreClient {
         let thread: Int64
         let version: Int64
         let key: String
+        /// The rest only when Core supports them.
+        var text: String? = nil
+        var lead: CoreIPC.LeadRequirement? = nil
     }
 
     struct DesignEditParams: Encodable, Sendable {
@@ -119,6 +122,7 @@ extension RustCoreClient {
         let workers: [String]?
         let workerQuestions: Bool?
         let executionPolicy: CoreIPC.ExecutionPolicy?
+        var lead: CoreIPC.TeamLead? = nil
     }
 
     struct DesignStartPlanParams: Encodable, Sendable {
@@ -169,14 +173,15 @@ extension RustCoreClient {
     // MARK: Five P3 RPC calls
 
     /// Asynchronous Lead turn that drafts a shared design from settled discovery chat.
-    public func designPropose(thread: Int64, version: Int64,
-                              key: String) async throws -> CoreIPC.DiscoveryReceipt {
+    public func designPropose(thread: Int64, version: Int64, key: String,
+                              options: CoreIPC.TurnOptions? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+        try check(options)
         guard thread > 0, version >= 0, Self.validDiscoveryKey(key) else {
             throw IPCError.invalidRequest
         }
         let receipt: CoreIPC.DiscoveryReceipt = try await call(
             "v1.design_propose",
-            DesignProposeParams(thread: thread, version: version, key: key)
+            DesignProposeParams(thread: thread, version: version, key: key, text: options?.text, lead: options?.lead)
         )
         guard receipt.thread == thread, receipt.version >= 1 else { throw IPCError.invalidResponse }
         return receipt
@@ -215,7 +220,9 @@ extension RustCoreClient {
     /// are omitted unless explicitly opted in and supported by the connected Core.
     public func teamPropose(thread: Int64, version: Int64, key: String, preset: String, test: String,
                             workers: [String]? = nil, workerQuestions: Bool = false,
-                            executionPolicy: CoreIPC.ExecutionPolicy? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+                            executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                            lead: CoreIPC.TeamLead? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+        try check(.init(teamLead: lead))
         guard thread > 0, version >= 0, Self.validDiscoveryKey(key),
               !preset.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !test.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -244,7 +251,8 @@ extension RustCoreClient {
             test: test,
             workers: workers,
             workerQuestions: workerQuestions ? true : nil,
-            executionPolicy: executionPolicy?.submitted
+            executionPolicy: executionPolicy?.submitted,
+            lead: lead
         )
         let receipt: CoreIPC.DiscoveryReceipt = try await call("v1.team_propose", params)
         guard receipt.thread == thread, receipt.version >= 1 else { throw IPCError.invalidResponse }

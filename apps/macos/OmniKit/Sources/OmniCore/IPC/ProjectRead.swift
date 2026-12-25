@@ -12,11 +12,42 @@ extension CoreIPC {
 
     /// Whether the Lead may read this project. Revision 0 means the person has not answered yet.
     public struct ProjectReadSetting: Decodable, Sendable, Equatable {
+        /// Which CLIs an answer is for. Before K3b an answer named one CLI at a time.
+        public enum Covers: Decodable, Sendable, Equatable {
+            case any, providers([String])
+
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                if let providers = try? container.decode([String].self) { self = .providers(providers) }
+                else { self = try container.decode(String.self) == "any" ? .any : .providers([]) }
+            }
+        }
+
+        /// The answer for every project without its own.
+        public struct AllProjects: Decodable, Sendable, Equatable {
+            public let allowed: Bool
+            public let revision: Int64
+        }
+
         public let allowed: Bool
         public let revision: Int64
+        /// These three are nil from a Core before K3b.
+        public let covers: Covers?
+        /// Whose answer applies here: this project's own, or the one for all projects.
+        public let scope: String?
+        public let all: AllProjects?
 
-        public var isAnswered: Bool { revision > 0 }
+        public var isAnswered: Bool { revision > 0 || scope == ReadScope.all.rawValue }
+
+        /// Whether to ask before a message goes to this CLI. A "no" is never asked again.
+        public func needsAnswer(for provider: Runtime) -> Bool {
+            guard isAnswered else { return true }
+            guard allowed, case .providers(let known)? = covers else { return false }
+            return !known.contains(provider.rawValue)
+        }
     }
+
+    public enum ReadScope: String, Codable, Sendable { case project, all }
 
     /// One read Core recorded on a turn. Never the text or the search results.
     public struct ProjectReadRecord: Decodable, Sendable, Equatable {
@@ -40,7 +71,7 @@ extension CoreIPC.DiscoveryEntry {
 
 extension RustCoreClient {
     private struct ReadQuery: Encodable { let project: String }
-    private struct ReadChange: Encodable { let project: String; let allow: Bool; let revision: Int64; let key: String }
+    private struct ReadChange: Encodable { let project: String; let allow: Bool; let revision: Int64; let key: String; let scope: CoreIPC.ReadScope? }
 
     public static func supportsProjectRead(_ health: CoreIPC.Health) -> Bool {
         health.supports("v1.project_read")
@@ -55,17 +86,25 @@ extension RustCoreClient {
     }
 
     /// Only from the person's own click. Core refuses a revision the app did not just read.
-    public func setProjectRead(_ project: String, allow: Bool, revision: Int64, key: String) async throws -> CoreIPC.ProjectReadSetting {
-        guard supportsProjectRead else { throw IPCError.unsupported("v1.project_read") }
-        return try await call("v1.project_read", ReadChange(project: project, allow: allow, revision: revision, key: key))
+    public func setProjectRead(_ project: String, allow: Bool, revision: Int64, key: String,
+                               scope: CoreIPC.ReadScope? = nil) async throws -> CoreIPC.ProjectReadSetting {
+        guard supportsProjectRead, scope == nil || supportsReadScopes else { throw IPCError.unsupported("v1.project_read") }
+        return try await call("v1.project_read", ReadChange(project: project, allow: allow, revision: revision, key: key, scope: scope))
     }
 }
 
 public enum ProjectReadText {
     public static let title = "Lead được đọc tệp của dự án"
+    public static let allTitle = "Cho đọc ở mọi dự án chưa có lựa chọn riêng"
 
-    public static func question(lead: String) -> String {
-        "Lead sẽ trả lời dựa trên tệp thật của dự án. Nội dung tệp được đọc sẽ gửi tới nhà cung cấp của \(lead). "
+    /// `lead` names the one CLI an older Core asks about. Nil covers whichever CLI the person picks.
+    public static func question(lead: String?) -> String {
+        guard let lead else {
+            return "Câu trả lời sẽ dựa trên tệp thật của dự án. Nội dung tệp được đọc sẽ gửi tới nhà cung cấp của CLI bạn chọn, kể cả khi về sau bạn đổi sang CLI khác. "
+                + "Omni bỏ qua tệp ẩn, tệp Git đã bỏ qua và tệp có dấu hiệu chứa khóa hay mật khẩu, nhưng không bắt được mọi trường hợp. "
+                + "Bạn đổi được lựa chọn này trong Cài đặt."
+        }
+        return "Lead sẽ trả lời dựa trên tệp thật của dự án. Nội dung tệp được đọc sẽ gửi tới nhà cung cấp của \(lead). "
             + "Core bỏ qua tệp ẩn, tệp Git đã bỏ qua và tệp có dấu hiệu chứa khóa hay mật khẩu, nhưng không bắt được mọi trường hợp. "
             + "Bạn đổi được lựa chọn này trong Cài đặt."
     }

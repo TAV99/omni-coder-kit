@@ -111,6 +111,7 @@ extension RustCoreClient {
         let routing: [CoreIPC.TeamRouteRule]
         let workerQuestions: Bool?
         let executionPolicy: CoreIPC.ExecutionPolicy?
+        var lead: CoreIPC.TeamLead? = nil
     }
 
     // MARK: P4 Part B Capabilities
@@ -143,7 +144,9 @@ extension RustCoreClient {
     /// Deterministic local preference routing over a saved preset. Creates no new grants and runs no CLI.
     public func teamRoute(thread: Int64, version: Int64, key: String, preset: String, test: String,
                           routing: [CoreIPC.TeamRouteRule], workerQuestions: Bool = false,
-                          executionPolicy: CoreIPC.ExecutionPolicy? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+                          executionPolicy: CoreIPC.ExecutionPolicy? = nil,
+                          lead: CoreIPC.TeamLead? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+        try check(.init(teamLead: lead))
         let normalizedRules = routing.map(\.normalized)
         let specialties = normalizedRules.map { $0.specialty.lowercased() }
         guard thread > 0, version >= 0, Self.validDiscoveryKey(key),
@@ -179,7 +182,8 @@ extension RustCoreClient {
             test: test,
             routing: normalizedRules,
             workerQuestions: workerQuestions ? true : nil,
-            executionPolicy: executionPolicy?.submitted
+            executionPolicy: executionPolicy?.submitted,
+            lead: lead
         )
         let receipt: CoreIPC.DiscoveryReceipt = try await call("v1.team_route", params)
         guard receipt.thread == thread, receipt.version >= 1 else { throw IPCError.invalidResponse }

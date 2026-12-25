@@ -1,5 +1,46 @@
 # OmniKit desktop handoff · 2026-12-23
 
+## Chat or team in one conversation, K3 step 2 · 2026-12-25
+
+Step 2 of [K3](../../native/plans/core/K3-live-direct-chat.md), specified in [K3b](../../native/plans/core/K3B-chat-or-team.md). Codex wrote Core. Claude wrote the desktop part, reviewed Core and ran the tests.
+
+**What the person sees**
+- **Trò chuyện / Đội làm:** a choice in the message box, "Trò chuyện" by default. A team starts only from "Giao cho đội", and the choice then returns to "Trò chuyện".
+- **CLI, model and effort** can change at any time in the box, with no dialog. One quiet line says a new CLI will read the conversation. Each reply shows who wrote it.
+- **Hand-over:** the first message can go straight to a team. The conversation's CLI leads it for that run, or the person keeps the team's own Lead. The card says when Lead and reviewer use the same CLI.
+- **Long replies** show in full while they are written and after. "Câu trả lời bị ngắt" offers "Viết tiếp". Hidden or cut text gets one quiet line.
+- **Ghi nhớ:** the short note that goes with each message can be read, edited and removed from the conversation menu.
+- **Reading files:** one question per project for any CLI, with "Áp dụng cho mọi dự án" unticked. Settings has both switches.
+- **Older Core:** each part appears only when `conversation_capabilities` lists it.
+
+**Where:** `ConversationOptions.swift`, `DiscoverySession.swift`, `LiveReply.swift` and `ProjectRead.swift` in OmniCore; `ConversationText.swift`, `LeadComposer.swift`, `NewChatView.swift`, `DiscoveryView.swift` and the `Handover*` files in OmniUI.
+
+**Open**
+- **Security review:** the rule for hidden lines shows replies that Core refused before. Review it on its own before a release. Core hides one line only when the next one clearly stands alone, and refuses the whole reply when unsure (see [SECURITY-PRIVACY](../../native/SECURITY-PRIVACY.md)).
+- **Real CLIs:** not used here. They need the owner's approval, and so does judging how good their notes are.
+- **P16 pins:** this changes `native/src`, so the beta build fails until they rotate.
+
+**Found and fixed in review**
+- **Hidden lines:** the first rule listed the ways a value can continue on the next line. It missed 15 of them, such as `+ "…"`, `.concat(…)` and indented YAML, and refused plain `.env` lists. The rule now asks for proof that the next line stands alone.
+- **Notes:** a fork takes the newest note that covers its starting point, also when it was edited later. A note Core did not ask for is ignored, so it cannot replace the person's edit.
+- **Very long replies:** in the first version the end of the page was empty, and following stopped at 4 KB. The cause was lazy lists guessing heights. The conversation and its replies no longer use them. A long reply is laid out in 1 KB blocks: next to nine short turns, one of 120 KB opens in about 0.6 s, against 10 s with 12 KB blocks. Ten replies of 150 KB would take about 5 s.
+
+**Limits**
+- Selecting text stops at the edge of a block in replies over 4 KB. "Chép cả câu trả lời" copies all of it.
+- After a hidden line, live text waits until the reply is complete.
+
+**Verification**
+- Desktop: 302 + 26 + 222 tests pass. The kit, its tests and the Release app build with warnings as errors. No script or workflow enforces that setting.
+- Swift–Rust contract (`--require-i4b`): 10/10 scenarios across 119 tests, seven of them new, three runs in a row.
+- `w5RunUsesExactlyTheReviewedTen` failed at random in two earlier contract runs. macOS checks a new program the first time it runs, and with many fixtures at once that took up to 3.95 s. Core allows 4 s for a CLI's version, so the worker was refused before its first call. The new tests of this step had made the queue longer. The Swift fixtures now share one CLI file and run it once before Core starts. Core's limit is unchanged.
+- Core, outside the agent sandbox, `fmt` and `clippy` clean: 389 unit, 206 e2e, 50 lifecycle, 9 live-reply, 33 reading-rule, 10 worker-preview, 8 policy, 5 release and 1 privacy tests pass.
+- `npm test`: 3425 pass, 0 fail, 12 skipped. An earlier run, made while Swift was building, failed one worker watchdog test in `test/dual-isolated-runner.test.js` (`no_evidence` after 108 ms). That file then passed three times alone and in this full run. No Node code changed in this step.
+- Every row of the [K3b](../../native/plans/core/K3B-chat-or-team.md) plan was compared with its tests. Eight Core tests and two desktop tests were missing and have been added. They found no defect. Four deliberate faults in Core made five tests fail as they should.
+- On screen, in the Release app at 1024 × 772 in dark and light mode with scripted CLIs: a database from before the migration, three CLIs in one conversation, the hand-over card, long replies and the privacy switches. In dark mode only: partial, hidden and failed replies, "Viết tiếp", the reading question, and a 100 KB reply followed to its last line while it was written, which also covers the final scrolling of step 1. In light mode only: "Ghi nhớ", opened from the line about older turns, edited and saved.
+- In off-screen pictures only: the line shown after picking another CLI, because its menu cannot be opened without taking over the screen.
+
+**Changed old expectations:** a one-line `password: …` or `apiKey: '…'` in a reply is now hidden instead of refusing the reply. `v1.project_read` and the Lead contract samples only gained fields.
+
 ## Live replies in chat, K3 step 1 · 2026-12-23
 
 Step 1 of [K3](../../native/plans/core/K3-live-direct-chat.md). Core ([K3a](../../native/plans/core/K3A-live-replies.md)) was implemented by Codex and reviewed and tested here. The desktop part is in `LiveReply.swift`, `DiscoverySession.swift`, `LiveReplyView.swift` and `ScrollFollow.swift`.
@@ -23,10 +64,10 @@ Step 1 of [K3](../../native/plans/core/K3-live-direct-chat.md). Core ([K3a](../.
 - Review found that the first version stopped the text at common words such as "nghĩ", "ghi" and "Claude", and at the first colon. `k3a_01_ordinary_prose_keeps_streaming` now covers this, and every credential form Core refuses is still held.
 - Desktop: 286 + 26 + 208 tests pass, built with warnings as errors. The Swift–Rust contract (`--require-i4b`) matches 10/10 scenarios across 112 tests, three of them new for live replies.
 - On screen, in the Release app at 1024 × 772 in dark mode, with a slow scripted CLI: waiting, reasoning, partial reply, finished reply, cancel, failure 529 and "Gửi lại".
-- Scrolling: the first version followed on screen only in part, and a test with a real scroll view then showed it losing the end. The final version passes that test (follow, leave alone when scrolled up, follow again). **It has not been seen on screen**, because the Mac was locked.
+- Scrolling: the first version followed on screen only in part, and a test with a real scroll view then showed it losing the end. The final version passes that test (follow, leave alone when scrolled up, follow again) and was seen on screen with step 2.
 - `npm test`: 3425 pass, 0 fail, 12 skipped.
 
-**Not covered:** the final scrolling on screen, real CLIs, which need the owner's approval, and light mode on screen (seen only in off-screen pictures).
+**Not covered:** real CLIs, which need the owner's approval. Light mode was seen on screen with step 2.
 
 **Before a push to `main`:** this changes `native/src`, so the beta build fails until the P16 pins rotate to the new Core.
 

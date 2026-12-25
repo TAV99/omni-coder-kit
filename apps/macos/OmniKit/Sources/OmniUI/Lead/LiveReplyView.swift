@@ -24,7 +24,7 @@ struct LiveReply: View {
                            isOpen: Binding { opened ?? isThinking } set: { opened = $0 }, follows: isThinking)
             }
             if let live, !live.text.isEmpty {
-                Text(live.text).textSelection(.enabled)
+                ReplyText(text: live.text)
             }
             if let status = LiveText.status(live) {
                 HStack(spacing: Metrics.md) {

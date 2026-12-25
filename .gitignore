@@ -9,6 +9,8 @@ node_modules/
 .next/
 out/
 next-env.d.ts
+# Left by a swift command run outside apps/macos/OmniKit
+/.build/
 .agents_backup/
 
 # Omni-generated files (from omni init / >om-* commands)

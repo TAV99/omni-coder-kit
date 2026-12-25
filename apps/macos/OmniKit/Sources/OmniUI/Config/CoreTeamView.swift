@@ -7,6 +7,8 @@ struct CoreTeamView: View {
     @Binding var selection: String?
     /// The discovery Lead a new preset must keep, when the team step opened this page.
     var lead: CoreIPC.LeadRequirement?
+    /// A Core that lets the Lead be chosen takes a team led by any CLI.
+    private var requiredLead: CoreIPC.LeadRequirement? { workspace.client.supportsTeamLeadChoice ? nil : lead }
     @State private var name = ""
     @State private var team: [CoreIPC.Agent] = []
     @State private var saved: [CoreIPC.Agent] = []
@@ -39,7 +41,7 @@ struct CoreTeamView: View {
                         Text(templateNote).font(.callout).foregroundStyle(Palette.secondaryText)
                     }
                 }
-                if let lead {
+                if let lead = requiredLead {
                     Label(DiscoveryText.leadRequirement(lead), systemImage: "info.circle")
                         .font(.callout)
                         .foregroundStyle(team.contains { $0.keeps(lead) } ? Palette.secondaryText : Tone.attention.text)
@@ -80,7 +82,7 @@ struct CoreTeamView: View {
         LabeledContent("Mẫu đội") {
             Menu("Dùng mẫu đội") {
                 ForEach(TeamTemplate.all) { template in
-                    let reason = template.unavailable(lead: lead, status: workspace.cliStatus)
+                    let reason = template.unavailable(lead: requiredLead, status: workspace.cliStatus)
                     Button(reason.map { "\(template.title) — \($0)" } ?? template.title) { apply(template) }
                         .disabled(reason != nil)
                 }
@@ -90,7 +92,7 @@ struct CoreTeamView: View {
     }
 
     private func apply(_ template: TeamTemplate) {
-        team = template.team(lead: lead)
+        team = template.team(lead: requiredLead)
         if name.trimmingCharacters(in: .whitespaces).isEmpty, !workspace.teams.contains(template.presetName) {
             name = template.presetName
         }
@@ -191,7 +193,7 @@ struct CoreTeamView: View {
             selection = preset
             status = lead == nil ? "Đã lưu \(preset). Run mới sẽ dùng đội này."
                 : "Đã lưu \(preset). Quay lại cuộc trò chuyện để dùng đội này."
-            if let lead, team.contains(where: { $0.keeps(lead) }) {
+            if let lead, requiredLead == nil || team.contains(where: { $0.keeps(lead) }) {
                 ChatDefaults(lead: lead, team: preset).save(project: workspace.canonicalProject)
             }
         }

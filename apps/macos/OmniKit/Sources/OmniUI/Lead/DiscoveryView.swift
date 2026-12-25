@@ -21,6 +21,7 @@ struct DiscoveryView: View {
     @State private var position = ScrollPosition()
     @State private var renamePopoverDraft: ThreadRenameDraft?
     @State private var forkPopoverDraft: ThreadForkDraft?
+    @State private var showsNote = false
 
     private var model: AppModel { workspace.model }
 
@@ -73,9 +74,17 @@ struct DiscoveryView: View {
                     RunComposer(model: model, thread: chat)
                 } else {
                     DiscoveryComposer(session: session, canSendCommands: canSendCommands,
-                                      isRunOver: run != nil && model.desktop?.facts.isActive == false)
+                                      isRunOver: run != nil && model.desktop?.facts.isActive == false,
+                                      openNote: session.supportsThreadNote ? { showsNote = true } : nil) {
+                        ChatSetupChips(workspace: workspace, session: session, openSettings: openSettings,
+                                       activeRun: model.desktop?.facts.isActive == true ? run?.id : nil)
+                    }
                 }
             }
+        }
+        .sheet(isPresented: $showsNote) {
+            ThreadNoteSheet(session: session, note: session.snapshot?.nextContext?.note,
+                            canEdit: canSendCommands && !session.isPending && !session.isReadOnly && session.outstanding == nil)
         }
         .task(id: RunKey(thread: session.snapshot?.thread, run: session.snapshot?.currentRun, isHandingOver: session.isHandingOver)) {
             guard let snapshot = session.snapshot, snapshot.currentRun != nil else { return }
@@ -123,6 +132,7 @@ struct DiscoveryView: View {
                 guard let snapshot = session.snapshot else { return }
                 renamePopoverDraft = ThreadRenameDraft(initialTitle: snapshot.title ?? "")
             },
+            openNote: session.supportsThreadNote ? { showsNote = true } : nil,
             startFork: {
                 guard let snapshot = session.snapshot else { return }
                 let suggested = (snapshot.title ?? "Hội thoại #\(snapshot.thread)") + " (nhánh)"
@@ -161,9 +171,12 @@ struct DiscoveryView: View {
 
     private func transcript(_ snapshot: CoreIPC.DiscoverySnapshot) -> some View {
         let leadName = DiscoveryText.provider(snapshot.provider)
+        let changes = ConversationText.changes(in: session.talk)
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Metrics.lg) {
+                // Not lazy: next to a very long reply the guessed heights left the end of the page empty.
+                // A page holds ten turns, and a long reply is laid out in small blocks.
+                VStack(alignment: .leading, spacing: Metrics.lg) {
                     if let origin = snapshot.threadOrigin {
                         HStack(spacing: Metrics.sm) {
                             Label("Tách từ hội thoại #\(origin.thread) tại v\(origin.version) · nhánh mới không kế thừa quyền duyệt hay run cũ.",
@@ -206,8 +219,12 @@ struct DiscoveryView: View {
                     ForEach(RunPlace.rows(rows, run: current, anchor: anchor)) { row in
                         switch row {
                         case .step(let step):
-                            talkRow(step, snapshot: snapshot, leadName: leadName, isEarlierRun: step.entry.version != anchor)
-                                .id(step.id)
+                            LazyVStack(alignment: .leading, spacing: Metrics.lg) {
+                                if let change = changes[step.entry.version] { TalkDivider(title: change) }
+                                talkRow(step, snapshot: snapshot, leadName: step.entry.writer.map { DiscoveryText.provider($0.provider) } ?? leadName,
+                                        isEarlierRun: step.entry.version != anchor)
+                            }
+                            .id(step.id)
                         case .run(let id):
                             if run != nil {
                                 runRows(id, proxy: proxy)
@@ -229,7 +246,7 @@ struct DiscoveryView: View {
                         .id("active-questions")
                     }
 
-                    if workspace.supportsDesignReview && workspace.supportsTeamAssembly && snapshot.hasChat && !snapshot.hasPendingQuestions {
+                    if workspace.supportsDesignReview && workspace.supportsTeamAssembly && (snapshot.hasChat || snapshot.design != nil) && !snapshot.hasPendingQuestions {
                         HandoverCard(
                             workspace: workspace,
                             session: session,
@@ -300,6 +317,7 @@ struct DiscoveryView: View {
                 handedTo: row.team,
                 session: session,
                 resend: resend(entry),
+                goOn: goOn(entry),
                 checkCLI: { openSettings(.cli) }
             )
             // Only the newest run continues here. An earlier one keeps its page.
@@ -330,7 +348,13 @@ struct DiscoveryView: View {
     private func resend(_ entry: CoreIPC.DiscoveryEntry) -> (() -> Void)? {
         guard entry.state == "failed", entry.version == session.talk.last?.version, let text = entry.inputText,
               canSendCommands, session.canSendText else { return nil }
-        return { Task { _ = await session.sendText(text) } }
+        return { Task { _ = entry.op == "design_propose" ? await session.proposeDesign(text: text) : await session.sendText(text) } }
+    }
+
+    /// A reply that stopped halfway goes on with an ordinary message.
+    private func goOn(_ entry: CoreIPC.DiscoveryEntry) -> (() -> Void)? {
+        guard entry.isPartial, entry.version == session.talk.last?.version, canSendCommands, session.canSendText else { return nil }
+        return { Task { _ = await session.sendText(ConversationText.goOn) } }
     }
 
     private static let end = "conversation-end"
@@ -354,6 +378,7 @@ struct DiscoveryEntryRow: View {
     var handedTo: String?
     var session: DiscoverySession?
     var resend: (() -> Void)?
+    var goOn: (() -> Void)?
     var checkCLI: (() -> Void)?
 
     var body: some View {
@@ -370,7 +395,18 @@ struct DiscoveryEntryRow: View {
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
                 if let thought = session?.thoughts[entry.version] { FinishedThoughtRow(thought: thought) }
-                Text(reply).textSelection(.enabled)
+                ReplyText(text: reply)
+                if reply.utf8.count > ReplyText.wholeBytes { CopyReplyButton(text: reply) }
+                ForEach(ConversationText.notes(entry), id: \.self) { note in
+                    Text(note).font(.callout).foregroundStyle(Palette.secondaryText)
+                }
+                if entry.isPartial {
+                    HStack(spacing: Metrics.md) {
+                        Text("Câu trả lời bị ngắt.").foregroundStyle(Palette.secondaryText)
+                        if let goOn { Button("Viết tiếp", action: goOn).controlSize(.small) }
+                    }
+                    .font(.callout)
+                }
                 if let asked = entry.questions, !asked.isEmpty, !isLatestActiveQuestions {
                     ForEach(asked) { QuestionSummary(question: $0) }
                 }
@@ -479,14 +515,14 @@ struct DiscoveryInspector: View {
 
     var body: some View {
         InspectorPane(
-            title: "Trao đổi với Lead",
+            title: "Trò chuyện",
             subtitle: session.snapshot.map { "Hội thoại #\($0.thread) · v\($0.version)" } ?? workspace.projectName
         ) {
             if let snapshot = session.snapshot {
                 VStack(alignment: .leading, spacing: Metrics.xs) {
                     Text("Phiên hiện tại").bold()
                     Text("Dự án: \(workspace.projectName)").font(.callout)
-                    Text("CLI Lead: \(DiscoveryText.leadLine(snapshot.leadRequirement))")
+                    Text("CLI: \(DiscoveryText.leadLine(snapshot.leadRequirement))")
                         .font(.callout)
                     Text("Phiên bản máy chủ: v\(snapshot.version)")
                         .font(.callout)
@@ -557,12 +593,12 @@ struct DiscoveryInspector: View {
 
             VStack(alignment: .leading, spacing: Metrics.xs) {
                 Text("Phạm vi và quyền riêng tư").bold()
-                Text("Chỉ một CLI Lead tham gia. Chưa có preset, worker, quyền ghi tệp hay run nào được tạo. Tin nhắn chỉ nằm trong cơ sở dữ liệu cục bộ của Core và không ghi vào Nhật ký hoạt động.")
+                Text("Mỗi tin nhắn chỉ gửi tới một CLI. Chưa có preset, worker, quyền ghi tệp hay run nào được tạo. Tin nhắn chỉ nằm trong cơ sở dữ liệu cục bộ của Core và không ghi vào Nhật ký hoạt động.")
                     .font(.callout)
                     .foregroundStyle(Palette.secondaryText)
                 if let setting = session.projectRead {
-                    Text(setting.allowed ? "Lead được đọc tệp của dự án. Tắt trong Cài đặt › Quyền riêng tư."
-                                         : "Lead không đọc được tệp nào của dự án. Bật trong Cài đặt › Quyền riêng tư.")
+                    Text(setting.allowed ? "CLI được đọc tệp của dự án. Tắt trong Cài đặt › Quyền riêng tư."
+                                         : "CLI không đọc được tệp nào của dự án. Bật trong Cài đặt › Quyền riêng tư.")
                         .font(.callout)
                         .foregroundStyle(Palette.secondaryText)
                 }
@@ -616,7 +652,7 @@ struct DiscoveryInspector: View {
             return "Còn yêu cầu chưa rõ biên nhận. Xác nhận hoặc bỏ yêu cầu đó trước."
         }
         if snapshot.pending {
-            return "Đang chờ lượt Lead hoàn tất."
+            return "Đang chờ lượt này hoàn tất."
         }
         if snapshot.hasPendingQuestions {
             return "Trả lời hết câu hỏi hiện tại trước khi đề xuất thiết kế."
@@ -625,7 +661,7 @@ struct DiscoveryInspector: View {
             return "Hội thoại đang ở chế độ chỉ đọc."
         }
         if !snapshot.hasChat {
-            return "Cần ít nhất một lượt trao đổi hoàn tất với Lead."
+            return "Cần ít nhất một lượt trò chuyện hoàn tất."
         }
         return "Hội thoại chưa sẵn sàng."
     }
@@ -644,6 +680,8 @@ struct ThreadMenu: View {
     @Binding var renameDraft: ThreadRenameDraft?
     @Binding var forkDraft: ThreadForkDraft?
     var startRename: () -> Void = {}
+    /// Nil for a Core that keeps no note.
+    var openNote: (() -> Void)?
     var startFork: () -> Void = {}
     var rename: (String) -> Void = { _ in }
     var fork: (Int64, String) -> Void = { _, _ in }
@@ -657,6 +695,7 @@ struct ThreadMenu: View {
         Menu {
             Button("Đổi tên…", action: startRename).disabled(!actions.canEdit)
             Button("Tách nhánh…", action: startFork).disabled(!actions.canEdit)
+            if let openNote { Button("Ghi nhớ…", action: openNote) }
             Divider()
             Button(actions.isArchived ? "Khôi phục" : "Lưu trữ", action: toggleArchive)
                 .disabled(!actions.canArchive)

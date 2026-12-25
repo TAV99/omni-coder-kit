@@ -105,6 +105,8 @@ extension CoreIPC {
         public let runId: Int64?
         /// K1: what Core read for the Lead on this turn. Kept raw so a newer record never hides the turn.
         public var reads: JSONValue? = nil
+        /// K3b: who wrote this step. Kept raw so a CLI this build does not know never hides the turn.
+        public var lead: JSONValue? = nil
 
         public var id: Int64 { version }
         public var isPending: Bool { state == "pending" }
@@ -162,6 +164,8 @@ extension CoreIPC {
         public let archived: Bool?
         public let origin: JSONValue?
         public let runs: [DiscoveryLinkedRun]?
+        /// K3b: what the next message will send along. Kept raw like `reads`.
+        public var context: JSONValue? = nil
 
         /// The run this conversation is on: the newest linked one, retries included.
         public var currentRun: Int64? { (runs ?? []).map(\.id).max() ?? runId }
@@ -176,7 +180,7 @@ extension CoreIPC {
         /// Settled handoff payload for P3. Nil while pending, before any completed chat,
         /// while questions remain open, or when read-only. Never submits a run.
         public var handoff: DiscoveryHandoff? {
-            guard !pending, hasChat, !hasPendingQuestions, !isReadOnly else { return nil }
+            guard !pending, hasChat || design != nil, !hasPendingQuestions, !isReadOnly else { return nil }
             return DiscoveryHandoff(project: project, thread: thread, version: version,
                                     provider: provider, model: model)
         }
@@ -230,6 +234,9 @@ extension RustCoreClient {
         let version: Int64
         let key: String
         let text: String
+        /// The rest only when Core supports them.
+        var mode: String? = nil
+        var lead: CoreIPC.LeadRequirement? = nil
     }
 
     struct DiscoverySendAnswersParams: Encodable, Sendable {
@@ -237,6 +244,8 @@ extension RustCoreClient {
         let version: Int64
         let key: String
         let answers: [CoreIPC.QuestionAnswer]
+        var mode: String? = nil
+        var lead: CoreIPC.LeadRequirement? = nil
     }
 
     struct DiscoveryCancelParams: Encodable, Sendable {
@@ -360,12 +369,14 @@ extension RustCoreClient {
 
     /// Sends one free-text message to the Lead. Runs one sandboxed CLI turn.
     public func discoverySend(thread: Int64, version: Int64, key: String,
-                              text: String) async throws -> CoreIPC.DiscoveryReceipt {
+                              text: String, options: CoreIPC.TurnOptions? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+        try check(options)
         guard thread > 0, version >= 0, Self.validDiscoveryKey(key),
               Self.fitsDiscoveryText(text) else {
             throw IPCError.invalidRequest
         }
-        let params = DiscoverySendTextParams(thread: thread, version: version, key: key, text: text)
+        let params = DiscoverySendTextParams(thread: thread, version: version, key: key, text: text,
+                                             mode: options?.direct == true ? "direct" : nil, lead: options?.lead)
         let receipt: CoreIPC.DiscoveryReceipt = try await call("v1.discovery_send", params)
         guard receipt.thread == thread, receipt.version >= 1 else { throw IPCError.invalidResponse }
         return receipt
@@ -373,11 +384,14 @@ extension RustCoreClient {
 
     /// Sends validated typed answers for the active question group. Runs one sandboxed CLI turn.
     public func discoveryAnswer(thread: Int64, version: Int64, key: String,
-                                answers: [CoreIPC.QuestionAnswer]) async throws -> CoreIPC.DiscoveryReceipt {
+                                answers: [CoreIPC.QuestionAnswer],
+                                options: CoreIPC.TurnOptions? = nil) async throws -> CoreIPC.DiscoveryReceipt {
+        try check(options)
         guard thread > 0, version >= 0, Self.validDiscoveryKey(key) else {
             throw IPCError.invalidRequest
         }
-        let params = DiscoverySendAnswersParams(thread: thread, version: version, key: key, answers: answers)
+        let params = DiscoverySendAnswersParams(thread: thread, version: version, key: key, answers: answers,
+                                                mode: options?.direct == true ? "direct" : nil, lead: options?.lead)
         let receipt: CoreIPC.DiscoveryReceipt = try await call("v1.discovery_send", params)
         guard receipt.thread == thread, receipt.version >= 1 else { throw IPCError.invalidResponse }
         return receipt
@@ -397,7 +411,7 @@ extension RustCoreClient {
 public enum DiscoveryText {
     public static func state(_ state: String) -> String {
         switch state {
-        case "pending": "Đang chờ Lead trả lời…"
+        case "pending": "Đang chờ trả lời…"
         case "done": "Đã trả lời"
         case "cancelled": "Đã hủy lượt"
         case "failed": "Không trả lời được"
@@ -410,18 +424,19 @@ public enum DiscoveryText {
         switch reason {
         case "quota": "CLI hết hạn mức (quota). Chờ hồi hạn mức hoặc mở hội thoại với CLI khác."
         case "auth_required": "CLI chưa đăng nhập hoặc hết phiên. Xác thực lại trong terminal rồi thử lại."
-        case "invalid_proposal": "Phản hồi của Lead không hợp lệ nên Core không áp dụng. Bạn có thể gửi lại câu hỏi khác."
+        case "invalid_proposal": "Phản hồi của CLI không hợp lệ nên Omni không áp dụng. Bạn có thể gửi lại."
         case "timeout": "CLI quá thời gian phản hồi. Bạn có thể gửi lại khi sẵn sàng."
         case "missing_cli": "Không tìm thấy CLI đã chọn trên máy."
         case "model_unavailable": "Model đã chọn không khả dụng với CLI này."
         case "incomplete": "Phản hồi từ CLI bị dở dang."
+        case "credential_refused": "Câu trả lời có vẻ chứa khóa hoặc mật khẩu nên Omni không lưu và không hiện. Gửi lại và nhắc CLI đừng ghi giá trị thật."
         case "refused": "CLI từ chối xử lý yêu cầu này."
         case "access_denied": "Nhà cung cấp từ chối quyền truy cập."
         case "overloaded": "Nhà cung cấp đang quá tải hoặc gặp sự cố."
         case "request_rejected": "Nhà cung cấp không nhận yêu cầu này."
         case "provider_error": "CLI gặp lỗi khi xử lý lượt này."
-        case let other?: "Lượt Lead thất bại (\(other))."
-        case nil: "Lượt Lead thất bại."
+        case let other?: "Lượt này thất bại (\(other))."
+        case nil: "Lượt này thất bại."
         }
     }
 

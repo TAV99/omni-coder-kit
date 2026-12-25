@@ -12,7 +12,8 @@ struct HandoverIssue: Equatable {
     static func first(order: CoreIPC.HandoverOrder, preset: [CoreIPC.Agent], teams: [String], lead: CoreIPC.LeadRequirement,
                       catalogs: [Runtime: CoreIPC.ModelCatalog], hasTest: Bool, activeRun: Int64?) -> HandoverIssue? {
         if teams.isEmpty { return .init(text: "Chưa có đội nào để giao việc.", fix: .createTeam) }
-        if !preset.contains(where: { $0.keeps(lead) }) {
+        // A Core that lets the Lead be chosen takes any team.
+        if order.teamLead == nil, !preset.contains(where: { $0.keeps(lead) }) {
             return .init(text: "Chưa có đội nào do \(DiscoveryText.leadLine(lead)) làm Lead.", fix: .createTeam)
         }
         if !order.design.isNonBlank { return .init(text: "Điền đủ mục tiêu, cách làm và điều kiện xong.", fix: .editText) }
@@ -84,6 +85,13 @@ enum HandoverTeam {
 }
 
 extension HandoverTeam {
+    /// One CLI checking its own plan is worth knowing, and never stops the hand-over.
+    static func sharedCLI(_ team: [CoreIPC.Agent]) -> String? {
+        guard let lead = team.first(where: { $0.role == .lead }),
+              let reviewer = team.first(where: { $0.role == .reviewer && $0.provider == lead.provider }) else { return nil }
+        return "Lead và \(reviewer.name) cùng dùng \(DiscoveryText.provider(lead.provider)), nên việc kiểm lại kém độc lập hơn."
+    }
+
     /// Whether the relative path names a file of the project now. Core reads it again when the run starts.
     static func hasFile(_ path: String, in project: String) -> Bool {
         guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return false }
@@ -104,18 +112,27 @@ final class HandoverForm {
     var workerQuestions = false
     var executionPolicy: CoreIPC.ExecutionPolicy?
     var autonomy: CoreIPC.Autonomy?
-    /// Every saved team that keeps this conversation's Lead. Core refuses the others.
+    /// Every saved CLI team. A Core without a choice of Lead refuses those led by another CLI, so they are left out.
     private(set) var teams: [String: [CoreIPC.Agent]] = [:]
+    /// Whose CLI leads this hand-over. Nil when Core offers no choice.
+    var teamLead: CoreIPC.TeamLead?
+    /// The CLI that answers in this conversation.
+    private(set) var conversationLead: CoreIPC.LeadRequirement?
     /// False until the saved teams are read once, so the card does not ask for a team it has not looked for.
     private(set) var isLoaded = false
     @ObservationIgnored private var syncedAssembly: String?
 
-    var team: [CoreIPC.Agent] { teams[preset] ?? [] }
+    /// The team as it is saved.
+    var savedTeam: [CoreIPC.Agent] { teams[preset] ?? [] }
+    /// The team that will run, with the chosen Lead.
+    var team: [CoreIPC.Agent] {
+        if teamLead == .conversation, let conversationLead { savedTeam.led(by: conversationLead) } else { savedTeam }
+    }
     var teamWorkers: [CoreIPC.Agent] { team.filter { $0.role == .worker } }
 
     var order: CoreIPC.HandoverOrder {
         .init(design: design, preset: preset, team: team, workers: workers, test: test,
-              workerQuestions: workerQuestions, executionPolicy: .composed(executionPolicy, autonomy: autonomy))
+              workerQuestions: workerQuestions, executionPolicy: .composed(executionPolicy, autonomy: autonomy), teamLead: teamLead)
     }
 
     func showDesign(_ saved: CoreIPC.DiscoveryDesign?) {
@@ -125,13 +142,16 @@ final class HandoverForm {
 
     /// Reads the saved teams, then the team and test this project used last.
     func load(_ workspace: WorkspaceModel, snapshot: CoreIPC.DiscoverySnapshot) async {
+        conversationLead = snapshot.leadRequirement
+        let choosesLead = workspace.client.supportsTeamLeadChoice
+        if !choosesLead { teamLead = nil } else if teamLead == nil { teamLead = .conversation }
         let names = workspace.teams
         var fitting: [String: [CoreIPC.Agent]] = [:]
         var wasRead = names.isEmpty
         for name in names {
             guard let saved = try? await workspace.client.team(name) else { continue }
             wasRead = true
-            if saved.contains(where: { $0.keeps(snapshot.leadRequirement) }), saved.allSatisfy({ $0.connection == "cli" }) {
+            if choosesLead || saved.contains(where: { $0.keeps(snapshot.leadRequirement) }), saved.allSatisfy({ $0.connection == "cli" }) {
                 fitting[name] = saved
             }
         }
@@ -153,6 +173,15 @@ final class HandoverForm {
         showAssembly(snapshot.assembly)
         isLoaded = true
         await readCatalogs(workspace)
+    }
+
+    /// The CLI of the conversation changed after the card was read.
+    func follow(_ lead: CoreIPC.LeadRequirement) { conversationLead = lead }
+
+    /// A text written for the team goes to the team picked in the message box.
+    func adoptPicked(project: String) {
+        guard let picked = ChatDefaults.load(project: project)?.team, picked != preset, teams[picked] != nil else { return }
+        choose(picked)
     }
 
     func choose(_ name: String) {
