@@ -57,10 +57,10 @@ import Testing
 
     @Test func aReplyCarriesItsWriterAndWhatHappenedToIt() throws {
         let plain = try entry(#"{"reply":"ok"}"#)
-        #expect(plain.writer == nil && !plain.isPartial && !plain.isCut && plain.maskedLines == 0)
+        #expect(plain.writer == nil && !plain.isPartial && !plain.isCut && plain.maskedBlocks == 0)
         let long = try entry(#"{"reply":"ok","partial":true,"cut":true,"masked":2}"#, lead: #"{"provider":"claude","model":"opus","effort":"high"}"#)
         #expect(long.writer == .init(provider: .claude, model: "opus", effort: "high"))
-        #expect(long.isPartial && long.isCut && long.maskedLines == 2)
+        #expect(long.isPartial && long.isCut && long.maskedBlocks == 2)
         // A CLI this build does not know never hides the reply.
         #expect(try entry(#"{"reply":"ok"}"#, lead: #"{"provider":"later","model":""}"#).writer == nil)
         #expect(try entry(#"{"reply":"ok"}"#, lead: #"{"provider":"agy","model":""}"#).writer == .init(provider: .agy, model: ""))

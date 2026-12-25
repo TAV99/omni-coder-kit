@@ -16,27 +16,27 @@ Step 2 of [K3](../../native/plans/core/K3-live-direct-chat.md), specified in [K3
 **Where:** `ConversationOptions.swift`, `DiscoverySession.swift`, `LiveReply.swift` and `ProjectRead.swift` in OmniCore; `ConversationText.swift`, `LeadComposer.swift`, `NewChatView.swift`, `DiscoveryView.swift` and the `Handover*` files in OmniUI.
 
 **Open**
-- **Security review:** the rule for hidden lines shows replies that Core refused before. Review it on its own before a release. Core hides one line only when the next one clearly stands alone, and refuses the whole reply when unsure (see [SECURITY-PRIVACY](../../native/SECURITY-PRIVACY.md)).
-- **Real CLIs:** not used here. They need the owner's approval, and so does judging how good their notes are.
+- **Real CLIs:** Core passed a [trial of 11 calls](../../native/plans/core/K3B-chat-or-team.md#trial-with-real-clis--2026-12-25) with Claude, Codex and AGY. The app itself and a team run have not been tried with them.
 - **P16 pins:** this changes `native/src`, so the beta build fails until they rotate.
 
 **Found and fixed in review**
-- **Hidden lines:** the first rule listed the ways a value can continue on the next line. It missed 15 of them, such as `+ "…"`, `.concat(…)` and indented YAML, and refused plain `.env` lists. The rule now asks for proof that the next line stands alone.
+- **Hidden credentials:** the rule that hid one line could show part of a password and freeze Core on a very long reply (see the [review](../../native/SECURITY-REVIEW-2026-12-25.md)). [SEC2](../../native/plans/core/SEC2-hidden-blocks.md) hides the whole block and every block that repeats the value. The page now says "Omni đã ẩn đoạn này". The four known limits are in [SECURITY-PRIVACY](../../native/SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent).
 - **Notes:** a fork takes the newest note that covers its starting point, also when it was edited later. A note Core did not ask for is ignored, so it cannot replace the person's edit.
 - **Very long replies:** in the first version the end of the page was empty, and following stopped at 4 KB. The cause was lazy lists guessing heights. The conversation and its replies no longer use them. A long reply is laid out in 1 KB blocks: next to nine short turns, one of 120 KB opens in about 0.6 s, against 10 s with 12 KB blocks. Ten replies of 150 KB would take about 5 s.
 
 **Limits**
 - Selecting text stops at the edge of a block in replies over 4 KB. "Chép cả câu trả lời" copies all of it.
-- After a hidden line, live text waits until the reply is complete.
+- After a hidden block, live text waits until the reply is complete. A settings block with a password is hidden as a whole.
 
 **Verification**
 - Desktop: 302 + 26 + 222 tests pass. The kit, its tests and the Release app build with warnings as errors. No script or workflow enforces that setting.
-- Swift–Rust contract (`--require-i4b`): 10/10 scenarios across 119 tests, seven of them new, three runs in a row.
+- Swift–Rust contract (`--require-i4b`): 10/10 scenarios across 119 tests, seven of them new, three runs in a row, and once more after SEC2.
 - `w5RunUsesExactlyTheReviewedTen` failed at random in two earlier contract runs. macOS checks a new program the first time it runs, and with many fixtures at once that took up to 3.95 s. Core allows 4 s for a CLI's version, so the worker was refused before its first call. The new tests of this step had made the queue longer. The Swift fixtures now share one CLI file and run it once before Core starts. Core's limit is unchanged.
-- Core, outside the agent sandbox, `fmt` and `clippy` clean: 389 unit, 206 e2e, 50 lifecycle, 9 live-reply, 33 reading-rule, 10 worker-preview, 8 policy, 5 release and 1 privacy tests pass.
+- Core, outside the agent sandbox, `fmt` and `clippy` clean: 399 unit, 206 e2e, 50 lifecycle, 9 live-reply, 33 reading-rule, 10 worker-preview, 8 policy, 5 release and 1 privacy tests pass.
 - `npm test`: 3425 pass, 0 fail, 12 skipped. An earlier run, made while Swift was building, failed one worker watchdog test in `test/dual-isolated-runner.test.js` (`no_evidence` after 108 ms). That file then passed three times alone and in this full run. No Node code changed in this step.
 - Every row of the [K3b](../../native/plans/core/K3B-chat-or-team.md) plan was compared with its tests. Eight Core tests and two desktop tests were missing and have been added. They found no defect. Four deliberate faults in Core made five tests fail as they should.
 - On screen, in the Release app at 1024 × 772 in dark and light mode with scripted CLIs: a database from before the migration, three CLIs in one conversation, the hand-over card, long replies and the privacy switches. In dark mode only: partial, hidden and failed replies, "Viết tiếp", the reading question, and a 100 KB reply followed to its last line while it was written, which also covers the final scrolling of step 1. In light mode only: "Ghi nhớ", opened from the line about older turns, edited and saved.
+- The new words for a hidden block were checked by tests, not on screen.
 - In off-screen pictures only: the line shown after picking another CLI, because its menu cannot be opened without taking over the screen.
 
 **Changed old expectations:** a one-line `password: …` or `apiKey: '…'` in a reply is now hidden instead of refusing the reply. `v1.project_read` and the Lead contract samples only gained fields.

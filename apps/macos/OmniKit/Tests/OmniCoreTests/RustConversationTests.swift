@@ -48,7 +48,7 @@ struct RustConversationOptionsTests {
         }
         if (strstr(current,"t-fail")) return 17;
         if (strstr(current,"t-partial")) { answer("{\"reply\":\"This answer stops in the mid"); return 0; }
-        if (strstr(current,"t-masked")) { answer("{\"reply\":\"Set this:\\npassword=hunter2hunter2\\nthen start.\"}"); return 0; }
+        if (strstr(current,"t-masked")) { answer("{\"reply\":\"Set this:\\n\\npassword=hunter2hunter2\\nDB_HOST=localhost\\n\\nthen start.\"}"); return 0; }
         if (strstr(current,"t-refused")) { answer("{\"reply\":\"-----BEGIN PRIVATE KEY-----\"}"); return 0; }
         if (strstr(current,"t-plain")) { answer("Just words, no envelope."); return 0; }
         if (strstr(current,"t-long")) {
@@ -116,7 +116,8 @@ struct RustConversationOptionsTests {
         let plain = try await say(session, "t-plain")
         #expect(plain.reply == "Just words, no envelope." && !plain.isPartial)
         let masked = try await say(session, "t-masked")
-        #expect(masked.maskedLines == 1 && masked.reply?.contains("hunter2") == false && masked.reply?.hasSuffix("then start.") == true)
+        #expect(masked.maskedBlocks == 1 && masked.reply?.contains("hunter2") == false && masked.reply?.contains("DB_HOST") == false
+            && masked.reply?.hasSuffix("then start.") == true)
         let refused = try await say(session, "t-refused")
         #expect(refused.state == "failed" && refused.failureReason == "credential_refused")
         await f.stop()

@@ -21,7 +21,7 @@ enum ConversationText {
     static func notes(_ entry: CoreIPC.DiscoveryEntry) -> [String] {
         var notes: [String] = []
         if entry.isCut { notes.append("Câu trả lời quá dài nên Omni chỉ giữ 128 KiB đầu.") }
-        if entry.maskedLines > 0 { notes.append("Omni đã ẩn \(entry.maskedLines) dòng có thể chứa mật khẩu hoặc khóa.") }
+        if entry.maskedBlocks > 0 { notes.append("Omni đã ẩn \(entry.maskedBlocks) đoạn có thể chứa mật khẩu hoặc khóa.") }
         return notes
     }
 
@@ -77,9 +77,9 @@ struct ReplyText: View {
         return blocks
     }
 
-    /// Core saves its mark for a hidden line in English, because the CLI reads it back.
+    /// Core saves its mark for a hidden block in English, because the CLI reads it back.
     nonisolated static func shown(_ text: String) -> String {
-        text.replacingOccurrences(of: "[Omni: line hidden, possible credential]", with: "[Omni đã ẩn dòng này]")
+        text.replacingOccurrences(of: "[Omni: block hidden, possible credential]", with: "[Omni đã ẩn đoạn này]")
     }
 
     var body: some View {

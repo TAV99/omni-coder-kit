@@ -67,8 +67,8 @@ extension CoreIPC.DiscoveryEntry {
     public var isPartial: Bool { output?["partial"] == .bool(true) }
     /// The reply was longer than Core keeps.
     public var isCut: Bool { output?["cut"] == .bool(true) }
-    /// Lines Core hid because they looked like a credential.
-    public var maskedLines: Int { output?["masked"]?.int ?? 0 }
+    /// Blocks Core hid because they looked like they held a credential, or repeated one.
+    public var maskedBlocks: Int { output?["masked"]?.int ?? 0 }
 }
 
 extension CoreIPC.DiscoverySnapshot {

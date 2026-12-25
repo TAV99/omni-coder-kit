@@ -39,7 +39,7 @@ import Testing
         #expect(ConversationText.notes(try entry(1)).isEmpty)
         let long = try entry(1, output: #"{"reply":"ok","cut":true,"masked":2}"#)
         #expect(ConversationText.notes(long).count == 2)
-        #expect(ConversationText.notes(long).contains { $0.contains("2 dòng") })
+        #expect(ConversationText.notes(long).contains { $0.contains("2 đoạn") })
         // Going on is offered by its own row.
         #expect(ConversationText.notes(try entry(1, output: #"{"reply":"ok","partial":true}"#)).isEmpty)
     }
@@ -73,7 +73,7 @@ import Testing
     }
 
     @Test func aHiddenLineIsMarkedInVietnamese() {
-        #expect(ReplyText.shown("a\n[Omni: line hidden, possible credential]\nb") == "a\n[Omni đã ẩn dòng này]\nb")
+        #expect(ReplyText.shown("a\n[Omni: block hidden, possible credential]\nb") == "a\n[Omni đã ẩn đoạn này]\nb")
     }
 
     @Test func leadAndReviewerOnOneCLIIsSaid() {
