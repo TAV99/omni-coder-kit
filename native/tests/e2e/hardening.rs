@@ -1005,29 +1005,41 @@ fn n_long_sessions() {
             session_pages(&f, id, &mut timeline, &mut history);
         }
 
-        // Fork and chat use the same bounded history builder. Nine large
-        // turns exhaust the byte budget before the 12-pair cap. The double
-        // checks that turn 193 reaches the actual Lead prompt and 192 does not.
+        // A fork copies every exchange. Nine large turns exceed the 32 KiB sent
+        // with a message, so only the latest eight go. The double checks that
+        // turn 193 reaches the actual Lead prompt and 192 does not.
         let fork = f.rpc(
             "thread_fork",
             json!({"thread":t,"version":200,"at_version":200,"key":"fork","title":"Continuation"}),
         );
         let child = fork["child"].as_i64().unwrap();
-        let seed: String = f
+        let copied: (i64, i64, i64) = f
             .db()
             .query_row(
-                "SELECT json_extract(snapshot,'$.seed') FROM discovery_threads WHERE id=?1",
+                "SELECT count(*),min(version),max(version) FROM discovery_copied WHERE thread=?1",
+                [child],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(copied, (200, -200, -1));
+        assert_eq!(
+            f.rpc("discovery_read", json!({"thread":child}))["context"],
+            json!({"note":null,"from":-8,"dropped":true})
+        );
+        let sent: String = f
+            .db()
+            .query_row(
+                "SELECT json_extract(payload,'$.data') FROM discovery_context WHERE thread=?1",
                 [child],
                 |r| r.get(0),
             )
             .unwrap();
-        let pairs = serde_json::from_str::<Value>(&seed)
-            .unwrap()
+        let pairs = serde_json::from_str::<Value>(&sent).unwrap()["history"]
             .as_array()
             .unwrap()
             .len();
         assert_eq!(pairs, 8);
-        assert!(seed.len() <= 32768);
+        assert!(sent.len() <= 32768);
         let send = json!({"thread":child,"version":0,"text":"verify-branch","key":"continue"});
         assert_eq!(f.rpc("discovery_send", send.clone())["replayed"], false);
         let saved = settled(&f, child);
@@ -1047,7 +1059,7 @@ fn n_long_sessions() {
                 "steps":steps,"projects":2,"threads":threads.len()+1,"samples":SAMPLES,
                 "unicode_hit":nearest_rank(hit),"unicode_miss":nearest_rank(miss),
                 "timeline":nearest_rank(timeline),"history":nearest_rank(history),"replay":nearest_rank(replay),
-                "history_pairs":pairs,"history_bytes":seed.len(),"estimated_tokens":seed.len().div_ceil(4)
+                "history_pairs":pairs,"history_bytes":sent.len(),"estimated_tokens":sent.len().div_ceil(4)
             }),
         );
     }

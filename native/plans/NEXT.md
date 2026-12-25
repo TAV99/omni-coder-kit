@@ -69,7 +69,7 @@ Notes are not preselected here. B1 ties that to a profile, so it ships with U3.
 ## Release rule
 
 - Any change under `native/src` makes the beta build fail until the P16 pins rotate. Merge a Core batch first, then rotate once: audit, rollback drill, soak and desktop check.
-- Every push to `main` that touches `native/` or `apps/macos/` starts the beta workflow, and a passing build is published to testers. The last published beta is `32f2a055` from 2026-12-19. The six builds since then failed, so testers have none of the work after it: the CLI check page, the Subagents pane and Phases A and C. The security review is done and its blocking findings are fixed. The pins rotated to Core `cd5684de` on 2026-12-23, so the next push to `main` can publish a build.
+- Every push to `main` that touches `native/` or `apps/macos/` starts the beta workflow, and a passing build is published to testers. The last published beta is `325fce90` from 2026-12-23. The pins rotated to Core `5493c6b2` on 2026-12-25, so the next push to `main` can publish live chat replies, and chat or team.
 
 ## Measures
 

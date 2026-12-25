@@ -1,0 +1,25 @@
+{
+  "distribution_ready": false,
+  "format_version": 1,
+  "incident": "none",
+  "next_actions": [],
+  "release": {
+    "architecture": "arm64",
+    "core": "0.1.0",
+    "protocol": 1,
+    "schema": 3,
+    "sha256": "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5",
+    "source_revision": "6fb16a0e24fff487d921f225d4876343d9109aa3",
+    "status": "verified_offline"
+  },
+  "service": {
+    "status": "not_requested"
+  },
+  "soak": {
+    "findings": [],
+    "health_p95_ms": 0.682,
+    "minutes": 15,
+    "runs": 315,
+    "status": "passed"
+  }
+}

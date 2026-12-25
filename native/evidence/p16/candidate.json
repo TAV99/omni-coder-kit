@@ -6,7 +6,7 @@
     "notarization",
     "release_approval"
   ],
-  "build_inputs_sha256": "5430688a9245d1640f9a4a193eaff2191d88d9c564606606045c659ff059d95d",
+  "build_inputs_sha256": "55b67a66df4761890fb0c96cfcb65acca7ed2c10dee448998f0d36d2040e5723",
   "cargo": "1.100.1",
   "core": "0.1.0",
   "core_checks": "passed",
@@ -16,15 +16,15 @@
   "node": "24.16.0",
   "notarization": "unverified",
   "p15_tests": 12,
-  "peak_rss_bytes": 12664832,
+  "peak_rss_bytes": 13058048,
   "profile": "release",
   "protocol": 1,
   "remaining_sockets": 0,
   "rustc": "1.100.1",
   "schema": 3,
-  "sha256": "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5",
+  "sha256": "5493c6b278406451350706a88e2b4f8ae8781d1616ddf8ab4ed7c3873ff34b3e",
   "signing": "unverified",
-  "source_revision": "6fb16a0e24fff487d921f225d4876343d9109aa3",
+  "source_revision": "f513d2bb33e1d75297412fa7b155de8ab61b469f",
   "timeouts": 0,
   "typescript": "5.9.3"
 }

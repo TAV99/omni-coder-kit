@@ -10,7 +10,7 @@ Contract in [IPC.md](IPC.md#conversation-options), plan in [K3B](plans/core/K3B-
 
 - **Files:** `store/discovery.rs` (options, adoption of a CLI, Lead of a team), `discovery/conversation.rs` (context, note, reading an old reply), `discovery/reading/settings.rs` (consent), `stream/discovery.rs` (offset preview, partial replies, hidden lines).
 - **Migrations** are additive: `lead` on steps, `open_lead` on threads, `covers` on read settings, and tables for notes, copied exchanges, context and the answer for all projects.
-- **Pins:** rotate the P16 pins once, after this is finished.
+- **Pins:** rotated on 2026-12-25, see below.
 
 - **Hidden credentials:** the [review of hidden lines](SECURITY-REVIEW-2026-12-25.md) found that part of a credential could stay visible and that a very long reply could freeze Core. [SEC2](plans/core/SEC2-hidden-blocks.md) fixes both by hiding whole blocks. Its four known limits are in [SECURITY-PRIVACY](SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent). Other details are in the desktop handoff.
 
@@ -39,14 +39,23 @@ Core owns the CLI checks, the model catalog and validation (owner choice A). See
 - **Tests.** `effort_flags_follow_each_cli`; e2e `cli_catalog.rs`, including `cli_catalog_discovery_lead_keeps_its_effort`; the C double `fixtures/check.h`. E2E tests that save presets now seed catalogs.
 - **Still open (owner approval).** A live read-only check on the owner's Mac (status and model scans, no model turn). P16 qualification of the effort flags on the pinned CLI versions, then a pin rotation; the beta builds Core from pinned source.
 
+## P16 rotation to Core 5493c6b2 · 2026-12-25
+
+The release pins name candidate `f513d2bb` and prior `6fb16a0e` (Core `cd5684de`, the Core in the beta of 2026-12-23). The candidate is Core `5493c6b2`, the release build of `ef346ee9`: K3a, K3b and SEC2.
+
+- **Results.** Three clean audits, release check (12/12 P15), rollback drill from `cd5684de`, 15-minute soak, diagnostics, desktop flows and a local `beta.sh build --core-from-source` passed. See [P16](P16.md).
+- **Audit runner fixed.** It waits for a worker that stays alive, so a short CLI call no longer stops the audit. Its digest changed. The release verifier now reads the runner at each pin, so a later fix does not invalidate the prior's reports.
+- **Desktop fixture.** On a Core before K3a, only the Codex double of the P15 build answers chat turns. The newer chat double is refused there.
+- **Still open.** Live requalification of runs on `5493c6b2` and live MCP acceptance (both need approval), review findings 8 to 13, signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
+
 ## P16 rotation to Core cd5684de · 2026-12-23
 
-The release pins now name candidate `6fb16a0e` and prior `eca429c` (Core `22d4effe`, the Core in the released beta). The candidate is Core `cd5684de`, the release build of `08f1052e`: Phase A delivery, the Phase C MCP gateway, D2, B1a, K1 and the security review fixes. The beta workflow refuses to build while `native/src` differs from the pinned revision.
+These pins named candidate `6fb16a0e` and prior `eca429c` (Core `22d4effe`, the Core in the beta released before it). The candidate is Core `cd5684de`, the release build of `08f1052e`: Phase A delivery, the Phase C MCP gateway, D2, B1a, K1 and the security review fixes. The beta workflow refuses to build while `native/src` differs from the pinned revision.
 
 - **Earlier attempt.** A rotation to `e67b7558` was prepared on 2026-12-20 and never committed, because the security review changed Core. Its reports are kept in `evidence/p16/e67b7558/` and `scripts/core-reliability/candidate-e67b7558/`.
 - **Two commits.** The verifier reads the audit files at the pinned revision. The audit record is therefore committed first (`6fb16a0e`), and the pins second.
 - **Results.** Release check (12/12 P15), rollback drill from `22d4effe`, 15-minute soak, diagnostics, desktop flows and a local `beta.sh build --core-from-source` passed. See [P16](P16.md).
-- **Audit runner.** Two of five attempts stopped with `sleeping worker not observed`. The runner can catch a CLI call of 2 to 3 ms that Core makes before the worker. It needs a fix, which changes its digest and so must come with the next rotation.
+- **Audit runner.** Two of five attempts stopped with `sleeping worker not observed`. The runner can catch a CLI call of 2 to 3 ms that Core makes before the worker. Fixed with the next rotation.
 - **Rebuilding the prior.** The binary hash depends on the build folder. `22d4effe` came back byte for byte from `c5228037` at its original path, `worker-i4-integration` in the Codex worktrees.
 - **Still open.** Live requalification on `cd5684de` and live MCP acceptance (both need approval), review findings 8 to 13, signing, notarization, release approval, and the deferred keyboard and VoiceOver checks.
 

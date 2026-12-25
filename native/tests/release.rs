@@ -78,7 +78,7 @@ fn p16_release_manifest() {
     ))
     .unwrap();
     let prior: Value = serde_json::from_str(include_str!(
-        "../../scripts/core-reliability/candidate-22d4effe/candidate-1.json"
+        "../../scripts/core-reliability/candidate-cd5684de/candidate-1.json"
     ))
     .unwrap();
     assert_eq!(current["sha256"], candidate["sha256"]);
@@ -121,7 +121,7 @@ fn p16_release_stage() {
     assert_eq!(report["architecture"], "arm64");
     assert_eq!(
         report["sha256"],
-        "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5"
+        "5493c6b278406451350706a88e2b4f8ae8781d1616ddf8ab4ed7c3873ff34b3e"
     );
 }
 

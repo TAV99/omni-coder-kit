@@ -21,8 +21,8 @@ EVIDENCE = r.ROOT / "evidence/p16"
 # Reviewed release and restore reports for the pinned pair. Rotate together with
 # the release pins; earlier reports are kept in subfolders of evidence/p16.
 PINS = {
-    "candidate": "b12b864e22746e0d68842f7f79a8125f44833e45a9c928f334dcc1cfe15b6200",
-    "restore": "d9cd095b901d021d67ef6c8d5d00dd5938011b8ed3ba63e799e59774dcfba25a",
+    "candidate": "440305f19a8e360dbb46b67c801f05c0918ad54dbc52cc1faf0bb840816ef3f6",
+    "restore": "0c8dd236067f35137be3407d9adf69fa46b6140c05ad8507cdf49e37088d1a1d",
 }
 LIMIT = 65536
 INVALID = {"status": "invalid_evidence"}

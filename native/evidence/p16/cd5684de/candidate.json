@@ -1,0 +1,30 @@
+{
+  "architecture": "arm64",
+  "blockers": [
+    "desktop_checks",
+    "signing",
+    "notarization",
+    "release_approval"
+  ],
+  "build_inputs_sha256": "5430688a9245d1640f9a4a193eaff2191d88d9c564606606045c659ff059d95d",
+  "cargo": "1.100.1",
+  "core": "0.1.0",
+  "core_checks": "passed",
+  "desktop_checks": "missing",
+  "distribution_ready": false,
+  "leaked_children": 0,
+  "node": "24.16.0",
+  "notarization": "unverified",
+  "p15_tests": 12,
+  "peak_rss_bytes": 12664832,
+  "profile": "release",
+  "protocol": 1,
+  "remaining_sockets": 0,
+  "rustc": "1.100.1",
+  "schema": 3,
+  "sha256": "cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5",
+  "signing": "unverified",
+  "source_revision": "6fb16a0e24fff487d921f225d4876343d9109aa3",
+  "timeouts": 0,
+  "typescript": "5.9.3"
+}
