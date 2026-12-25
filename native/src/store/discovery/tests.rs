@@ -72,7 +72,15 @@ fn k3b_partial_reply_every_byte_and_strict_envelopes() {
     }
 }
 #[test]
-fn k3b_mask_only_same_line_assignment() {
+fn sec2_mask_assignment_blocks() {
+    let out = turn()
+        .parse(
+            &mut thread(),
+            &json!({"reply":"password=\nhunter2"}).to_string(),
+        )
+        .unwrap();
+    assert_eq!(out["masked"], 1);
+    assert!(!out.to_string().contains("hunter2"));
     for line in [
         "password=hunter2",
         "api_key=synthetic",
@@ -84,14 +92,10 @@ fn k3b_mask_only_same_line_assignment() {
                 &json!({"reply":format!("Before\n{line}\nThen run it.")}).to_string(),
             )
             .unwrap();
-        assert_eq!(
-            out["reply"],
-            "Before\n[Omni: line hidden, possible credential]\nThen run it."
-        );
+        assert_eq!(out["reply"], "[Omni: block hidden, possible credential]");
         assert_eq!(out["masked"], 1);
     }
     for line in [
-        "password=\nhunter2",
         "Authorization: Bearer synthetic",
         "api_key=ghp_abc12345678901234567890123456789012345",
     ] {
@@ -476,10 +480,7 @@ fn k3b_review_code_assignment_masking() {
         "- db_password: hunter2",
     ] {
         let out = crate::stream::screen_reply(&format!("Before\n{line}\nThen run it.")).unwrap();
-        assert_eq!(
-            out.0, "Before\n[Omni: line hidden, possible credential]\nThen run it.",
-            "{line}"
-        );
+        assert_eq!(out.0, "[Omni: block hidden, possible credential]", "{line}");
         assert_eq!(out.1, 1);
     }
     for line in [
@@ -489,6 +490,13 @@ fn k3b_review_code_assignment_masking() {
         "password=abc\\",
         "password=\"\"\"abc",
         "password=(",
+    ] {
+        let (out, masked) = crate::stream::screen_reply(line).unwrap();
+        assert_eq!(masked, 1);
+        assert_eq!(out, "[Omni: block hidden, possible credential]");
+        assert!(!out.contains("secret") && !out.contains("abc") && !out.contains("unterminated"));
+    }
+    for line in [
         "password=ghp_abc12345678901234567890123456789012345",
         "password=abc Authorization: Bearer xyz",
         "password=abc -----BEGIN PRIVATE KEY-----",

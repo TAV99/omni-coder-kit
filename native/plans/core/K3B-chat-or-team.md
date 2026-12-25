@@ -1,6 +1,6 @@
 # K3b · Chat or team, and any CLI, in one conversation
 
-- **Status:** approved by the owner on 2026-12-23. Step 2 of [K3](K3-live-direct-chat.md). It merges the design of the same day with the owner's study of long answers. Built and tested on 2026-12-25; the rule for hidden lines still needs its security review before a release.
+- **Status:** approved by the owner on 2026-12-23. Step 2 of [K3](K3-live-direct-chat.md). It merges the design of the same day with the owner's study of long answers. Built and tested on 2026-12-25; the [review of hidden lines](../../SECURITY-REVIEW-2026-12-25.md) led to [SEC2](SEC2-hidden-blocks.md), which replaces the single hidden line with a hidden block.
 - **Goal:** ask one CLI directly, hand work to a team and change the CLI, all in the same conversation, with one question about reading files per project. A valid answer is never lost because it is long.
 - **Who:** Codex writes Core (`native/src`, tests, docs). Claude writes the desktop, reviews and tests. No new dependency.
 - **Base:** the commit that contains K3a. Core and desktop can be built at the same time against the contract below.
@@ -193,3 +193,28 @@ bash native/test-swift-contract.sh --require-i4b "$PWD/apps/macos/OmniKit"
 ```
 
 Run the Rust suites one after another: their timing tests fail when several run at once. Update `IPC.md`, `LEAD-DISCOVERY.md`, `LEAD-CONTINUITY.md` and `SECURITY-PRIVACY.md`. Core changes, so the P16 pins rotate before the next beta. Do not commit or push without the owner's word.
+
+## Trial with real CLIs · 2026-12-25
+
+The owner approved at most 12 calls on a throwaway project. 11 were made, with Claude Code 2.1.355, Codex 0.171.0 and AGY 1.6.4 at their default models, straight against Core. All ten turns ended `done`.
+
+| Checked | Result |
+| --- | --- |
+| Claude, Claude, Codex, AGY, Claude in one conversation | Each one knew the earlier decisions |
+| Long reply | 16.8 KB from Claude kept whole. The next turn asked for a note. |
+| Note, written by Codex | 4 of 4 decisions right, and the guide marked as not confirmed. The one after it needed no new note. |
+| Detail from the middle of the long reply | AGY read the old reply again by itself, two calls, and gave the three right numbers |
+| Hidden blocks, Claude and Codex | The settings and the command that repeated the value were hidden, live and in the database. Text and code around them stayed. |
+| Ordinary login code, Express and React | Nothing hidden |
+| Hand-over written by AGY and by Claude | Both valid on the first try. No team was started. |
+
+| Turn | Whole turn | First text |
+| --- | --- | --- |
+| Claude, short | 5 to 14 s | 3 to 8 s |
+| Claude, 16.8 KB | 68 s | 10 s |
+| Codex | 12 and 84 s | 1 s before the end |
+| AGY, with one re-read | 44 s | 41 s |
+
+**Seen:** Codex showed neither text nor a reasoning summary for 83 s in one turn. Core gets nothing from it until the reply is whole.
+
+**Not tried:** the desktop app with real CLIs, a team run from a hand-over, a reply cut in the middle, project reading, and more than five turns in one conversation.

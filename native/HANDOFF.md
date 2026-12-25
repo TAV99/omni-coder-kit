@@ -12,7 +12,7 @@ Contract in [IPC.md](IPC.md#conversation-options), plan in [K3B](plans/core/K3B-
 - **Migrations** are additive: `lead` on steps, `open_lead` on threads, `covers` on read settings, and tables for notes, copied exchanges, context and the answer for all projects.
 - **Pins:** rotate the P16 pins once, after this is finished.
 
-- **Open:** the rule for hidden lines needs its own security review before a release. Details are in the desktop handoff.
+- **Hidden credentials:** the [review of hidden lines](SECURITY-REVIEW-2026-12-25.md) found that part of a credential could stay visible and that a very long reply could freeze Core. [SEC2](plans/core/SEC2-hidden-blocks.md) fixes both by hiding whole blocks. Its four known limits are in [SECURITY-PRIVACY](SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent). Other details are in the desktop handoff.
 
 ## Live replies in discovery chat, K3a · 2026-12-23
 

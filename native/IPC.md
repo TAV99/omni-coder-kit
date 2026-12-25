@@ -1130,9 +1130,9 @@ K3b. Negotiate `health.conversation_capabilities`. Every field below is optional
 
 ### Replies
 
-- A chat reply is kept up to 131072 UTF-8 bytes. `cut:true` marks a longer one, cut at a character. `partial:true` marks a reply recovered from a broken JSON envelope. `masked` counts hidden lines. Each is absent otherwise.
+- A chat reply is kept up to 131072 UTF-8 bytes. `cut:true` marks a longer one, cut at a character. `partial:true` marks a reply recovered from a broken JSON envelope. `masked` counts hidden blocks. Each is absent otherwise.
 - In direct mode, text that is not JSON is the whole reply. One fenced JSON object is read as that object. Read requests, designs and team choices stay strict.
-- A line whose refusal comes only from an assignment such as `password=…` becomes `[Omni: line hidden, possible credential]`. Anything else that looks like a credential fails the turn with `credential_refused`. See [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent).
+- A line whose refusal comes only from an assignment such as `password=…` hides its whole block (a code fence or blank-separated lines, kept together across open brackets). Each hidden block becomes `[Omni: block hidden, possible credential]`. Other blocks containing an exact collected value of at least six characters are hidden too. Outside fences, hiding also propagates after blank lines through blocks whose first line is indented; fences neither start nor continue this chain. More than 64 distinct values refuses the reply. All lines and the final result are screened; other credentials fail the turn with `credential_refused`. Live preview stops at the first refused line and is settled by the final frame. See [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent).
 - `v1.discovery_read` stops a page at 2 MiB of encoded entries, with at least one entry, and sets `next_before`.
 - `v1.discovery_preview` accepts `from`, `generation` and `epoch`. The reply adds `from`, `total` and `epoch`, with at most 16 KiB of `text` from that byte. Text only grows within an epoch. Another generation or epoch, or an offset inside a character or past the end, is answered from 0. Without `from` the reply is as in K3a.
 

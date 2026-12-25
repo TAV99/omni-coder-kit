@@ -136,7 +136,10 @@ fn k3a_late_credential_completion_never_releases_candidate_values() {
         // K3b: a complete one-line assignment is hidden. Anything else still ends the reply.
         if candidate.starts_with("apiKey") {
             assert_eq!(p.view()["state"], "complete");
-            assert_eq!(p.view()["text"], "[Omni: line hidden, possible credential]");
+            assert_eq!(
+                p.view()["text"],
+                "[Omni: block hidden, possible credential]"
+            );
         } else {
             assert_eq!(p.view()["state"], "unavailable");
         }

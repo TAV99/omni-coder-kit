@@ -162,11 +162,18 @@ validation. Existing provider sandbox rules and context screening are unchanged.
 
 **Replies.** Chat replies keep up to 128 KiB, screened before they are cut. Messages, questions, designs, notes and team choices keep `check_text` and their limits.
 
-**Hidden lines.** One exception to refusing a whole reply: a line that `check_text` refuses only because it assigns a password, API key, client secret or access token is replaced by `[Omni: line hidden, possible credential]`.
-- **The line itself** must pass `check_text` once the key's name is taken out, and its value must end there. Heredocs, open quotes or comments, trailing operators and unfinished expressions refuse the reply. A token, bearer header, private key, AWS key or URL password on it still refuses the reply too.
-- **The next line** must clearly stand alone: a new setting that is not indented deeper, a code fence, a call that does not join text, or prose of at least two words. Blank lines, comments and closing brackets decide nothing, so Core looks past them. The end of the reply is fine. Anything else, including doubtful tabs, folded YAML text and prefixed strings, refuses the whole reply with `credential_refused`. Correct code can be refused this way.
-- **Live and saved text** use the same rule. Live text is held from that line on until the final frame has been checked. The result must pass `check_text` as a whole, and a refused reply is never saved, logged or shown.
-- This shows more than before, so it needs its own security review before a release.
+**Hidden blocks (SEC2).** A line refused only for a password, API key, client secret or access token assignment hides its whole block. The narrow test removes assignment key names and requires the line to pass `check_text`. Every other refused line still refuses the reply, including tokens, bearer headers, private keys, AWS keys and URL passwords inside a hidden block.
+
+- A block is a whole backtick or tilde code fence (through the end if unclosed), or a run of lines up to a blank line. Outside fences, open brackets keep a block open across blank lines; unmatched closing brackets do nothing. An opening backtick run with more backticks later on the line is not a fence.
+- Values after the triggering keys' `=` or `:` are collected whole without a trailing `;` or `,`, as the inside of the quoted text they start with (a backslash escapes the next character), and split at whitespace, quotes and `, ; ( ) [ ] { } < > = :`. Values of at least six characters hide every other block containing an exact match. Outside fences, a block after blank lines that starts with indentation is also hidden if the preceding block is hidden, including by a repeated value; this continues down the chain. Fences neither start nor continue a chain. More than 64 distinct values refuses the reply, bounding the search to linear time.
+- Each hidden block becomes `[Omni: block hidden, possible credential]`; `masked` counts blocks. The result must pass `check_text` as a whole. Live and saved replies use this same function. Live preview stops at the first refused line and the final frame settles the result. Refused replies are never saved or logged.
+
+Known limits of SEC2:
+
+- Hidden values shorter than six characters are not searched for in other blocks.
+- A different secret in another block stays visible when `check_text` does not recognize its name.
+- Outside a fence, a value continuing after a blank line stays visible when no bracket is open and the next line is not indented.
+- Lines preceding the credential may appear during live preview. They are removed at the end and never saved.
 
 **Notes.** Notes are plain text in the private database (`discovery_notes`, the `discovery_context` cache and human `thread_note` journal inputs). Core ignores a CLI's note unless that turn requested one; an unasked note cannot replace a person's edit. A requested note is accepted only from a complete strict envelope and must pass its own size and credential checks. It is data, never an instruction, a grant or an approval. It goes only to the conversation's CLI in chat and drafting turns. The timeline, search, runs, workers, logs and diagnostic exports never contain it, and the live preview does not show it.
 

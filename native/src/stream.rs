@@ -170,3 +170,7 @@ mod discovery_tests;
 #[cfg(test)]
 #[path = "stream/masking_review_tests.rs"]
 mod masking_review_tests;
+
+#[cfg(test)]
+#[path = "stream/masking_block_tests.rs"]
+mod masking_block_tests;

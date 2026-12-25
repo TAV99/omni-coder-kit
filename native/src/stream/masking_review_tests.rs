@@ -22,7 +22,7 @@ fn suffix_cases() -> [&'static str; 4] {
 }
 
 #[test]
-fn k3b_review_adversarial_continuations_at_every_live_byte() {
+fn sec2_review_continuations_are_hidden_at_every_live_byte() {
     let secret = "REVIEW_PRIVATE_VALUE_5719";
     let mut cases = Vec::new();
     for operator in [
@@ -60,7 +60,9 @@ fn k3b_review_adversarial_continuations_at_every_live_byte() {
     }
     cases.extend(suffix_cases().into_iter().map(str::to_owned));
     for text in cases {
-        assert!(discovery::screen_reply(&text).is_err(), "{text}");
+        let (out, masked) = discovery::screen_reply(&text).unwrap();
+        assert_eq!(masked, if text.contains("\r\n \t\r\n") { 2 } else { 1 });
+        assert!(!out.contains(secret));
         crate::store::discovery::tests::assert_credential_storage(&text, secret);
         let raw = json!({"reply":text}).to_string();
         for cut in 0..=raw.len() {
@@ -74,7 +76,7 @@ fn k3b_review_adversarial_continuations_at_every_live_byte() {
             p.push(g, &delta(&raw[cut..]));
             assert!(!p.view().to_string().contains(secret), "{text}, cut {cut}");
             p.push(g, &final_frame(&raw));
-            assert_eq!(p.view()["state"], "unavailable", "{text}, cut {cut}");
+            assert_eq!(p.view()["text"], out, "{text}, cut {cut}");
         }
         // Transport chunks may also split UTF-8 and JSON escapes at any byte.
         let wire = delta(&raw);
@@ -85,13 +87,13 @@ fn k3b_review_adversarial_continuations_at_every_live_byte() {
             p.push(g, &wire[cut..]);
             assert!(!p.view().to_string().contains(secret));
             p.push(g, &final_frame(&raw));
-            assert_eq!(p.view()["state"], "unavailable");
+            assert_eq!(p.view()["text"], out);
         }
     }
 }
 
 #[test]
-fn k3b_review_mask_waits_for_next_nonempty_line_or_final_frame() {
+fn sec2_review_mask_waits_for_final_frame() {
     for after in [
         "\"name\": \"b\"",
         "return login(password);",
@@ -116,7 +118,7 @@ fn k3b_review_mask_waits_for_next_nonempty_line_or_final_frame() {
             p.push(g, &final_frame(&raw));
             assert_eq!(
                 p.view()["text"],
-                format!("[Omni: line hidden, possible credential]\n\n{after}")
+                format!("[Omni: block hidden, possible credential]\n\n{after}")
             );
         }
     }
@@ -135,13 +137,18 @@ fn k3b_review_mask_waits_for_next_nonempty_line_or_final_frame() {
     p.push(g, &delta(raw));
     assert_eq!(p.view()["text"], "");
     p.push(g, &final_frame(raw));
-    assert_eq!(p.view()["text"], "[Omni: line hidden, possible credential]");
+    assert_eq!(
+        p.view()["text"],
+        "[Omni: block hidden, possible credential]"
+    );
 }
 
 #[test]
-fn k3b_review_literal_suffixes_and_keyword_commas() {
+fn sec2_review_literal_suffixes_and_keyword_commas_hide_the_block() {
     for text in suffix_cases() {
-        assert!(discovery::screen_reply(text).is_err(), "{text}");
+        let (out, masked) = discovery::screen_reply(text).unwrap();
+        assert_eq!(masked, 1);
+        assert!(!out.contains("REVIEW_PRIVATE_VALUE_5719"));
     }
 }
 
@@ -149,7 +156,7 @@ fn assert_live_decision(text: &str, expected: Option<&str>) {
     let hidden = |preview: &DiscoveryPreview| {
         let view = preview.view().to_string();
         assert!(!view.contains("hunter47"));
-        if expected.is_none() {
+        if expected.is_none() || text.contains("REVIEW_PRIVATE_5719") {
             assert!(!view.contains("REVIEW_PRIVATE"));
         }
     };
@@ -188,11 +195,10 @@ fn assert_live_decision(text: &str, expected: Option<&str>) {
     }
 }
 
-// Naming the ways a value can continue always misses some. The next line has to show that it stands on its own.
+// Continuation syntax does not affect the block boundary.
 #[test]
-fn k3b_a_value_is_hidden_only_before_a_line_that_stands_alone() {
+fn sec2_continuations_in_the_same_block_are_hidden() {
     const S: &str = "REVIEW_PRIVATE_5719";
-    let mut shown = Vec::new();
     for text in [
         format!("password = \"abc4711\"\n  + \"{S}\""),
         format!("password = \"abc4711\"\n+ \"{S}\""),
@@ -256,17 +262,15 @@ fn k3b_a_value_is_hidden_only_before_a_line_that_stands_alone() {
             println!("BASE-OK {text:?}");
             continue;
         }
-        if super::discovery::screen_reply(&text).is_ok() {
-            shown.push(text);
-        } else {
-            assert_live_decision(&text, None);
-        }
+        let (out, masked) = discovery::screen_reply(&text).unwrap();
+        assert_eq!(masked, if text.contains("\n\n") { 2 } else { 1 }, "{text}");
+        assert!(!out.contains(S), "{text}");
+        assert_live_decision(&text, Some(&out));
     }
-    assert!(shown.is_empty(), "{shown:#?}");
 }
 
 #[test]
-fn k3b_settings_lists_stay_readable_around_a_hidden_value() {
+fn sec2_settings_blocks_hide_the_value() {
     let mut refused = Vec::new();
     for text in [
         "Tạo tệp .env:\n```\nDB_HOST=localhost\nDB_PASSWORD=hunter4711\nDB_PORT=5432\n```\nSau đó khởi động lại máy chủ.",
@@ -323,9 +327,8 @@ fn k3b_settings_lists_stay_readable_around_a_hidden_value() {
 }
 
 #[test]
-fn k3b_standalone_keeps_the_existing_credential_threshold() {
-    // This short value passes the unchanged screen; hiding the preceding
-    // refused line must not silently broaden which settings are credentials.
+fn sec2_hides_adjacent_settings_below_the_credential_threshold() {
+    // The screen threshold is unchanged, but the adjacent setting shares the hidden block.
     let setting = "API_SECRET_KEY=hunter4712";
     assert!(crate::context::check_text(setting).is_ok());
     assert!(crate::context::check_text("API_SECRET_KEY=hunter4712Value4712").is_err());
@@ -334,6 +337,7 @@ fn k3b_standalone_keeps_the_existing_credential_threshold() {
     ))
     .unwrap();
     assert_eq!(masked, 1);
-    assert!(out.contains(setting));
+    assert!(!out.contains(setting));
+    assert!(!out.contains("hunter4712"));
     assert!(!out.contains("DB_PASSWORD=hunter4711"));
 }

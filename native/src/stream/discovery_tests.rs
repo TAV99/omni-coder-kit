@@ -177,7 +177,10 @@ fn k3a_02_split_credentials_raw_and_json_escaped_never_visible() {
                     json!({"reply":format!("{}{}", "safe ".repeat(30), secret)}).to_string();
                 p.push(g, final_frame("claude", &complete).as_bytes());
                 assert_eq!(p.view()["state"], "complete");
-                assert_eq!(p.view()["text"], "[Omni: line hidden, possible credential]");
+                assert_eq!(
+                    p.view()["text"],
+                    "[Omni: block hidden, possible credential]"
+                );
             } else {
                 assert_eq!(p.view()["thinking"], "");
             }
@@ -500,7 +503,7 @@ fn k3a_02_all_context_credential_forms_hold_secret_values_until_screened() {
                 count > 0,
                 "a refused credential may only become masked: {name}"
             );
-            assert!(screened.contains("[Omni: line hidden, possible credential]"));
+            assert!(screened.contains("[Omni: block hidden, possible credential]"));
             assert!(!screened.contains(&secret), "{name}");
             crate::context::check_text(&screened).unwrap();
         }
@@ -679,7 +682,7 @@ fn k3b_review_code_masking_live_every_byte_and_note_never_visible() {
 }
 
 #[test]
-fn k3b_a_value_that_continues_on_the_next_line_is_refused() {
+fn sec2_a_value_that_continues_in_the_same_block_is_hidden() {
     let value = ["hunter2", "hunter2"].concat();
     for open in [
         "password=<<EOF\n{}\nEOF",
@@ -697,9 +700,11 @@ fn k3b_a_value_that_continues_on_the_next_line_is_refused() {
     ] {
         let text = open.replace("{}", &value);
         assert!(crate::context::check_text(&text).is_err(), "{open}");
-        assert!(super::discovery::screen_reply(&text).is_err(), "{open}");
+        let (kept, masked) = super::discovery::screen_reply(&text).unwrap();
+        assert_eq!(masked, if open.contains("\n\n") { 2 } else { 1 });
+        assert!(!kept.contains(&value), "{open}");
     }
-    // Ordinary code around a hidden line stays readable.
+    // Adjacent code shares the hidden block; blank-separated prose remains.
     for text in [
         "{\n  \"password\": \"x\",\n  \"name\": \"b\"\n}",
         "const password = req.body.password;\nreturn login(password);",
@@ -710,6 +715,76 @@ fn k3b_a_value_that_continues_on_the_next_line_is_refused() {
     ] {
         let (kept, masked) = super::discovery::screen_reply(text).expect(text);
         assert_eq!(masked, 1, "{text}");
-        assert_eq!(kept.lines().count(), text.lines().count());
+        assert_eq!(
+            kept,
+            if text.contains("\n\n") {
+                "[Omni: block hidden, possible credential]\n\nThen run it."
+            } else {
+                "[Omni: block hidden, possible credential]"
+            }
+        );
+    }
+}
+
+#[test]
+fn sec2_value_limit_and_brackets_around_fences() {
+    let text = (0..64)
+        .map(|n| format!("password=unique{n:02}\n\n"))
+        .collect::<String>();
+    let (out, count) = super::discovery::screen_reply(&text).unwrap();
+    assert_eq!(count, 64);
+    assert!(!out.contains("unique"));
+    assert!(super::discovery::screen_reply(&format!("{text}password=unique64")).is_err());
+
+    let (out, count) = super::discovery::screen_reply(
+        "[\npassword=hidden123\n```\ninside\n```\n\ncontinued-secret\n]\n\nAfter.",
+    )
+    .unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(out, "[Omni: block hidden, possible credential]\n\nAfter.");
+    assert!(!out.contains("hidden123") && !out.contains("continued-secret"));
+}
+
+#[test]
+fn sec2_mismatched_closing_bracket_does_not_release_a_block() {
+    let (out, count) =
+        super::discovery::screen_reply("password=[\n)\n\ncontinued-secret\n]\n\nAfter.").unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(out, "[Omni: block hidden, possible credential]\n\nAfter.");
+    assert!(!out.contains("continued-secret"));
+}
+
+#[test]
+fn sec2_indented_chains_start_from_repeats_and_stop_at_fences() {
+    const MARK: &str = "[Omni: block hidden, possible credential]";
+    for (text, expected, count) in [
+        (
+            "password=hunter4711\n\nUse hunter4711 now.\n\n  continued-secret\n\n\tcontinued-again\n\nFine.",
+            format!("{MARK}\n\n{MARK}\n\n{MARK}\n\n{MARK}\n\nFine."),
+            4,
+        ),
+        (
+            "```\npassword=hunter4711\n```\n\n  visible",
+            format!("{MARK}\n\n  visible"),
+            1,
+        ),
+        (
+            "password=hunter4711\n\n  ```\nvisible\n  ```\n\n  also visible",
+            format!("{MARK}\n\n  ```\nvisible\n  ```\n\n  also visible"),
+            1,
+        ),
+        (
+            "password=hunter4711\n\n```\nUse hunter4711 now.\n```\n\n  visible",
+            format!("{MARK}\n\n{MARK}\n\n  visible"),
+            2,
+        ),
+    ] {
+        let (out, masked) = super::discovery::screen_reply(text).unwrap();
+        assert_eq!((out.as_str(), masked), (expected.as_str(), count), "{text}");
+        assert!(
+            !out.contains("hunter4711")
+                && !out.contains("continued-secret")
+                && !out.contains("continued-again")
+        );
     }
 }

@@ -327,7 +327,7 @@ impl DiscoveryPreview {
                         .all
                         .lines()
                         .find(|line| crate::context::check_text(line).is_err());
-                    let narrow = line.is_some_and(|line| mask_line(line, false, &[]).is_ok());
+                    let narrow = line.is_some_and(|line| mask_line(line).is_ok());
                     if narrow {
                         self.blocked = true;
                     } else {
@@ -632,316 +632,15 @@ pub(crate) fn partial_reply(raw: &str) -> anyhow::Result<String> {
     Ok(text)
 }
 
-// Conservative expression checks, not a source-language parser. Ambiguous
-// continuation syntax is refused instead of attempting to redact its value.
-fn unfinished_word(word: &str) -> bool {
-    matches!(
-        word.to_ascii_lowercase().as_str(),
-        "or" | "and" | "not" | "await" | "return" | "else" | "if" | "in" | "new"
-    )
-}
-fn keyword(word: &str) -> bool {
-    unfinished_word(word)
-        || matches!(
-            word.to_ascii_lowercase().as_str(),
-            "let"
-                | "const"
-                | "var"
-                | "export"
-                | "for"
-                | "while"
-                | "loop"
-                | "match"
-                | "case"
-                | "break"
-                | "continue"
-                | "fn"
-                | "def"
-                | "class"
-                | "import"
-                | "from"
-                | "async"
-                | "try"
-                | "catch"
-                | "finally"
-                | "throw"
-                | "raise"
-                | "pass"
-                | "do"
-                | "then"
-                | "end"
-                | "fi"
-                | "done"
-        )
-}
-fn quoted_end(text: &str) -> Option<usize> {
-    let q = text
-        .chars()
-        .next()
-        .filter(|c| matches!(c, '\'' | '"' | '`'))?;
-    let mut escape = false;
-    for (i, c) in text.char_indices().skip(1) {
-        if escape {
-            escape = false;
-        } else if c == '\\' {
-            escape = true;
-        } else if c == q {
-            return Some(i + c.len_utf8());
-        }
-    }
-    None
-}
-fn complete_literal(text: &str) -> bool {
-    if matches!(text.chars().next(), Some('\'' | '"' | '`')) {
-        return quoted_end(text) == Some(text.len());
-    }
-    !text.is_empty()
-        && !keyword(text)
-        && (text
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
-            || text.parse::<f64>().is_ok())
-}
-// Positive lookahead grammar shared by final validation and live holdback.
-// This is deliberately not a source-language parser: unknown forms refuse.
-fn stands_alone(masked: &str, following: &[&str], block: bool) -> bool {
-    let whitespace = |s: &str| s.len() - s.trim_start_matches([' ', '\t']).len();
-    let no_deeper = |next: &str, base: &str| {
-        if base.starts_with(next) {
-            return true;
-        }
-        if next.starts_with(base) {
-            return false;
-        }
-        // Divergent mixed-tab prefixes have no trustworthy column ordering.
-        !next.contains('\t') && (base.contains('\t') || next.len() <= base.len())
-    };
-    let prefix = &masked[..whitespace(masked)];
-    let masked_body = &masked[prefix.len()..];
-    let key_prefix = if let Some(item) = masked_body.strip_prefix("- ") {
-        format!("{prefix}  {}", &item[..whitespace(item)])
-    } else {
-        prefix.to_owned()
-    };
-    let name =
-        |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "_.-".contains(c));
-    let call_name = |s: &str| {
-        s.split('.').all(|part| {
-            part.chars()
-                .next()
-                .is_some_and(|c| c.is_alphabetic() || c == '_')
-                && part.chars().all(|c| c.is_alphanumeric() || c == '_')
-        })
-    };
-    let joining_call = |s: &str| {
-        matches!(
-            s.rsplit('.')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str(),
-            "concat" | "join" | "format" | "append"
-        )
-    };
-    for raw in following {
-        let body = raw.trim();
-        if body.is_empty() {
-            continue;
-        }
-        let leading = &raw[..whitespace(raw)];
-        if raw[leading.len()..]
-            .chars()
-            .next()
-            .is_some_and(char::is_whitespace)
-        {
-            return false;
-        }
-        let fence = raw.trim_start_matches(' ');
-        if fence.starts_with('`') && fence.bytes().take_while(|b| *b == b'`').count() >= 3
-            || fence.starts_with('~') && fence.bytes().take_while(|b| *b == b'~').count() >= 3
-        {
-            return true;
-        }
-        if body.contains([')', ']', '}'])
-            && body
-                .chars()
-                .all(|c| c.is_whitespace() || ")]} ,;".contains(c))
-        {
-            continue;
-        }
-        if body.starts_with('#') || body.starts_with("//") {
-            // Swift raw strings and PHP attributes are not decisive comments.
-            if body.starts_with('#')
-                && body
-                    .trim_start_matches('#')
-                    .starts_with(['\'', '"', '`', '['])
-            {
-                return false;
-            }
-            if !block && !no_deeper(leading, &key_prefix) {
-                return false;
-            }
-            continue;
-        }
-        if block
-            && matches!(
-                body.strip_suffix(';')
-                    .unwrap_or(body)
-                    .to_ascii_lowercase()
-                    .as_str(),
-                "return" | "break" | "continue" | "pass"
-            )
-        {
-            return true;
-        }
-        // A dash belongs to the indentation of a setting's key, not its value.
-        let (setting, setting_prefix) = if let Some(item) = body.strip_prefix("- ") {
-            (
-                item.trim_start_matches([' ', '\t']),
-                format!("{leading}  {}", &item[..whitespace(item)]),
-            )
-        } else {
-            (body, leading.to_owned())
-        };
-        let mut setting = setting;
-        for introducer in ["export ", "set ", "const ", "let ", "var "] {
-            if let Some(rest) = setting.strip_prefix(introducer) {
-                setting = rest.trim_start_matches([' ', '\t']);
-                break;
-            }
-        }
-        let key_end = if setting.starts_with(['\'', '"', '`']) {
-            quoted_end(setting).filter(|&end| name(&setting[1..end - 1]))
-        } else {
-            let end = setting
-                .find(|c: char| !c.is_alphanumeric() && !"_.-".contains(c))
-                .unwrap_or(setting.len());
-            (end > 0).then_some(end)
-        };
-        if let Some(end) = key_end {
-            let sign = setting[end..].trim_start_matches([' ', '\t']);
-            if let Some(value) = sign.strip_prefix('=') {
-                return (block || no_deeper(&setting_prefix, &key_prefix))
-                    && !value.trim().is_empty()
-                    && !value.trim_start().starts_with(['=', '>']);
-            }
-            if let Some(value) = sign.strip_prefix(':') {
-                if value.starts_with(':') {
-                    return false;
-                }
-                if let Some(value) = value.strip_prefix('=')
-                    && (value.trim().is_empty() || value.trim_start().starts_with(['=', '>']))
-                {
-                    return false;
-                }
-                return block || no_deeper(&setting_prefix, &key_prefix);
-            }
-        }
-        // In a YAML list item, child prose/calls can be a folded scalar.
-        // Only a new setting may use the extra columns occupied by the dash.
-        if !block && !no_deeper(leading, prefix) {
-            return false;
-        }
-        if let Some(open) = body.find('(') {
-            let callee = &body[..open];
-            if call_name(callee.trim_end()) && joining_call(callee.trim_end()) {
-                return false;
-            }
-            if call_name(callee) {
-                return true;
-            }
-        }
-        let mut prose = body;
-        if let Some(item) = prose
-            .strip_prefix("- ")
-            .or_else(|| prose.strip_prefix("* "))
-            .or_else(|| prose.strip_prefix("+ "))
-        {
-            prose = item.trim_start_matches([' ', '\t']);
-        } else {
-            let digits = prose.bytes().take_while(u8::is_ascii_digit).count();
-            if digits > 0
-                && let Some(item) = prose[digits..]
-                    .strip_prefix(". ")
-                    .or_else(|| prose[digits..].strip_prefix(") "))
-            {
-                prose = item.trim_start_matches([' ', '\t']);
-            }
-        }
-        if !prose.chars().next().is_some_and(char::is_alphabetic) {
-            return false;
-        }
-        let first_end = prose
-            .find(|c: char| !c.is_alphanumeric() && c != '_')
-            .unwrap_or(prose.len());
-        let first = &prose[..first_end];
-        let rest = &prose[first_end..];
-        // Do not reinterpret spaced member/index or joining-call syntax as prose.
-        if rest.trim_start().starts_with(['.', '['])
-            || rest
-                .chars()
-                .next()
-                .is_some_and(|c| !c.is_whitespace() && !",;:!?".contains(c))
-            || (joining_call(first) && rest.trim_start().starts_with(['(', '!', '\'', '"', '`']))
-        {
-            return false;
-        }
-        if matches!(
-            first.to_ascii_lowercase().as_str(),
-            "or" | "and" | "not" | "in" | "is" | "if" | "else" | "unless" | "concat"
-        ) || prose[first_end..].starts_with(['.', '[', '\'', '"', '`'])
-        {
-            return false;
-        }
-        // Comments/tagged templates must not manufacture extra prose words.
-        if prose.contains("/*")
-            || prose.contains("*/")
-            || prose.contains(" //")
-            || prose.contains(" #")
-            || prose.contains('`')
-        {
-            return false;
-        }
-        let mut quote = None;
-        let mut escape = false;
-        let mut previous = None;
-        for c in prose.chars() {
-            if escape {
-                escape = false;
-            } else if let Some(q) = quote {
-                if c == '\\' {
-                    escape = true;
-                } else if c == q {
-                    quote = None;
-                }
-            } else if matches!(c, '\'' | '"') {
-                // Includes Rust raw prefixes (#) as well as ordinary prefixes.
-                if previous.is_some_and(|p: char| p.is_alphanumeric() || "_@$#".contains(p)) {
-                    return false;
-                }
-                quote = Some(c);
-            }
-            previous = Some(c);
-        }
-        return quote.is_none()
-            && prose
-                .split_whitespace()
-                .filter(|word| word.chars().any(char::is_alphabetic))
-                .count()
-                >= 2;
-    }
-    true
-}
-
 // One authority for both retained replies and streaming candidate decisions.
-// An unfinished line can only be held back; only a complete line may be masked.
-fn mask_line(line: &str, complete: bool, next: &[&str]) -> anyhow::Result<bool> {
+// Return value offsets for the narrow single-line assignment test.
+fn mask_line(line: &str) -> anyhow::Result<Vec<usize>> {
     use crate::context::check_text;
     if check_text(line).is_ok() {
-        return Ok(false);
+        return Ok(Vec::new());
     }
     let lower = line.to_ascii_lowercase();
-    let mut spans = Vec::new();
+    let mut removed = vec![false; line.len()];
     let mut operators = Vec::new();
     for key in [
         "aws_secret_access_key",
@@ -967,104 +666,38 @@ fn mask_line(line: &str, complete: bool, next: &[&str]) -> anyhow::Result<bool> 
                 .trim_start_matches(['\'', '"', '`'])
                 .trim_start_matches([' ', '\t']);
             if tail.starts_with(['=', ':']) {
-                spans.push((i, i + key.len()));
+                removed[i..i + key.len()].fill(true);
                 operators.push(line.len() - tail.len());
             }
         }
     }
-    anyhow::ensure!(!spans.is_empty(), "credential_refused");
-    spans.sort_unstable();
-    spans.dedup();
-    let mut neutral = String::new();
-    let mut end = 0;
-    for (a, b) in spans {
-        if a >= end {
-            neutral.push_str(&line[end..a]);
-            neutral.push_str("omni_removed");
-            end = b;
-        }
-    }
-    neutral.push_str(&line[end..]);
-    check_text(&neutral).map_err(|_| anyhow::anyhow!("credential_refused"))?;
-    if !complete {
-        return Ok(true);
-    }
-    let line = line.trim_end();
-    anyhow::ensure!(!line.contains("<<"), "credential_refused");
-    let mut comments = line;
-    while let Some((_, rest)) = comments.split_once("/*") {
-        let Some((body, tail)) = rest.split_once("*/") else {
-            anyhow::bail!("credential_refused")
-        };
-        anyhow::ensure!(!body.contains("/*"), "credential_refused");
-        comments = tail;
-    }
-    let block = line.ends_with('{') && line[..line.len() - 1].trim_end().ends_with(')');
-    anyhow::ensure!(
-        block
-            || !line.ends_with([
-                '\\', '+', '-', '*', '/', '%', '=', '|', '&', '^', '~', '?', ':', '.', '<', '>',
-                '(', '[', '{'
-            ]),
-        "credential_refused"
-    );
-    if line
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_alphanumeric() || c == '_')
-    {
-        let word = line
-            .rsplit(|c: char| !c.is_alphanumeric() && c != '_')
-            .next()
-            .unwrap_or_default();
-        anyhow::ensure!(!unfinished_word(word), "credential_refused");
-    }
-    for op in operators {
-        let value = line.get(op + 1..).unwrap_or_default().trim();
-        anyhow::ensure!(
-            value
-                .chars()
-                .any(|c| !c.is_whitespace() && !"\"'`([{".contains(c)),
-            "credential_refused"
-        );
-        anyhow::ensure!(
-            !value.contains("/*")
-                && !value.char_indices().any(|(i, c)| c.is_whitespace()
-                    && (value[i + c.len_utf8()..].starts_with("//")
-                        || value[i + c.len_utf8()..].starts_with('#'))),
-            "credential_refused"
-        );
-        if let Some(value) = value.strip_suffix(',') {
-            anyhow::ensure!(complete_literal(value.trim()), "credential_refused");
-        }
-    }
-    anyhow::ensure!(stands_alone(line, next, block), "credential_refused");
-    let mut quote = None;
-    let mut escape = false;
-    for c in line.chars() {
-        if escape {
-            escape = false;
-            continue;
-        }
-        if c == '\\' {
-            escape = true;
-            continue;
-        }
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
+    anyhow::ensure!(!operators.is_empty(), "credential_refused");
+    let mut neutral = String::with_capacity(line.len());
+    let mut removing = false;
+    for (i, c) in line.char_indices() {
+        if removed[i] {
+            if !removing {
+                neutral.push_str("omni_removed");
             }
-        } else if matches!(c, '\'' | '"' | '`') {
-            quote = Some(c);
+            removing = true;
+        } else {
+            neutral.push(c);
+            removing = false;
         }
     }
-    anyhow::ensure!(
-        quote.is_none()
-            && line.matches("\"\"\"").count().is_multiple_of(2)
-            && line.matches("\'\'\'").count().is_multiple_of(2),
-        "credential_refused"
-    );
-    Ok(true)
+    check_text(&neutral).map_err(|_| anyhow::anyhow!("credential_refused"))?;
+    Ok(operators.into_iter().map(|op| op + 1).collect())
+}
+
+// A fence opener cannot contain another backtick after its initial run.
+fn fence(line: &str) -> Option<(u8, usize, &str)> {
+    let line = line.trim_start();
+    let c = *line.as_bytes().first()?;
+    if !matches!(c, b'`' | b'~') {
+        return None;
+    }
+    let n = line.bytes().take_while(|b| *b == c).count();
+    (n >= 3).then_some((c, n, &line[n..]))
 }
 
 pub(crate) fn screen_reply(text: &str) -> anyhow::Result<(String, usize)> {
@@ -1073,17 +706,130 @@ pub(crate) fn screen_reply(text: &str) -> anyhow::Result<(String, usize)> {
         return Ok((text.to_owned(), 0));
     }
     let source: Vec<_> = text.split('\n').collect();
-    let mut masked = 0;
-    let mut lines = Vec::new();
-    for (i, line) in source.iter().copied().enumerate() {
-        if mask_line(line, true, &source[i + 1..])? {
-            masked += 1;
-            lines.push("[Omni: line hidden, possible credential]".to_owned());
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    let mut brackets = Vec::new();
+    let mut open = None;
+    for (i, line) in source.iter().enumerate() {
+        if let Some((kind, length)) = open {
+            if fence(line)
+                .is_some_and(|(c, n, tail)| c == kind && n >= length && tail.trim().is_empty())
+            {
+                if brackets.is_empty() {
+                    blocks.push(start..i + 1);
+                    start = i + 1;
+                }
+                open = None;
+            }
+        } else if let Some((c, n, tail)) = fence(line)
+            && (c != b'`' || !tail.contains('`'))
+        {
+            if start < i && brackets.is_empty() {
+                blocks.push(start..i);
+                start = i;
+            }
+            open = Some((c, n));
+        } else if line.trim().is_empty() && brackets.is_empty() {
+            if start < i {
+                blocks.push(start..i);
+            }
+            // Blank separators are retained verbatim, outside hidden blocks.
+            blocks.push(i..i + 1);
+            start = i + 1;
         } else {
-            lines.push(line.to_owned());
+            for c in line.chars() {
+                match c {
+                    '(' | '[' | '{' => brackets.push(c),
+                    ')' | ']' | '}' => {
+                        let expected = match c {
+                            ')' => '(',
+                            ']' => '[',
+                            _ => '{',
+                        };
+                        if brackets.last() == Some(&expected) {
+                            brackets.pop();
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
     }
-    let result = lines.join("\n");
+    if start < source.len() {
+        blocks.push(start..source.len());
+    }
+
+    let mut hidden = vec![false; blocks.len()];
+    let mut values = HashSet::new();
+    for (i, block) in blocks.iter().enumerate() {
+        // Screen every line, even those in a block already marked hidden.
+        for line in &source[block.clone()] {
+            if line.is_empty() {
+                continue;
+            }
+            let offsets = mask_line(line)?;
+            hidden[i] |= !offsets.is_empty();
+            for &offset in &offsets {
+                let value = line[offset..].trim();
+                let whole = value.strip_suffix([';', ',']).unwrap_or(value).trim_end();
+                let mut quoted = None;
+                if let Some(q @ ('\'' | '"' | '`')) = value.chars().next() {
+                    let mut escape = false;
+                    for (end, c) in value.char_indices().skip(1) {
+                        if escape {
+                            escape = false;
+                        } else if c == '\\' {
+                            escape = true;
+                        } else if c == q {
+                            quoted = Some(&value[1..end]);
+                            break;
+                        }
+                    }
+                }
+                for part in std::iter::once(whole).chain(quoted).chain(
+                    value.split(|c: char| c.is_whitespace() || "\'\"`,;()[]{}<>=:".contains(c)),
+                ) {
+                    if part.chars().take(6).count() == 6 {
+                        values.insert(part);
+                        anyhow::ensure!(values.len() <= 64, "credential_refused");
+                    }
+                }
+            }
+        }
+    }
+    let mut result = String::with_capacity(text.len());
+    let mut masked = 0;
+    let mut previous_hidden = false;
+    let mut blank = false;
+    for (i, block) in blocks.iter().enumerate() {
+        let first = source[block.start].as_ptr() as usize - text.as_ptr() as usize;
+        let last = block.end - 1;
+        let end = source[last].as_ptr() as usize - text.as_ptr() as usize + source[last].len();
+        let body = &text[first..end];
+        let separator = body.trim().is_empty();
+        let fenced =
+            fence(source[block.start]).is_some_and(|(c, _, tail)| c != b'`' || !tail.contains('`'));
+        let indented = source[block.start].starts_with(char::is_whitespace);
+        let hide = hidden[i]
+            || values.iter().any(|value| body.contains(value))
+            || (!fenced && previous_hidden && blank && indented && !separator);
+        if separator {
+            blank = true;
+        } else {
+            // Fences neither start nor continue an indented-block chain.
+            previous_hidden = hide && !fenced;
+            blank = false;
+        }
+        if i > 0 {
+            result.push('\n');
+        }
+        if hide {
+            masked += 1;
+            result.push_str("[Omni: block hidden, possible credential]");
+        } else {
+            result.push_str(body);
+        }
+    }
     check_text(&result).map_err(|_| anyhow::anyhow!("credential_refused"))?;
     Ok((result, masked))
 }
