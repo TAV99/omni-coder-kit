@@ -1,18 +1,80 @@
-# Release candidate audit · Core after the security review · 2026-12-23
+# Release candidate audit · Core with chat or team and hidden blocks · 2026-12-25
 
-These runs pin the current P16 candidate. The audited binary is the release build of `08f1052e` on `claude/phase-c-mcp-gateway`. Against `e67b7558` it adds the control lanes (D2), autonomy profiles (B1a), project reads for the Lead (K1) and the fixes from the [security review](../../native/SECURITY-REVIEW-2026-12-23.md).
+These runs are the audit record for the next P16 candidate. The audited binary is the release build of `ef346ee9` on `claude/phase-c-mcp-gateway`. Against `cd5684de` it adds live replies in the chat (K3a), chat or team in one conversation (K3b) and hidden credential blocks (SEC2).
+
+- Core 0.1.0, macOS arm64;
+- SHA-256 `5493c6b278406451350706a88e2b4f8ae8781d1616ddf8ab4ed7c3873ff34b3e`.
+
+**Before the audit:**
+- `cargo fmt --check` and Clippy with warnings denied passed.
+- The Rust suites passed 721 tests, the Swift suites 222, 26 and 302, the Swift contract 119 and `npm test` 3,425, with 0 failed.
+- A second build in an empty target folder gave the same hash.
+
+## The runner changed
+
+The [audit runner](audit.py) has a new digest, `3e32d7dc…`. The earlier one, `99a5d4e4…`, had been in use since `1237abe`.
+
+- **Why.** Two of the five attempts on `cd5684de` stopped with `sleeping worker not observed`. The runner could catch one of the 2 to 3 ms CLI calls that Core makes before the worker.
+- **What.** It now keeps looking, for up to 10 seconds, until a process stays alive for 100 ms. It still fails unless there is exactly one. Nothing else changed, so the measurements stay comparable.
+- **Older reports.** The release verifier compared every report with the runner on disk. It now compares each report with the runner at its own pinned revision. [release_checks.py](../../native/tests/support/release_checks.py) covers both changes.
+
+## Runs
+
+| Run | File | Findings |
+| --- | --- | --- |
+| 1 | [candidate-1.json](candidate-1.json) | none |
+| 2 | [candidate-2.json](candidate-2.json) | none |
+| 3 | [candidate-3.json](candidate-3.json) | none |
+
+There were three attempts, and all three completed. The pin uses runs 1 and 2. Cleanup passed in every run, and no crash sample left a scratch folder.
+
+## Observations
+
+Each cell lists the three runs. Values are milliseconds unless marked.
+
+| Observation | `cd5684de` | This candidate |
+| --- | ---: | ---: |
+| Worker exit after daemon kill | 1.36 / 1.40 / 1.33 | 4.10 / 4.14 / 4.03 |
+| Worker exit after cancel | 30.84 / 29.23 / 31.58 | 30.05 / 33.55 / 34.41 |
+| Health during SQLite contention | 0.28 / 0.59 / 0.69 | 0.41 / 0.52 / 0.83 |
+| Health p95, 10,000-run history | 0.57 / 0.54 / 0.60 | 0.45 / 0.51 / 0.48 |
+| Filtered history p95, 10,000-run history | 2.90 / 3.36 / 2.65 | 3.07 / 3.36 / 3.32 |
+| Project list p95, 10,000-run history | 3.07 / 3.25 / 3.21 | 3.34 / 3.35 / 3.26 |
+| Start through observed cancellation p95 | 61.65 / 66.33 / 65.84 | 65.47 / 68.07 / 67.48 |
+| Daemon RSS after the large history (KiB) | 11,808 / 14,240 / 12,096 | 14,448 / 14,448 / 14,304 |
+
+**Reading the table:**
+- Worker exit after a kill moved from about 1.4 to about 4 ms. Both values were already seen on [`62985616`](#previous-candidate--62985616--2026-12-19), where they depended on when the runner took its first sample. The cause was not measured here.
+- Reads stay below 3.4 ms. They sit at the top of the previous spread or slightly above it, and so does cancellation.
+- Memory across the 200 churn runs rose by about 0.1 to 0.4 MiB. The 15-minute soak is the check for steady growth. The daemon holds 10 file descriptors in every sample, as before.
+- These observations come from one shared Mac and do not set a throughput target.
+
+## Reproduction
+
+```sh
+cd native
+cargo build --locked --offline --release
+shasum -a 256 target/release/omni-core
+/usr/bin/python3 -B ../scripts/core-reliability/audit.py --sha256 "$VERIFIED_SHA256"
+```
+
+The hash depends on the folder the build runs in. The prior Core `22d4effe` was rebuilt byte for byte from `c5228037` at its original path on 2026-12-23.
+
+## Previous candidate · `cd5684de` · 2026-12-23
+
+These runs pinned `6fb16a0e`, the Core in the beta of 2026-12-23. The audited binary is the release build of `08f1052e` on `claude/phase-c-mcp-gateway`. Against `e67b7558` it adds the control lanes (D2), autonomy profiles (B1a), project reads for the Lead (K1) and the fixes from the [security review](../../native/SECURITY-REVIEW-2026-12-23.md).
 
 - Core 0.1.0, macOS arm64;
 - SHA-256 `cd5684de62afc72701b8abfccf6c83503ff485af53f85fdfb6399bd3cafe80f5`.
 
-The [audit runner](audit.py) is unchanged since `1237abe`, digest `99a5d4e4…`.
+The [audit runner](audit.py) was unchanged since `1237abe`, digest `99a5d4e4…`.
 
 **Before the audit:**
 - `cargo fmt --check` and Clippy with warnings denied passed.
 - The full Rust suite passed 626 tests, the Swift contract 109 and `npm test` 3,424, with 0 failed.
 - A second build from the clean tree gave the same hash.
 
-## Runs
+### Runs
 
 Five attempts were made. Three gave a complete report. Two stopped without one.
 
@@ -20,15 +82,15 @@ Five attempts were made. Three gave a complete report. Two stopped without one.
 | --- | --- | --- |
 | 1 | None | Stopped: `sleeping worker not observed` |
 | 2 | None | Stopped: `sleeping worker not observed` |
-| 3 | [candidate-1.json](candidate-1.json) | No findings |
-| 4 | [candidate-2.json](candidate-2.json) | No findings |
-| 5 | [candidate-3.json](candidate-3.json) | No findings |
+| 3 | [candidate-1.json](candidate-cd5684de/candidate-1.json) | No findings |
+| 4 | [candidate-2.json](candidate-cd5684de/candidate-2.json) | No findings |
+| 5 | [candidate-3.json](candidate-cd5684de/candidate-3.json) | No findings |
 
-The pin uses `candidate-1.json` and `candidate-2.json`. Cleanup passed in every complete run, and no crash sample left a scratch folder.
+That pin used `candidate-1.json` and `candidate-2.json`. Cleanup passed in every complete run, and no crash sample left a scratch folder.
 
-**Why two attempts stopped.** The runner looks for a live worker every 25 ms after it approves a plan, then expects the same process to be alive 100 ms later. Core first makes three short CLI calls of 2 to 3 ms each. If the runner sees one of those, its check fails before it measures anything. A trace of eight runs on each Core showed the same three calls on `e67b7558`, so this is not new in the candidate. The runner was left unchanged so that results stay comparable. It should wait for a worker that stays alive.
+**Why two attempts stopped.** The runner looks for a live worker every 25 ms after it approves a plan, then expects the same process to be alive 100 ms later. Core first makes three short CLI calls of 2 to 3 ms each. If the runner sees one of those, its check fails before it measures anything. A trace of eight runs on each Core showed the same three calls on `e67b7558`, so this is not new in the candidate. The runner was left unchanged so that results stay comparable. It was fixed for the next candidate.
 
-## Observations
+### Observations
 
 Each cell lists the three complete runs. Values are milliseconds unless marked.
 
@@ -50,17 +112,6 @@ Each cell lists the three complete runs. Values are milliseconds unless marked.
 - Memory is level with the previous candidate. Across the 200 churn runs it rose by about 0.1 to 0.6 MiB. The 15-minute soak is the check for steady growth.
 - In the trace, the first worker started 435 to 721 ms after approval, against 301 to 358 ms before. Core now lists the configured Git hooks before each Git command, which is the likely cause. It was not measured separately.
 - These observations come from one shared Mac and do not set a throughput target.
-
-## Reproduction
-
-```sh
-cd native
-cargo build --locked --offline --release
-shasum -a 256 target/release/omni-core
-/usr/bin/python3 -B ../scripts/core-reliability/audit.py --sha256 "$VERIFIED_SHA256"
-```
-
-The hash depends on the folder the build runs in. The prior Core `22d4effe` was rebuilt byte for byte from `c5228037` at its original path on 2026-12-23.
 
 ## Previous candidate · `e67b7558` · 2026-12-20
 

@@ -262,6 +262,18 @@ def recovery(c):
                 automatic_b=[b["owner"], b["executor"]], automatic_a_attempts=1)
 
 
+def steady_worker(c, before):
+    """The worker sleeps. Core's own CLI calls before it end within milliseconds."""
+    def sample():
+        started = [pid for pid in c.pids() - before if alive(pid)]
+        time.sleep(.1)
+        return [pid for pid in started if alive(pid)]
+
+    workers = wait_for(sample)
+    check(len(workers) == 1, "sleeping worker not observed")
+    return workers[0]
+
+
 def worker_exit(c):
     c.boot()
     result = {}
@@ -270,11 +282,7 @@ def worker_exit(c):
         c.gate(run)
         before = c.pids()
         c.rpc("approve_plan", id=run, version=1)
-        workers = wait_for(lambda: [pid for pid in c.pids() - before if alive(pid)])
-        time.sleep(.1)
-        pending = [pid for pid in workers if alive(pid)]
-        check(len(pending) == 1, "sleeping worker not observed")
-        pid = pending[0]
+        pid = steady_worker(c, before)
         start = CLOCK()
         if mode == "crash":
             c.stop(crash=True)

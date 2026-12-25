@@ -62,10 +62,13 @@ def evidence(revision):
     prefix = EVIDENCE[revision]
     rows = [json.loads(command("git", "show",
             f"{revision}:scripts/core-reliability/{prefix}-{i}.json")) for i in (1, 2)]
+    # The runner may change between pins. Each report must match the one at its own pin.
+    runner = hashlib.sha256(command("git", "show",
+                            f"{revision}:scripts/core-reliability/audit.py")).hexdigest()
     for row in rows:
         require(row["cleanup"] is True and row["arch"] == platform.machine() == "arm64")
         require(re.fullmatch("[a-f0-9]{64}", row["sha256"]))
-        require(row["audit_sha256"] == sha(AUDIT / "audit.py"))
+        require(row["audit_sha256"] == runner)
         require(row["findings"] == [])
     require(rows[0]["sha256"] == rows[1]["sha256"])
     return rows[0]["sha256"]

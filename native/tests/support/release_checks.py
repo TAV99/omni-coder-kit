@@ -1,15 +1,60 @@
 """Fail-closed checks that do not start a daemon."""
+import hashlib
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import release as r
+sys.path.insert(0, str(r.AUDIT))
+import audit
 
 
 class Checks(unittest.TestCase):
+    def test_evidence_uses_the_runner_of_its_own_pin(self):
+        def show(runner):
+            row = dict(cleanup=True, arch="arm64", sha256="a" * 64, findings=[],
+                       audit_sha256=hashlib.sha256(b"runner of the pin").hexdigest())
+            return lambda *args, **_: runner if args[-1].endswith("audit.py") else json.dumps(row).encode()
+
+        with patch.object(r, "command", side_effect=show(b"runner of the pin")):
+            for revision in (r.CURRENT, r.OLD):
+                self.assertEqual(r.evidence(revision), "a" * 64)
+        with patch.object(r, "command", side_effect=show(b"another runner")), self.assertRaises(ValueError):
+            r.evidence(r.OLD)
+
+    def test_audit_waits_for_a_worker_that_stays(self):
+        class Core:
+            children = []
+
+            def pids(self):
+                return {p.pid for p in self.children}
+
+        def spawn(seconds):
+            child = subprocess.Popen(["/bin/sleep", seconds])
+            Core.children.append(child)
+            threading.Thread(target=child.wait, daemon=True).start()
+            return child.pid
+
+        # The short CLI calls Core makes before the worker.
+        spawn(".04")
+        late = threading.Timer(.3, lambda: spawn("3"))
+        late.start()
+        try:
+            found = audit.steady_worker(Core(), set())
+            late.join()
+            self.assertEqual(found, Core.children[-1].pid)
+        finally:
+            late.cancel()
+            for child in Core.children:
+                if child.poll() is None:
+                    child.kill()
+
     def test_missing_evidence(self):
         with patch.object(r, "command", return_value=b"{}"), self.assertRaises(KeyError):
             r.evidence(r.CURRENT)
