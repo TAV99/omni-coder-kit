@@ -172,10 +172,15 @@ fn k3a_02_split_credentials_raw_and_json_escaped_never_visible() {
                     assert!(!visible.contains(&secret) && !visible.contains("k3-private"));
                 }
             }
-            assert_eq!(
-                p.view()[if field == "text" { "state" } else { "thinking" }],
-                if field == "text" { "unavailable" } else { "" }
-            );
+            if field == "text" {
+                let complete =
+                    json!({"reply":format!("{}{}", "safe ".repeat(30), secret)}).to_string();
+                p.push(g, final_frame("claude", &complete).as_bytes());
+                assert_eq!(p.view()["state"], "complete");
+                assert_eq!(p.view()["text"], "[Omni: line hidden, possible credential]");
+            } else {
+                assert_eq!(p.view()["thinking"], "");
+            }
             if field == "thinking" {
                 let raw = r#"{"reply":"Still safe"}"#;
                 p.push(g, claude("text", raw).as_bytes());
@@ -489,6 +494,16 @@ fn k3a_02_all_context_credential_forms_hold_secret_values_until_screened() {
             crate::context::check_text(&sample).is_err(),
             "sample does not exercise {name}"
         );
+        crate::store::discovery::tests::assert_credential_storage(&sample, &secret);
+        if let Ok((screened, count)) = super::discovery::screen_reply(&sample) {
+            assert!(
+                count > 0,
+                "a refused credential may only become masked: {name}"
+            );
+            assert!(screened.contains("[Omni: line hidden, possible credential]"));
+            assert!(!screened.contains(&secret), "{name}");
+            crate::context::check_text(&screened).unwrap();
+        }
         let before = "Nội dung bình thường trước đó. ".repeat(3);
         let after = "Tiếp tục nội dung an toàn. ".repeat(5);
         let inline = format!("{before}{sample}\n{after}");
@@ -535,12 +550,166 @@ fn k3a_02_all_context_credential_forms_hold_secret_values_until_screened() {
                     final_frame("claude", &json!({"reply":final_reply}).to_string()).as_bytes(),
                 );
                 if kind == "text" {
-                    assert_eq!(p.view()["state"], "unavailable", "{name}");
+                    match super::discovery::screen_reply(&prose) {
+                        Ok((masked, count)) => {
+                            assert!(count > 0);
+                            assert_eq!(p.view()["state"], "complete", "{name}");
+                            assert_eq!(p.view()["text"], masked, "{name}");
+                        }
+                        Err(_) => assert_eq!(p.view()["state"], "unavailable", "{name}"),
+                    }
                 } else {
                     assert_eq!(p.view()["thinking"], "", "{name}");
                     assert_eq!(p.view()["text"], "safe advisory reply", "{name}");
                 }
             }
         }
+    }
+}
+
+#[test]
+fn k3b_preview_long_escaped_reply_and_replacement_epoch() {
+    let text = "\u{0001}Tiếng Việt 😀\n".repeat(5000);
+    let raw = json!({"reply":text}).to_string();
+    for provider in ["claude", "agy"] {
+        let mut p = DiscoveryPreview::default();
+        let g = p.begin(provider, "chat");
+        p.push(g, final_frame(provider, &raw).as_bytes());
+        assert_eq!(p.view()["state"], "complete");
+        // The legacy response stays bounded; offset paging reaches the end.
+        assert_eq!(
+            p.view()["text"].as_str().unwrap().len(),
+            text.floor_char_boundary(16384)
+        );
+        assert_eq!(p.view()["revision"], 2);
+    }
+}
+
+#[test]
+fn k3b_offset_epoch_append_and_final_replacement() {
+    let mut p = DiscoveryPreview::default();
+    let g = p.begin("claude", "chat");
+    let raw = json!({"reply":"Xin chào 😀 ".repeat(5000)}).to_string();
+    p.push(g, claude("text", &raw).as_bytes());
+    let first = p.view_from(0, None, None);
+    let epoch = first["epoch"].as_u64().unwrap();
+    let mut offset = first["text"].as_str().unwrap().len();
+    while offset < first["total"].as_u64().unwrap() as usize {
+        let v = p.view_from(offset, Some(g), Some(epoch));
+        assert_eq!(v["from"], offset);
+        offset += v["text"].as_str().unwrap().len();
+    }
+    assert_eq!(p.view_from(7, Some(g), Some(epoch))["from"], 0); // inside 'à'
+    p.push(
+        g,
+        final_frame("claude", r#"{"reply":"Authoritative replacement"}"#).as_bytes(),
+    );
+    let changed = p.view_from(offset, Some(g), Some(epoch));
+    assert_eq!(changed["from"], 0);
+    assert!(changed["epoch"].as_u64().unwrap() > epoch);
+    assert_eq!(changed["text"], "Authoritative replacement");
+}
+
+#[test]
+fn k3b_codex_final_reply_is_visible() {
+    let mut p = DiscoveryPreview::default();
+    let g = p.begin("codex", "chat");
+    let wire = format!(
+        "{}\n{}\n",
+        json!({"type":"item.completed","item":{"type":"agent_message","text":r#"{"reply":"Hello"}"#}}),
+        json!({"type":"turn.completed"})
+    );
+    p.push(g, wire.as_bytes());
+    assert_eq!(p.view()["text"], "Hello");
+}
+
+#[test]
+fn k3b_codex_last_message_replaces_prior_text() {
+    let mut p = DiscoveryPreview::default();
+    let g = p.begin("codex", "chat");
+    for text in ["Old reply", "Authoritative reply"] {
+        let wire = format!(
+            "{}\n",
+            json!({"type":"item.completed","item":{"type":"agent_message","text":json!({"reply":text}).to_string()}})
+        );
+        p.push(g, wire.as_bytes());
+    }
+    p.push(g, b"{\"type\":\"turn.completed\"}\n");
+    assert_eq!(p.view()["text"], "Authoritative reply");
+}
+
+#[test]
+fn k3b_review_code_masking_live_every_byte_and_note_never_visible() {
+    for line in [
+        "const password = req.body.password;",
+        "  \"password\": \"x\",",
+        "export API_KEY=abc",
+        "if (password == null)",
+        "curl -d \"password=abc\" host",
+        "password=abc\r",
+        "password=abc Authorization: Bearer secretvalue",
+        "password=\"unterminated",
+    ] {
+        let text = format!("Before\n{line}\nAfter");
+        let raw = json!({"reply":text}).to_string();
+        for cut in 0..=raw.len() {
+            if !raw.is_char_boundary(cut) {
+                continue;
+            }
+            let mut p = DiscoveryPreview::default();
+            let g = p.begin("claude", "chat");
+            p.push(g, claude("text", &raw[..cut]).as_bytes());
+            p.push(g, claude("text", &raw[cut..]).as_bytes());
+            assert!(!p.view()["text"].as_str().unwrap().contains("secretvalue"));
+            p.push(g, final_frame("claude", &raw).as_bytes());
+            match super::discovery::screen_reply(&text) {
+                Ok((masked, _)) => assert_eq!(p.view()["text"], masked, "{line} cut {cut}"),
+                Err(_) => assert_eq!(p.view()["state"], "unavailable", "{line} cut {cut}"),
+            }
+        }
+    }
+    let raw = r#"{"reply":"Visible answer","note":"NOTE_HIDDEN password=secret"}"#;
+    for cut in 25..raw.len() {
+        let mut p = DiscoveryPreview::default();
+        let g = p.begin("claude", "chat");
+        p.push(g, claude("text", &raw[..cut]).as_bytes());
+        p.push(g, final_frame("claude", &raw[..cut]).as_bytes());
+        assert!(!p.view().to_string().contains("NOTE_HIDDEN"));
+    }
+}
+
+#[test]
+fn k3b_a_value_that_continues_on_the_next_line_is_refused() {
+    let value = ["hunter2", "hunter2"].concat();
+    for open in [
+        "password=<<EOF\n{}\nEOF",
+        "PASSWORD=$(cat <<'EOF'\n{}\nEOF\n)",
+        "password = a ??\n '{}'",
+        "password = cond ?\n '{}' : x",
+        "password = x,\n '{}'",
+        "password = \"a\" .\n \"{}\"",
+        "password = \"a\" &\n \"{}\"",
+        "password = /* x */\n \"{}\"",
+        "password = a or\n '{}'",
+        "password = await\n '{}'",
+        "password = x # note\n '{}'",
+        "password = x\n\n  {}",
+    ] {
+        let text = open.replace("{}", &value);
+        assert!(crate::context::check_text(&text).is_err(), "{open}");
+        assert!(super::discovery::screen_reply(&text).is_err(), "{open}");
+    }
+    // Ordinary code around a hidden line stays readable.
+    for text in [
+        "{\n  \"password\": \"x\",\n  \"name\": \"b\"\n}",
+        "const password = req.body.password;\nreturn login(password);",
+        "export API_KEY=abc\nnpm start",
+        "if (password == null) {\n  return;\n}",
+        "login(user, password=abc)\nprint('done')",
+        "password=abc\n\nThen run it.",
+    ] {
+        let (kept, masked) = super::discovery::screen_reply(text).expect(text);
+        assert_eq!(masked, 1, "{text}");
+        assert_eq!(kept.lines().count(), text.lines().count());
     }
 }

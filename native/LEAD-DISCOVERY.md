@@ -98,7 +98,7 @@ This reason also covers invalid provider output. Refresh the thread and preset, 
 
 - SQLite v3 gains the private discovery tables and two additional timeline tables. Older clients may ignore them. Back up existing private state before any upgrade. The thread identity binds the canonical project path and filesystem identity. Private data is plaintext in this directory. Do not include it in analytics or diagnostics.
 - Provider and design actions stop at revision 256. Library actions remain available. A turn occupies one of the four service slots through settlement. Health remains available. Startup changes pending steps to interrupted. The provider runs outside the store lock. Restart-required state blocks new provider turns and plan starts. Read and receipt replay remain available.
-- Discovery uses the selected prompt-only Lead. It receives recent successful exchanges, up to 12 within 32 KiB, the current request context and recent linked run facts. There is no automatic file scan, tool use, private note selection or API fallback. Text is bounded at 8,192 UTF-8 bytes. The full shared goal must fit that same bound. Thread text is sent to the configured Lead on provider turns. A generated summary may repeat sensitive content. Review and edit it before sharing.
+- Discovery uses the selected prompt-only Lead. It receives the conversation note and the latest successful exchanges within 32 KiB, the current request context and recent linked run facts. There is no automatic file scan, tool use, private note selection or API fallback. User text, designs and reasons are bounded at 8,192 UTF-8 bytes; chat replies retain up to 128 KiB (see K3b at the end). The full shared goal must fit that same bound. Thread text is sent to the configured Lead on provider turns. A generated summary may repeat sensitive content. Review and edit it before sharing.
 - Team recommendation receives the reviewed design, test path and configured worker profiles including file paths. It receives no private chat transcript. A model can return only names and a reason. Presets must retain the discovery Lead provider and model. The optional registry checks executable metadata and historical outcomes. Remaining account quota is unknown. Roles, models, skill pins, fallback routes and path grants come from the preset. A changed preset requires another preview. Shared ownership and test language constraints are revalidated.
 - Interactive coordination starts with questions enabled and paid API calls, manual recovery, local tools, structural replans and note selection disabled. The chosen preset may include authorized CLI failover. A run gets only the reviewed goal and configured execution inputs. Chat history stays with its own thread. No discovery action itself accepts a candidate, writes project files or publishes anything.
 
@@ -210,3 +210,14 @@ discarded under the discovery retention policy.
 The preview registry is an Arc<Mutex<...>> field of Service. Each turn lease owns
 an Arc of that map, independently of State and the lifetime of the Service value;
 there is no global registry or address-derived key.
+
+## Chat or team in one conversation, K3b
+
+The wire contract is in [IPC.md](IPC.md#conversation-options).
+
+- **Direct chat** answers plainly and never starts a team or edits a file. An unused draft survives it without its approval.
+- **Change of CLI:** each step records who wrote it. The thread adopts a new CLI only after a turn that succeeds. Core never falls back to another CLI by itself.
+- **Long replies** are kept up to 128 KiB, and marked when cut, recovered from a broken envelope or partly hidden.
+- **Hand-over** can start from one message, with no chat before it. The team may be led by the conversation's CLI for that run. The saved team stays as it is.
+- **Context** is the note plus the latest exchanges within 32 KiB. The CLI can read an older reply of the same thread again.
+- **Reading consent** covers any CLI in a project, or every project. An answer from before K3b covers only the CLIs that had already worked there.

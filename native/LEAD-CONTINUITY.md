@@ -105,3 +105,12 @@ From `native/` run `cargo test --locked --offline --release --test e2e -- --test
 ### Development evidence · 2026-12-15
 
 On the isolated development checkout, formatting and Clippy with warnings denied passed. The offline release suite passed 220 tests with four opt-in checks skipped (installed CLI versions and three P16 release or restore checks). After adding the known-reset and rejected-sign-in test, the entire release E2E target passed 37/37, up from 36/36. This gives 221 distinct passing Rust tests across the two runs. The existing P15B runner matched all ten scenarios across 40 tests with the same Core binary. No signed-in providers or app windows were used. This is compatibility evidence for the existing client. P15C still belongs to the integration branch.
+
+## Conversation continuity, K3b
+
+- Each entry carries its own `lead`. The thread's CLI is that of its last successful turn. Failed, cancelled and interrupted turns leave it alone. Open keys and send keys replay after a change.
+- The note and the latest exchanges replace the limit of 12 exchanges. Notes are saved per thread and version, with the last version they cover. A new CLI receives the same note.
+- A fork copies the exchanges up to its point into rows of its own, with negative versions, and the newest note that covers nothing after that point. It never reads from its parent later. Forks made before K3b keep the bounded copy they have.
+- Facts of linked runs add changed files and whether the result was accepted.
+
+See [the wire contract](IPC.md#conversation-options).

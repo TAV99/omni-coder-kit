@@ -162,7 +162,11 @@ mod tests {
 
 mod candidates;
 mod discovery;
-pub(crate) use discovery::DiscoveryPreview;
+pub(crate) use discovery::{DiscoveryPreview, envelope, partial_reply, screen_reply};
 #[cfg(test)]
 #[path = "stream/discovery_tests.rs"]
 mod discovery_tests;
+
+#[cfg(test)]
+#[path = "stream/masking_review_tests.rs"]
+mod masking_review_tests;

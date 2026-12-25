@@ -182,6 +182,7 @@ pub(crate) fn invoke_discovery(
     prompt: &str,
     cancel: &AtomicBool,
     preview: &Bytes<'_>,
+    chat: bool,
 ) -> Result<String> {
     ensure!(agent.connection == "cli", "Discovery requires CLI");
     ensure!(!cancel.load(Ordering::Acquire), "Turn cancelled");
@@ -200,7 +201,12 @@ pub(crate) fn invoke_discovery(
         Some(&agent.provider),
     )?;
     let output = discovery_output(status, &stdout, &stderr, &agent.provider)?;
-    parse_discovery_reply(&agent.provider, &output, stdout.len())
+    let text = parse_discovery_reply(&agent.provider, &output, stdout.len())?;
+    ensure!(
+        chat || text.len() <= 128 * 1024,
+        "Provider response exceeds 128 KiB"
+    );
+    Ok(text)
 }
 
 fn parse_discovery_reply(provider: &str, output: &str, stdout_bytes: usize) -> Result<String> {
@@ -231,15 +237,15 @@ fn parse_discovery_reply(provider: &str, output: &str, stdout_bytes: usize) -> R
         }
         let text = parse_reply("claude", &result.to_string(), false)?;
         ensure!(
-            !text.trim().is_empty() && text.len() <= 128 * 1024,
-            "Provider response empty or exceeds 128 KiB"
+            !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024,
+            "Provider response empty or exceeds 2 MiB"
         );
         Ok(text)
     } else {
         let text = parse_reply(provider, output, false)?;
         ensure!(
-            !text.trim().is_empty() && text.len() <= 128 * 1024,
-            "Provider response empty or exceeds 128 KiB"
+            !text.trim().is_empty() && text.len() <= 2 * 1024 * 1024,
+            "Provider response empty or exceeds 2 MiB"
         );
         Ok(text)
     }

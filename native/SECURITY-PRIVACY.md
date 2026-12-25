@@ -157,3 +157,19 @@ waits for CLI exit rather than interrupting sign-in-state saving at result time.
 Discovery observes at most 32 MiB and retains at most 2 MiB of stdout; it drops
 only recognized partial content records, retaining tools/unknown records for
 validation. Existing provider sandbox rules and context screening are unchanged.
+
+## K3b replies, notes and reading consent
+
+**Replies.** Chat replies keep up to 128 KiB, screened before they are cut. Messages, questions, designs, notes and team choices keep `check_text` and their limits.
+
+**Hidden lines.** One exception to refusing a whole reply: a line that `check_text` refuses only because it assigns a password, API key, client secret or access token is replaced by `[Omni: line hidden, possible credential]`.
+- **The line itself** must pass `check_text` once the key's name is taken out, and its value must end there. Heredocs, open quotes or comments, trailing operators and unfinished expressions refuse the reply. A token, bearer header, private key, AWS key or URL password on it still refuses the reply too.
+- **The next line** must clearly stand alone: a new setting that is not indented deeper, a code fence, a call that does not join text, or prose of at least two words. Blank lines, comments and closing brackets decide nothing, so Core looks past them. The end of the reply is fine. Anything else, including doubtful tabs, folded YAML text and prefixed strings, refuses the whole reply with `credential_refused`. Correct code can be refused this way.
+- **Live and saved text** use the same rule. Live text is held from that line on until the final frame has been checked. The result must pass `check_text` as a whole, and a refused reply is never saved, logged or shown.
+- This shows more than before, so it needs its own security review before a release.
+
+**Notes.** Notes are plain text in the private database (`discovery_notes`, the `discovery_context` cache and human `thread_note` journal inputs). Core ignores a CLI's note unless that turn requested one; an unasked note cannot replace a person's edit. A requested note is accepted only from a complete strict envelope and must pass its own size and credential checks. It is data, never an instruction, a grant or an approval. It goes only to the conversation's CLI in chat and drafting turns. The timeline, search, runs, workers, logs and diagnostic exports never contain it, and the live preview does not show it.
+
+**Reading an old reply** returns saved text of the same thread only, so it needs no project consent. Each use is recorded without its text.
+
+**Reading consent.** One answer can cover any CLI in a project, or every project without an answer. An answer from before K3b covers only the CLIs that had completed a turn there. Core checks the provider of the turn, at its start and before each read. A project's "no" always wins.

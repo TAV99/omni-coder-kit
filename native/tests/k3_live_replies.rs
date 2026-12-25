@@ -427,3 +427,54 @@ fn k3a_08_three_streams_and_real_run_cancel_below_500ms() {
         assert_eq!(h.preview(t)["state"], "none");
     }
 }
+
+#[test]
+fn k3b_long_replies_each_cli_saved_previewed_and_read_back() {
+    let h = Harness::new();
+    for provider in ["claude", "codex", "agy"] {
+        for kib in [8, 9, 100, 200] {
+            for unit in ["a", "Tiếng Việt 😀 "] {
+                let expected = unit.repeat(kib * 1024 / unit.len());
+                let t = h.rpc("discovery_open",json!({"project":h.home.join("project"),"provider":provider,"key":format!("{provider}-{kib}-{}",unit.len())}))["thread"].as_i64().unwrap();
+                h.rpc("discovery_send",json!({"thread":t,"version":0,"key":"send","mode":"direct","text":format!("k3b-long-{kib}-{}",unit.len())}));
+                let mut visible = String::new();
+                h.wait(|| {
+                    let v = h.rpc("discovery_preview",json!({"thread":t,"version":1,"from":0}));
+                    if v["state"] != "complete" { return false; }
+                    let g = v["generation"].as_u64().unwrap(); let e = v["epoch"].as_u64().unwrap();
+                    visible = v["text"].as_str().unwrap().into();
+                    while visible.len() < v["total"].as_u64().unwrap() as usize {
+                        let next = h.rpc("discovery_preview",json!({"thread":t,"version":1,"from":visible.len(),"generation":g,"epoch":e}));
+                        let text = next["text"].as_str().unwrap(); assert!(!text.is_empty()); visible.push_str(text);
+                    }
+                    true
+                });
+                let end = expected.floor_char_boundary(131072.min(expected.len()));
+                assert_eq!(visible, expected[..end]);
+                let saved = h.done(t);
+                assert_eq!(saved["entries"][0]["output"]["reply"], expected[..end]);
+                assert_eq!(
+                    saved["entries"][0]["output"]["cut"] == true,
+                    expected.len() > 131072
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn k3b_unknown_model_is_refused_before_a_cli_call() {
+    let h = Harness::new();
+    let t = h.rpc(
+        "discovery_open",
+        json!({"project":h.home.join("project"),"provider":"claude","key":"unknown-model"}),
+    )["thread"]
+        .as_i64()
+        .unwrap();
+    let reply = h.raw("discovery_send",json!({"thread":t,"version":0,"key":"send","text":"hello","lead":{"provider":"codex","model":"unknown-model-4711"}}));
+    assert!(reply.get("error").is_some());
+    for state in [".claude", ".codex", ".gemini"] {
+        assert!(!h.home.join(state).join("started").exists());
+    }
+    assert_eq!(h.rpc("discovery_read", json!({"thread":t}))["version"], 0);
+}

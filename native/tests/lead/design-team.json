@@ -39,6 +39,11 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": {
           "acceptance": "The sum is 3",
           "approach": "Two modules",
@@ -49,6 +54,11 @@
           {
             "at": 1700000000,
             "input": {},
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
+            },
             "op": "design_propose",
             "output": {
               "acceptance": "The sum is 3",
@@ -122,6 +132,11 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": {
           "acceptance": "Sum is three",
           "approach": "Two modules",
@@ -137,6 +152,11 @@
                 "approach": "Two modules",
                 "goal": "Sum"
               }
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "design_edit",
             "output": {
@@ -315,6 +335,11 @@
           ],
           "test": "test.js"
         },
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": {
           "acceptance": "Sum is three",
           "approach": "Two modules",
@@ -331,6 +356,11 @@
                 "Backend",
                 "Frontend"
               ]
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "team_propose",
             "output": {
@@ -668,6 +698,11 @@
           "test": "test.js",
           "worker_questions": true
         },
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": {
           "acceptance": "Sum is three",
           "approach": "Two modules",
@@ -699,6 +734,11 @@
               ],
               "test": "test.js",
               "worker_questions": true
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "team_route",
             "output": {

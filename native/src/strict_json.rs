@@ -62,3 +62,13 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Value> {
         .and_then(|value| decoder.end().map(|_| value))
         .map_err(|_| anyhow::anyhow!("Malformed or ambiguous JSON"))
 }
+
+// Recovery may never reinterpret a complete object with trailing data, or a
+// duplicate key (including one nested inside an unfinished object).
+pub(crate) fn recoverable(bytes: &[u8]) -> bool {
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    match Frame.deserialize(&mut decoder) {
+        Ok(_) => false,
+        Err(e) => !e.to_string().contains("Duplicate field"),
+    }
+}

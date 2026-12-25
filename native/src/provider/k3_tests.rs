@@ -133,7 +133,13 @@ fn k3a_late_credential_completion_never_releases_candidate_values() {
             json!({"type":"result","is_error":false,"result":json!({"reply":candidate}).to_string()})
         );
         p.push(g, final_frame.as_bytes());
-        assert_eq!(p.view()["state"], "unavailable");
+        // K3b: a complete one-line assignment is hidden. Anything else still ends the reply.
+        if candidate.starts_with("apiKey") {
+            assert_eq!(p.view()["state"], "complete");
+            assert_eq!(p.view()["text"], "[Omni: line hidden, possible credential]");
+        } else {
+            assert_eq!(p.view()["state"], "unavailable");
+        }
     }
 }
 
@@ -355,4 +361,14 @@ fn k3a_codex_agy_retained_malformed_lines_still_fail_the_turn() {
             );
         }
     }
+}
+
+#[test]
+fn k3b_discovery_envelope_can_hold_a_large_escaped_chat_reply() {
+    let raw = json!({"reply":"\u{0001}".repeat(200*1024)}).to_string();
+    let wire = json!({"type":"result","is_error":false,"result":raw}).to_string();
+    assert_eq!(
+        parse_discovery_reply("claude", &wire, wire.len()).unwrap(),
+        raw
+    );
 }

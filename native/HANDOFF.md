@@ -4,6 +4,16 @@
 
 Read the [acceptance notes](PHASE-A.md) before the historical entries below. New editing runs use isolated checked patches and CLI preflight. Ship can request local branch creation with a Core-owned macOS confirmation. The installed beta and release pins are separate from this candidate.
 
+## Chat or team in one conversation, K3b · 2026-12-25
+
+Contract in [IPC.md](IPC.md#conversation-options), plan in [K3B](plans/core/K3B-chat-or-team.md), desktop side and test results in [the desktop handoff](../apps/macos/HANDOFF.md).
+
+- **Files:** `store/discovery.rs` (options, adoption of a CLI, Lead of a team), `discovery/conversation.rs` (context, note, reading an old reply), `discovery/reading/settings.rs` (consent), `stream/discovery.rs` (offset preview, partial replies, hidden lines).
+- **Migrations** are additive: `lead` on steps, `open_lead` on threads, `covers` on read settings, and tables for notes, copied exchanges, context and the answer for all projects.
+- **Pins:** rotate the P16 pins once, after this is finished.
+
+- **Open:** the rule for hidden lines needs its own security review before a release. Details are in the desktop handoff.
+
 ## Live replies in discovery chat, K3a · 2026-12-23
 
 `v1.discovery_preview` returns a pending turn's reply text and reasoning summary from memory. A failed turn keeps its redacted exit facts and has clearer reasons. The contract is in [IPC.md](IPC.md), the behaviour in [LEAD-DISCOVERY.md](LEAD-DISCOVERY.md) and the desktop side in [the desktop handoff](../apps/macos/HANDOFF.md).

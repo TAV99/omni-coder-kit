@@ -36,7 +36,7 @@ fn consent_old_allow_receipt_does_not_reenable() {
     );
     assert_eq!(
         db.read_setting(&p, &id).unwrap(),
-        json!({"allowed":false,"revision":2})
+        json!({"allowed":false,"revision":2,"covers":"any","scope":"project","all":{"allowed":false,"revision":0}})
     );
 }
 #[test]
@@ -154,6 +154,9 @@ fn turn(p: &str, id: &str, kind: Kind) -> Turn {
         project: p.into(),
         identity: id.into(),
         kind,
+        direct: false,
+        ask: false,
+        history_reads: Default::default(),
     }
 }
 #[test]
@@ -263,13 +266,15 @@ fn design_loop_reads_but_team_and_off_prompts_are_unchanged() {
     )
     .unwrap();
     assert_eq!(calls.get(), 2);
-    let team = Kind::Team(Pool {
+    let team = Kind::Team(Box::new(Pool {
+        lead: None,
+        saved: vec![],
         execution_policy: None,
         worker_questions: false,
         preset: "x".into(),
         test: "x.rs".into(),
         team: vec![],
-    });
+    }));
     for (kind, allowed) in [(team, true), (Kind::Chat, false)] {
         run(
             &turn(&p, &id, kind),
@@ -421,4 +426,153 @@ fn git_repository_subfolder_linked_worktree_and_failure_are_fail_closed() {
         Reader::new(p, &identity(p).unwrap()).read(&request(json!({"file":"a.rs"})), &cancel);
     assert_eq!(out["reason"], "Git inspection unavailable or timed out");
     assert!(!out.to_string().contains("LOCAL_SOURCE"));
+}
+
+#[test]
+fn k3b_reader_recovers_reply_but_never_cut_or_mixed_read() {
+    let (_d, p, id) = root();
+    let turn = turn(&p, &id, Kind::Chat);
+    for raw in [
+        r#"{"reply":"partial"#,
+        r#"{"read":[{"file":"a.rs"}"#,
+        r#"{"reply":"safe","read""#,
+        r#"{"reply":"safe","reply":"other"}"#,
+        r#"{"reply":"safe"} garbage"#,
+    ] {
+        let outcome = run(
+            &turn,
+            &AtomicBool::new(false),
+            || Ok(true),
+            |_| panic!("No reads may run"),
+            |_| Ok(raw.into()),
+        );
+        assert_eq!(
+            outcome.is_ok(),
+            raw.starts_with(r#"{"reply":"partial"#),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn k3b_second_read_scope_all_project_no_and_replacement() {
+    let (_d, p, id) = root();
+    let mut db = Store::open(Path::new(&p)).unwrap();
+    let change = json!({"project":p,"allow":true,"scope":"all","revision":0,"key":"all-yes"});
+    let yes = db
+        .project_read(serde_json::from_value(change).unwrap(), &id)
+        .unwrap();
+    assert_eq!(yes["scope"], "all");
+    assert_eq!(yes["revision"], 0);
+    assert_eq!(yes["all"], json!({"allowed":true,"revision":1}));
+    assert_eq!(yes["covers"], "any");
+    for provider in ["codex", "claude", "agy"] {
+        assert!(db.read_granted(&p, &id, provider).unwrap());
+    }
+    db.project_read(
+        serde_json::from_value(json!({"project":p,"allow":false,"revision":0,"key":"no"})).unwrap(),
+        &id,
+    )
+    .unwrap();
+    assert!(!db.read_granted(&p, "replacement-inode", "codex").unwrap());
+    assert_eq!(
+        db.read_setting(&p, "replacement-inode").unwrap()["scope"],
+        "project"
+    );
+}
+
+#[test]
+fn k3b_second_old_read_coverage_is_frozen_once() {
+    let (_d, p, id) = root();
+    let mut db = Store::open(Path::new(&p)).unwrap();
+    let opened = db
+        .discovery_open(
+            serde_json::from_value(json!({"project":p,"provider":"claude","key":"open"})).unwrap(),
+        )
+        .unwrap();
+    let thread = opened["thread"].as_i64().unwrap();
+    let ResultStep::Pending(turn) = db
+        .discovery_action(
+            "v1.discovery_send",
+            json!({"thread":thread,"version":0,"text":"hello","key":"ask"}),
+            true,
+            None,
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    db.finish_discovery(&turn, &Ok(r#"{"reply":"hello"}"#.into()), false)
+        .unwrap();
+    db.0.execute(
+        "INSERT INTO project_read_settings(project,identity,allowed,revision) VALUES(?1,?2,1,1)",
+        params![p, id],
+    )
+    .unwrap();
+    // Simulate the old schema, then migrate once and again after a CLI change.
+    db.0.execute_batch("ALTER TABLE project_read_settings DROP COLUMN covers")
+        .unwrap();
+    migrate(&db.0).unwrap();
+    assert_eq!(
+        db.read_setting(&p, &id).unwrap()["covers"],
+        json!(["claude"])
+    );
+    db.0.execute(
+        "UPDATE discovery_threads SET provider='codex' WHERE id=?1",
+        [thread],
+    )
+    .unwrap();
+    migrate(&db.0).unwrap();
+    assert!(!db.read_granted(&p, &id, "codex").unwrap());
+}
+
+#[test]
+fn k3b_no_beats_all_and_a_direct_turn_without_coverage_reads_nothing() {
+    let (_d, p, id) = root();
+    let mut db = Store::open(Path::new(&p)).unwrap();
+    let mut change = |fields: Value| {
+        let mut request = json!({"project":p,"revision":0});
+        for (key, value) in fields.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        db.project_read(serde_json::from_value(request).unwrap(), &id)
+            .unwrap()
+    };
+    change(json!({"allow":true,"scope":"all","key":"yes"}));
+    change(json!({"allow":false,"key":"no"}));
+    for provider in ["codex", "claude", "agy"] {
+        assert!(!db.read_granted(&p, &id, provider).unwrap(), "{provider}");
+    }
+    let mut turn = turn(&p, &id, Kind::Chat);
+    turn.direct = true;
+    let mut calls = 0;
+    let raw = run(
+        &turn,
+        &AtomicBool::new(false),
+        || db.read_granted(&p, &id, "codex"),
+        |_| panic!("No reads may run"),
+        |prompt| {
+            calls += 1;
+            assert!(!prompt.contains("Core project reads are available"));
+            Ok(r#"{"read":[{"file":"a.rs"}]}"#.into())
+        },
+    )
+    .unwrap();
+    // The request comes back unread, and it is not a reply either.
+    assert_eq!(calls, 1);
+    assert!(turn.parse(&mut db_thread(), &raw).is_err());
+}
+
+fn db_thread() -> Thread {
+    Thread {
+        id: 1,
+        version: 1,
+        project: String::new(),
+        identity: String::new(),
+        provider: "codex".into(),
+        model: String::new(),
+        effort: String::new(),
+        pending: false,
+        snapshot: Snapshot::default(),
+    }
 }

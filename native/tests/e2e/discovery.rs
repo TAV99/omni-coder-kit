@@ -1084,3 +1084,77 @@ fn isolated_default_discovery_to_local_delivery_review() {
     assert_eq!(git(&["status", "--porcelain"]), before);
     assert_eq!(git(&["branch", "--list"]), "* main");
 }
+
+/// The provider double exits with an error when a prompt of a run or of the team
+/// choice contains the private phrase, so a finished run proves both prompts clean.
+#[test]
+fn k3b_lead_choice_starts_only_what_was_reviewed_and_keeps_the_talk_private() {
+    let mut f = Fixture::new();
+    let lead = f.team.iter_mut().find(|a| a.role == "lead").unwrap();
+    lead.provider = "claude".into();
+    lead.model.clear();
+    lead.effort.clear();
+    lead.fallback_clis = vec![omni_native::FallbackCli {
+        provider: "codex".into(),
+        model: String::new(),
+        effort: String::new(),
+    }];
+    f.launch().unwrap();
+    let t = open(&f);
+    let mut request = approve(&f, t);
+    f.rpc(
+        "thread_note",
+        json!({"thread":t,"version":3,"key":"note","text":"private discovery phrase"}),
+    );
+    assert_eq!(read(&f, t)["approved"], true);
+    request["version"] = json!(4);
+    // The conversation is with Codex and the saved Lead is Claude.
+    assert!(f.try_rpc("team_propose", request.clone()).is_err());
+    let lead = |v: &Value| {
+        let team = v["assembly"]["team"].as_array().unwrap();
+        team.iter().find(|a| a["role"] == "lead").unwrap().clone()
+    };
+    request["lead"] = json!("preset");
+    request["workers"] = json!(["Backend", "Frontend"]);
+    f.rpc("team_propose", request.clone());
+    let first = read(&f, t);
+    assert_eq!(lead(&first)["provider"], "claude");
+    assert_eq!(lead(&first)["fallback_clis"][0]["provider"], "codex");
+    request["lead"] = json!("conversation");
+    request["version"] = first["version"].clone();
+    request["key"] = json!("team-2");
+    request.as_object_mut().unwrap().remove("workers");
+    f.rpc("team_propose", request);
+    let second = read(&f, t);
+    assert_eq!(lead(&second)["provider"], "codex");
+    assert!(
+        lead(&second)["fallback_clis"]
+            .as_array()
+            .is_none_or(|v| v.is_empty())
+    );
+    assert_ne!(first["assembly"]["digest"], second["assembly"]["digest"]);
+
+    let start = |digest: &Value, key: &str| json!({"thread":t,"key":key,"version":second["version"],"digest":digest});
+    // The digest of the other choice is stale, and so is a preset saved since the review.
+    let stale = start(&first["assembly"]["digest"], "stale");
+    assert!(f.try_rpc("design_start_plan", stale).is_err());
+    let mut changed = f.team.clone();
+    changed[1].scope = "other.js".into();
+    f.rpc("save_team", json!({"name":"Pool","team":changed}));
+    let digest = &second["assembly"]["digest"];
+    assert!(
+        f.try_rpc("design_start_plan", start(digest, "changed"))
+            .is_err()
+    );
+    f.rpc("save_team", json!({"name":"Pool","team":f.team}));
+    let id = f.rpc("design_start_plan", start(digest, "launch"))["id"]
+        .as_i64()
+        .unwrap();
+    f.approve(id);
+    f.status(id, "awaiting_human");
+    assert!(f.launches(".claude") + f.launches(".gemini") > 0);
+    assert_eq!(f.rpc("team", json!({"name":"Pool"})), json!(f.team));
+    for view in [f.get("run", id), f.get("snapshot", id)] {
+        assert!(!view.to_string().contains("private discovery phrase"));
+    }
+}

@@ -39,6 +39,11 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": null,
+          "note": null
+        },
         "design": null,
         "entries": [],
         "has_chat": false,
@@ -121,12 +126,22 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
             "at": 1700000000,
             "input": {
               "text": "ask-choices"
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": {
@@ -273,6 +288,11 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": 1,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
@@ -287,6 +307,11 @@
                   ]
                 }
               ]
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": {
@@ -401,12 +426,22 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": null,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
             "at": 1700000000,
             "input": {
               "text": "slow-discovery"
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": null,
@@ -489,12 +524,22 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": null,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
             "at": 1700000000,
             "input": {
               "text": "slow-discovery"
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": null,
@@ -560,12 +605,22 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": null,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
             "at": 1700000000,
             "input": {
               "text": "slow-discovery"
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": null,
@@ -654,12 +709,22 @@
         "approved": false,
         "archived": false,
         "assembly": null,
+        "context": {
+          "dropped": false,
+          "from": null,
+          "note": null
+        },
         "design": null,
         "entries": [
           {
             "at": 1700000000,
             "input": {
               "text": "inject-grant"
+            },
+            "lead": {
+              "effort": "",
+              "model": "",
+              "provider": "codex"
             },
             "op": "discovery_send",
             "output": {

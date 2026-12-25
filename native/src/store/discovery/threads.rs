@@ -116,10 +116,25 @@ impl Store {
            (SELECT kind FROM events WHERE run_id=r.id AND kind IN ('tests_passed','tests_failed') ORDER BY seq DESC LIMIT 1),
            (SELECT kind FROM events WHERE run_id=r.id AND kind IN ('review_approved','review_rejected') ORDER BY seq DESC LIMIT 1)
             FROM thread_runs t JOIN runs r ON t.run=r.id WHERE t.thread=?1 ORDER BY t.run DESC LIMIT 8")?;
-        Ok(stmt.query_map([id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"status":r.get::<_,String>(1)?,
+        let mut runs=stmt.query_map([id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"status":r.get::<_,String>(1)?,
             "parent":r.get::<_,Option<i64>>(2)?,"goal_excerpt":r.get::<_,String>(3)?,
             "last_test_event":r.get::<_,Option<String>>(4)?,"last_review_event":r.get::<_,Option<String>>(5)?})))?
-            .collect::<rusqlite::Result<_>>()?)
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for run in &mut runs {
+            let id = run["id"].as_i64().unwrap();
+            let accepted:Option<bool>=self.0.query_row("SELECT kind='candidate_accepted' FROM events WHERE run_id=?1 AND kind IN ('candidate_accepted','candidate_rejected') ORDER BY seq DESC LIMIT 1",[id],|r|r.get(0)).optional()?;
+            run["accepted"] = json!(accepted);
+            let files = super::super::reviewed_output(&self.0, id)
+                .ok()
+                .filter(|(_, proof, _)| proof.is_some())
+                .map(|(_, _, files)| files.into_keys().collect::<Vec<_>>());
+            run["files_total"] = json!(files.as_ref().map(Vec::len));
+            run["files"] = json!(files.map(|mut f| {
+                f.truncate(20);
+                f
+            }));
+        }
+        Ok(runs)
     }
 
     pub(super) fn library(
@@ -159,8 +174,10 @@ impl Store {
                 // The fork carries discussion only. A question cannot be bypassed by branching.
                 let raw:String=tx.query_row("SELECT output FROM discovery_steps WHERE thread=?1 AND version<=?2 AND op='discovery_send' AND state='done' ORDER BY version DESC LIMIT 1",(t.id,at_version),|r|r.get(0)).context("No discussion to fork")?;
                 let questions = serde_json::from_str::<Value>(&raw)?["questions"].take();
-                let seed = history(&tx, t, at_version)?;
-                ensure!(!seed.is_empty(), "No bounded history to fork");
+                let copied = conversation::exchanges(&tx, t, at_version)?;
+                ensure!(!copied.is_empty(), "No bounded history to fork");
+                let inherited_note = conversation::fork_note(&tx, t.id, at_version)?;
+                let seed = Vec::new();
                 let child = Snapshot {
                     origin: Some(json!({"thread":t.id,"version":at_version})),
                     seed,
@@ -172,7 +189,23 @@ impl Store {
                 tx.execute("INSERT INTO discovery_threads(project,identity,provider,model,effort,open_key,snapshot)
                     VALUES(?1,?2,?3,?4,?5,?6,?7)",params![t.project,t.identity,t.provider,t.model,t.effort,
                     format!("fork-{}-{}",t.id,step.version),serde_json::to_string(&child)?])?;
-                output = json!({"child":tx.last_insert_rowid()});
+                let child = tx.last_insert_rowid();
+                // Child mutations keep their established zero-based revision.
+                // Negative addresses identify immutable, child-owned copies.
+                for (i, item) in copied.iter().enumerate() {
+                    tx.execute("INSERT INTO discovery_copied(thread,version,input,output) VALUES(?1,?2,?3,?4)",params![child,i as i64-copied.len() as i64,item["input"].to_string(),item["lead"].to_string()])?;
+                }
+                if let Some(note) = inherited_note {
+                    conversation::save_note(
+                        &tx,
+                        child,
+                        0,
+                        0,
+                        note["text"].as_str(),
+                        note["edited"] == true,
+                    )?;
+                }
+                output = json!({"child":child});
                 receipt["child"] = output["child"].clone();
             }
             _ => anyhow::bail!("Invalid library action"),
@@ -181,33 +214,4 @@ impl Store {
         tx.commit()?;
         Ok(ResultStep::Receipt(receipt))
     }
-}
-
-pub(super) fn history(db: &Connection, t: &Thread, version: i64) -> Result<Vec<Value>> {
-    let mut stmt = db.prepare(
-        "SELECT input,output FROM discovery_steps WHERE thread=?1 AND version<=?2
-            AND op='discovery_send' AND state='done' ORDER BY version DESC LIMIT 12",
-    )?;
-    let mut rows = stmt.query((t.id, version))?;
-    let mut history = vec![];
-    let mut bytes = 2;
-    while let Some(row) = rows.next()? {
-        let input: Value = serde_json::from_str(&row.get::<_, String>(0)?)?;
-        let lead: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
-        let item = json!({"input":input,"lead":lead});
-        bytes += item.to_string().len() + 1;
-        if bytes > 32768 {
-            break;
-        }
-        history.push(item);
-    }
-    for item in t.snapshot.seed.iter().rev() {
-        bytes += item.to_string().len() + 1;
-        if history.len() == 12 || bytes > 32768 {
-            break;
-        }
-        history.push(item.clone());
-    }
-    history.reverse();
-    Ok(history)
 }

@@ -1,6 +1,6 @@
 # K3b · Chat or team, and any CLI, in one conversation
 
-- **Status:** approved by the owner on 2026-12-23. Step 2 of [K3](K3-live-direct-chat.md). It merges the design of the same day with the owner's study of long answers. In progress.
+- **Status:** approved by the owner on 2026-12-23. Step 2 of [K3](K3-live-direct-chat.md). It merges the design of the same day with the owner's study of long answers. Built and tested on 2026-12-25; the rule for hidden lines still needs its security review before a release.
 - **Goal:** ask one CLI directly, hand work to a team and change the CLI, all in the same conversation, with one question about reading files per project. A valid answer is never lost because it is long.
 - **Who:** Codex writes Core (`native/src`, tests, docs). Claude writes the desktop, reviews and tests. No new dependency.
 - **Base:** the commit that contains K3a. Core and desktop can be built at the same time against the contract below.
@@ -55,7 +55,7 @@ What is kept for the person and what is sent back to a CLI are two separate limi
 
 ### 3. Message to a team
 
-`v1.design_propose` accepts `"text"`, with the limits of a chat message. It then needs no earlier chat. The text is saved in the step and counts as part of the conversation for later turns.
+`v1.design_propose` accepts `"text"`, with the limits of a chat message. It then needs no earlier chat, and neither do the steps after it: edit, decide, team and start. The text is saved in the step and counts as part of the conversation for later turns.
 
 `v1.team_propose` and `v1.team_route` accept `"lead"`:
 
@@ -84,13 +84,17 @@ What is kept for the person and what is sent back to a CLI are two separate limi
 
 `from` is the oldest exchange sent, whole or shortened. `dropped` is true when an older exchange is neither sent nor covered by the note.
 
-- `v1.thread_note` with `thread, version, key, text` saves the person's version. Empty text removes it. It is refused while a turn is pending and does not touch a draft or an approval. The next update must keep what the person wrote unless the conversation changed it.
+- `v1.thread_note` with `thread, version, key, text` returns a normal receipt and is recorded as a step with `op` `thread_note`, which is not part of the talk. It saves the person's version. Empty text removes it. It is refused while a turn is pending and does not touch a draft or an approval. The next update must keep what the person wrote unless the conversation changed it.
 - The note goes to the conversation's CLI only: chat and drafting. It never reaches a worker, a run, a log or a diagnostic export. Search does not cover it.
 - The live preview never shows note text.
 
 ### 5. One reading question
 
-`v1.project_read` replies add `"covers"` and `"scope"`, and a change accepts `"scope"`:
+`v1.project_read` replies add `"covers"`, `"scope"` and `"all"`, and a change accepts `"scope"`:
+
+```json
+{"allowed":true,"revision":2,"covers":"any","scope":"project","all":{"allowed":false,"revision":0}}
+```
 
 | `scope` | Meaning |
 | --- | --- |
@@ -98,6 +102,8 @@ What is kept for the person and what is sent back to a CLI are two separate limi
 | `all` | The same for every project without its own answer |
 
 - `covers` is `"any"`, or a list of providers for an answer from before this change. Such an answer covers the providers that have already completed a chat or design turn in that project. Another provider needs one new answer.
+- In a reply, `scope` says whose answer applies here: `project` for this project's own answer, or when nobody has answered; `all` only when a "yes" for all projects applies because this project has none. `allowed` is the answer that applies. `revision` is always this project's own (0 without one). `all` is the other setting with its own revision.
+- A change with `"scope":"all"` is checked against `all.revision` and touches no project's own answer. Without `scope` a change is for the project, and a new answer covers `"any"`.
 - **Core enforces it.** A turn on an uncovered provider runs without project reads, whatever the app shows.
 - A project's own "no" wins over `all`, and also holds when the folder at that path is replaced.
 - Turning either setting off stops the next read of a running turn, as in K1. Limits, filters and the list of files read stay the same.
@@ -106,15 +112,15 @@ What is kept for the person and what is sent back to a CLI are two separate limi
 
 First order:
 
-- [ ] **0. Long answers**: kept reply, partial reply, masked line, page size, live text from an offset.
-- [ ] **1. Direct chat** and the surviving draft.
-- [ ] **2. Change of CLI**: migration, `lead` on steps, adoption on success only.
+- [x] **0. Long answers**: kept reply, partial reply, masked line, page size, live text from an offset.
+- [x] **1. Direct chat** and the surviving draft.
+- [x] **2. Change of CLI**: migration, `lead` on steps, adoption on success only.
 
 Second order, after review of the first:
 
-- [ ] **3. Hand-over**: `text`, the Lead choice, facts of earlier runs.
-- [ ] **4. Context**: selection, note, storage, edit, fork, reading an old reply.
-- [ ] **5. Reading consent**: scopes, old answers, enforcement.
+- [x] **3. Hand-over**: `text`, the Lead choice, facts of earlier runs.
+- [x] **4. Context**: selection, note, storage, edit, fork, reading an old reply.
+- [x] **5. Reading consent**: scopes, old answers, enforcement.
 
 `conversation_capabilities` lists only what is built.
 
@@ -132,15 +138,29 @@ Each part starts with failing tests, using CLI doubles only.
 
 ## Desktop work
 
-- [ ] **Selector** in the message box: "Trò chuyện" (default) and "Đội làm". It returns to "Trò chuyện" after a hand-over, on a new conversation and on reopening. Without a team, "Đội làm" opens team set-up only when picked. During a pending turn or an active run it cannot change, and says why.
-- [ ] **CLI, model and effort** stay a menu in the box for the whole conversation. Today it becomes a plain label after the first message. Picking another provider shows one line: "Codex sẽ nhận bản ghi nhớ và các lượt gần nhất." No dialog. The choice can be undone before sending.
-- [ ] **Who wrote it:** each reply is headed by its own CLI. A quiet divider marks a change.
-- [ ] **Hand-over card** lists every CLI team, not only those with the same Lead. It has a Lead menu, names the exact team, and says when Lead and reviewer use the same CLI. A draft stays visible while the person asks about it.
-- [ ] **Long replies** show in full. A reply marked `partial` says "Câu trả lời bị ngắt" with "Viết tiếp", which sends an ordinary message. `cut` and `masked` each get one quiet line. A `credential_refused` failure says what happened.
-- [ ] **"Ghi nhớ"** in the conversation menu: read, edit, remove. A small line appears only when `dropped` is true. Nothing asks for confirmation.
-- [ ] **Reading question** once per project, with "Áp dụng cho mọi dự án" unticked. Settings shows both switches.
-- [ ] Words follow the choice: "Nhắn cho Claude Code" in chat. "Lead" appears only with a team.
-- [ ] Tests for each point, the real-Core contract suite, and a screen check at 1024 pt in light and dark mode, including the final scrolling of step 1.
+- [x] **Selector** in the message box: "Trò chuyện" (default) and "Đội làm". It returns to "Trò chuyện" after a hand-over, on a new conversation and on reopening. Without a team, "Đội làm" opens team set-up only when picked. During a pending turn or an active run it cannot change, and says why.
+- [x] **CLI, model and effort** stay a menu in the box for the whole conversation. Today it becomes a plain label after the first message. Picking another provider shows one line: "Codex sẽ nhận bản ghi nhớ và các lượt gần nhất." No dialog. The choice can be undone before sending.
+- [x] **Who wrote it:** each reply is headed by its own CLI. A quiet divider marks a change.
+- [x] **Hand-over card** lists every CLI team, not only those with the same Lead. It has a Lead menu, names the exact team, and says when Lead and reviewer use the same CLI. A draft stays visible while the person asks about it.
+- [x] **Long replies** show in full. A reply marked `partial` says "Câu trả lời bị ngắt" with "Viết tiếp", which sends an ordinary message. `cut` and `masked` each get one quiet line. A `credential_refused` failure says what happened.
+- [x] **"Ghi nhớ"** in the conversation menu: read, edit, remove. A small line appears only when `dropped` is true. Nothing asks for confirmation.
+- [x] **Reading question** once per project, with "Áp dụng cho mọi dự án" unticked. Settings shows both switches.
+- [x] Words follow the choice: "Nhắn cho Claude Code" in chat. "Lead" appears only with a team.
+- [x] Tests for each point, the real-Core contract suite, and a screen check at 1024 pt in light and dark mode, including the final scrolling of step 1.
+
+## Where each part is shown
+
+Checked against the code on 2026-12-25. Core tests are in `native/src/store/discovery/tests.rs` unless another place is named. All use CLI doubles.
+
+| Part | Tests |
+| --- | --- |
+| 0 | `k3b_long_replies_each_cli_saved_previewed_and_read_back` (`k3_live_replies.rs`), `k3b_encoded_paging_controls_and_reads`, `k3b_partial_reply_every_byte_and_strict_envelopes`, `k3b_cut_design_and_team_choice_are_refused_and_lead_choice_is_exact`, `k3b_masks_never_persist_source_or_failed_reply`, `masking_review_tests.rs` |
+| 1 | `k3b_direct_prompt_and_surviving_draft`, `project_read_02_off_prompt_and_step_golden` (e2e) |
+| 2 | `k3b_every_cli_gets_the_note_and_the_earlier_replies`, `k3b_lead_adoption_replay_cancel_failure_and_migration`, `k3b_interrupted_new_cli_and_design_change_adopt_only_on_success`, `k3b_unknown_model_is_refused_before_a_cli_call` (`k3_live_replies.rs`) |
+| 3 | `k3b_second_draft_first_text_then_edit_decide_and_redraft`, `k3b_cut_design_and_team_choice_are_refused_and_lead_choice_is_exact`, `k3b_lead_choice_starts_only_what_was_reviewed_and_keeps_the_talk_private` (e2e: both choices, stale digests, a finished run with no private text in its prompts) |
+| 4 | `k3b_second_context_twenty_exchanges_and_large_latest`, `k3b_second_saved_reply_read_without_project_consent`, `k3b_a_reply_of_another_conversation_is_never_read`, `k3b_second_note_forty_turns_bad_notes_and_partial_note_cut`, `k3b_bad_notes_that_were_asked_for_leave_the_reply_intact`, `k3b_context_says_truthfully_what_was_dropped`, `k3b_edited_note_survives_a_restart_and_reaches_the_next_update`, `k3b_second_fork_copies_only_own_past_and_note`, `k3b_review_code_masking_live_every_byte_and_note_never_visible` |
+| 5 | `reading/tests.rs`: `k3b_second_read_scope_all_project_no_and_replacement`, `k3b_second_old_read_coverage_is_frozen_once`, `k3b_no_beats_all_and_a_direct_turn_without_coverage_reads_nothing`, `revocation_between_reads_scrubs_all_earlier_outcomes_even_after_reallow` |
+| Desktop | `RustConversationTests`, `ConversationTests`, `ConversationViewTests`, `DiscoveryLayoutTests`, `ScrollFollowWindowTests`, `HandoverCardTests` |
 
 ## Risks
 

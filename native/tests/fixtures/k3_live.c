@@ -5,8 +5,9 @@
 #include <unistd.h>
 #include <time.h>
 static void pause_ms(int ms) { struct timespec t={ms/1000,(ms%1000)*1000000L}; nanosleep(&t,0); }
+static const char *state=".claude"; // Each CLI may write only its own folder.
 static void mark(const char *name) {
-    char path[4096]; snprintf(path,sizeof path,"%s/.claude/%s",getenv("HOME"),name);
+    char path[4096]; snprintf(path,sizeof path,"%s/%s/%s",getenv("HOME"),state,name);
     char temporary[4200]; snprintf(temporary,sizeof temporary,"%s.%d",path,getpid());
     FILE *f=fopen(temporary,"w"); if(!f) exit(90);
     struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now);
@@ -19,9 +20,32 @@ static void delta(const char *kind,const char *text) {
 static void result(const char *text) {
     printf("{\"type\":\"result\",\"is_error\":false,\"result\":\"%s\"}\n",text); fflush(stdout);
 }
-int main(void) {
+static void json_string(const char *s) {
+    putchar('"');
+    for (;*s;s++) { if (*s=='"' || *s=='\\') putchar('\\'); putchar(*s); }
+    putchar('"');
+}
+int main(int argc, char **argv) {
+    (void)argc;
+    if(strstr(argv[0],"codex")) state=".codex"; else if(strstr(argv[0],"agy")) state=".gemini";
     char input[65536]; size_t n=fread(input,1,sizeof input-1,stdin); input[n]=0;
     mark("started");
+    const char *large=strstr(input,"k3b-long-");
+    if(large) {
+        int kib=0, width=0; sscanf(large,"k3b-long-%d-%d",&kib,&width);
+        const char *unit=width==1?"a":"Tiếng Việt 😀 ";
+        size_t length=(size_t)kib*1024/strlen(unit)*strlen(unit);
+        char *raw=calloc(length+32,1); strcpy(raw,"{\"reply\":\"");
+        for(size_t i=0;i<length;i+=strlen(unit)) memcpy(raw+10+i,unit,strlen(unit));
+        strcpy(raw+10+length,"\"}");
+        if(strstr(argv[0],"codex")) {
+            fputs("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":",stdout); json_string(raw); puts("}}");
+            puts("{\"type\":\"turn.completed\"}");
+        } else if(strstr(argv[0],"agy")) {
+            fputs("{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":",stdout); json_string(raw); puts("}}");
+        } else { fputs("{\"type\":\"result\",\"is_error\":false,\"result\":",stdout); json_string(raw); puts("}"); }
+        fflush(stdout); free(raw); pause_ms(700); return 0;
+    }
     if(strstr(input,"k3-run-hold")) { mark("run-active"); pause_ms(4000); return 17; }
     if(strstr(input,"k3-status-")) {
         int status=atoi(strstr(input,"k3-status-")+10);

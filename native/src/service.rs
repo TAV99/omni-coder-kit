@@ -58,7 +58,7 @@ rpc_methods! {
     Tools => "v1.tools", ToolRequest => "v1.tool_request", DecideTool => "v1.decide_tool",
     WorkerDialogue => "v1.worker_dialogue", WorkerAnswer => "v1.worker_answer",
     Questions => "v1.questions", AnswerQuestions => "v1.answer_questions",
-    ThreadRename => "v1.thread_rename", ThreadArchive => "v1.thread_archive", ThreadFork => "v1.thread_fork",
+    ThreadNote => "v1.thread_note", ThreadRename => "v1.thread_rename", ThreadArchive => "v1.thread_archive", ThreadFork => "v1.thread_fork",
     ProviderRegistry => "v1.provider_registry", TeamRoute => "v1.team_route",
     ThreadTimeline => "v1.thread_timeline",
     ProjectRead => "v1.project_read", DiscoveryOpen => "v1.discovery_open", DiscoveryRead => "v1.discovery_read",
@@ -124,6 +124,7 @@ impl Method {
             | Self::DiscoverySend
             | Self::DesignPropose
             | Self::RecoveryStatus
+            | Self::ThreadNote
             | Self::ThreadRename
             | Self::ThreadArchive
             | Self::ThreadFork
@@ -460,13 +461,12 @@ fn launch_discovery(
                     &task,
                     &cancel,
                     || {
-                        Ok(service
+                        service
                             .state
                             .lock()
                             .map_err(|_| anyhow::anyhow!("Service requires restart"))?
                             .db
-                            .read_setting(&task.project, &task.identity)?["allowed"]
-                            == true)
+                            .read_granted(&task.project, &task.identity, &task.lead.provider)
                     },
                     |reads| {
                         service
@@ -482,14 +482,20 @@ fn launch_discovery(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .begin(&task.lead.provider, task.preview_kind());
-                        provider::invoke_discovery(&task.lead, prompt, &cancel, &|bytes| {
-                            if !cancel.load(Ordering::Acquire) {
-                                preview
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .push(generation, bytes);
-                            }
-                        })
+                        provider::invoke_discovery(
+                            &task.lead,
+                            prompt,
+                            &cancel,
+                            &|bytes| {
+                                if !cancel.load(Ordering::Acquire) {
+                                    preview
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .push(generation, bytes);
+                                }
+                            },
+                            matches!(task.preview_kind(), "chat" | "direct"),
+                        )
                     },
                 )
             })
@@ -543,6 +549,9 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         struct Query {
             thread: i64,
             version: i64,
+            from: Option<usize>,
+            generation: Option<u64>,
+            epoch: Option<u64>,
         }
         let q: Query = from_value(params)?;
         let entry = shared
@@ -551,9 +560,13 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
             .unwrap_or_else(|e| e.into_inner())
             .get(&(q.thread, q.version))
             .cloned();
+        let render = |p: &crate::stream::DiscoveryPreview| match q.from {
+            Some(from) => p.view_from(from, q.generation, q.epoch),
+            None => p.view(),
+        };
         let mut view = entry.map_or_else(
-            || crate::stream::DiscoveryPreview::default().view(),
-            |p| p.lock().unwrap_or_else(|e| e.into_inner()).view(),
+            || render(&crate::stream::DiscoveryPreview::default()),
+            |p| render(&p.lock().unwrap_or_else(|e| e.into_inner())),
         );
         view["thread"] = json!(q.thread);
         view["version"] = json!(q.version);
@@ -582,6 +595,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         );
         let mut health = json!({"protocol":1, "methods":Method::NAMES,
             "project_read_capabilities":{"version":1,"rounds":3,"bytes":49152},
+            "conversation_capabilities":{"version":1,"direct":true,"change_lead":true,"note":true,"team_lead":["conversation","preset"],"read_scopes":["project","all"],"reply_bytes":131072,"preview_from":true},
             "discovery_preview_capabilities":{"version":1,"text":["claude","agy"],"thinking":["claude","codex"]},
             "worker_capabilities":crate::graph::Policy::worker_capabilities(),
             "run_budget_capabilities":crate::run_budget::Limits::capabilities(),
@@ -1042,6 +1056,7 @@ fn dispatch(shared: &Shared, method: &str, params: Value) -> Result<Value> {
         Method::Start
         | Method::Recover
         | Method::DiscoverySend
+        | Method::ThreadNote
         | Method::ThreadRename
         | Method::ThreadArchive
         | Method::ThreadFork

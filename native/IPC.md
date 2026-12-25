@@ -1059,8 +1059,8 @@ Negotiate `v1.discovery_preview` and health's additive
 {"version":1,"text":["claude","agy"],"thinking":["claude","codex"]}
 ```
 
-`v1.discovery_preview` accepts exactly `{"thread":1,"version":3}` (integer
-fields). It uses the ordinary lane and reads memory without the state/SQLite
+`v1.discovery_preview` accepts `{"thread":1,"version":3}` (integer
+fields), with optional `from`, `generation` and `epoch` as described below. It uses the ordinary lane and reads memory without the state/SQLite
 lock. Poll pending conversations at 100 ms intervals. A response is:
 
 ```json
@@ -1086,8 +1086,9 @@ paragraphs use a blank line separator. Thinking summaries are optional provider
 output, not a full reasoning transcript.
 
 Preview values are transient and cannot authorize any action. They are absent
-from SQLite, logs, diagnostics, prompts and evidence. Raw and decoded text are
-screened, with a 64-character suffix plus open credential candidates. Candidates
+from SQLite, logs, diagnostics, prompts and evidence. Decoded reply text and thinking are
+screened, with a 64-character suffix plus open credential candidates. Raw envelopes
+stay bounded in memory; the masking rule under [Conversation options](#conversation-options) applies to decoded replies. Candidates
 release as soon as syntax rules the credential form out, or a completed value
 passes screening. Prose keywords and plain colons never permanently pin text.
 Final screening releases the suffix. A thinking credential
@@ -1111,3 +1112,62 @@ fields. No provider payload is copied. Discovery-only API status mapping:
 `routes::failure`, run evidence format and retry policy are unchanged. Claude
 stream error classification now uses only the last `type: result` record,
 including run chat; words in streamed conversation text cannot establish quota.
+
+## Conversation options
+
+K3b. Negotiate `health.conversation_capabilities`. Every field below is optional, and a request without it behaves as before. The exception is the context of a chat or drafting turn, which follows the note rules for everyone.
+
+```json
+{"version":1,"direct":true,"change_lead":true,"note":true,"team_lead":["conversation","preset"],"read_scopes":["project","all"],"reply_bytes":131072,"preview_from":true}
+```
+
+### Direct chat and change of CLI
+
+- `v1.discovery_send` accepts `"mode":"direct"`: a plain answer, with no steering towards a design. An unused draft survives, and its approval and team preview are cleared. A draft linked to a run is cleared.
+- `v1.discovery_send` and `v1.design_propose` accept `"lead":{"provider":"codex","model":"","effort":""}`, validated like `discovery_open` before anything is reserved. The turn runs on it. The thread adopts it only when the turn succeeds, in the same transaction. A failed, cancelled or interrupted turn keeps the old CLI.
+- Each entry of `v1.discovery_read` has `lead`, the CLI that wrote it. The thread's `provider`, `model` and `effort` are its current CLI. The key of `discovery_open` replays after a change.
+- Every option belongs to the request that a key replays.
+
+### Replies
+
+- A chat reply is kept up to 131072 UTF-8 bytes. `cut:true` marks a longer one, cut at a character. `partial:true` marks a reply recovered from a broken JSON envelope. `masked` counts hidden lines. Each is absent otherwise.
+- In direct mode, text that is not JSON is the whole reply. One fenced JSON object is read as that object. Read requests, designs and team choices stay strict.
+- A line whose refusal comes only from an assignment such as `password=…` becomes `[Omni: line hidden, possible credential]`. Anything else that looks like a credential fails the turn with `credential_refused`. See [SECURITY-PRIVACY.md](SECURITY-PRIVACY.md#k3b-replies-notes-and-reading-consent).
+- `v1.discovery_read` stops a page at 2 MiB of encoded entries, with at least one entry, and sets `next_before`.
+- `v1.discovery_preview` accepts `from`, `generation` and `epoch`. The reply adds `from`, `total` and `epoch`, with at most 16 KiB of `text` from that byte. Text only grows within an epoch. Another generation or epoch, or an offset inside a character or past the end, is answered from 0. Without `from` the reply is as in K3a.
+
+### Hand-over
+
+- `v1.design_propose` accepts `text`, a message from the person with the limits of `discovery_send`. It needs no earlier chat, and neither do the later steps. It is saved in `input.text` and counts as part of the conversation.
+- `v1.team_propose` and `v1.team_route` accept `lead`: `"conversation"` gives the preset's Lead the thread's provider, model and effort and drops a fallback to that provider; `"preset"` keeps the preset's own Lead. Without it, both must match, as before.
+- The saved preset does not change. `preset_digest` covers the saved preset, and the assembly digest covers the team that will run. The choice is stored with the assembly and checked again by `design_start_plan`.
+- `runs` and the Lead's `recent_runs` add `files` (at most 20 paths), `files_total` and `accepted`, each null without a record.
+
+### Context and note
+
+- A chat or drafting turn sends the note and then the latest exchanges, 32 KiB of encoded JSON in all, with no count limit. The latest reply is sent up to 16 KiB and an older one up to 4 KiB. A shortened reply is `{"start","end","omitted_bytes","version"}`. The oldest exchanges are dropped first, whole.
+- Core asks the CLI for a `note` beside its reply when something the note does not cover is shortened or dropped, or passes 8 KiB. Only a complete strict envelope from a turn that requested a note can update it. An unasked note is ignored, including when a person has edited the saved note. A missing, oversized or refused note never fails the turn.
+- `v1.discovery_read` adds what the next message would send. `through` is the last version the note covers, `from` the oldest exchange sent, and `dropped` is true when an exchange is neither sent nor covered:
+
+```json
+{"context":{"note":{"text":"…","through":14,"edited":false},"from":9,"dropped":false}}
+```
+
+- `v1.thread_note {"thread","version","key","text"}` saves the person's note, at most 4096 bytes. Empty text removes it. It returns a normal receipt, is recorded with `op` `thread_note`, and leaves a draft and its approval alone. It is refused while a turn is pending or the thread is archived.
+- When a reply was shortened or dropped, the CLI may ask for `{"reply":12,"from":0,"bytes":8192}` in a K1 `read` list. It returns saved text of the same thread. In a fork, copied exchanges have negative versions. It shares K1's rounds, requests and bytes, is recorded as `{"kind":"reply",…}`, and needs no reading consent. With project reading off, only this kind is accepted.
+
+### Reading consent
+
+`v1.project_read` replies add `covers`, `scope` and `all`. A change accepts `"scope":"project"` (default) or `"all"`.
+
+```json
+{"allowed":true,"revision":2,"covers":"any","scope":"project","all":{"allowed":false,"revision":0}}
+```
+
+- `covers` is `"any"`, or the providers covered by an answer from before K3b: those that had completed a chat or drafting turn in that project. The upgrade computes it once.
+- `allowed` is the answer that applies. `scope` says whose it is: `all` only when a "yes" for all applies because the project has none. `revision` is the project's own, 0 without one.
+- A change with `scope:"all"` is checked against `all.revision` and touches no project's answer.
+- A project's "no" wins over `all`, also after its folder was replaced.
+- Core checks the provider of the turn at its start and before each read.
+
+SQLite `user_version` is unchanged and every migration is additive.
